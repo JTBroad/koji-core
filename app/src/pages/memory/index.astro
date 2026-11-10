@@ -66,8 +66,8 @@ const indexGroups: { head: string; icon?: string; quiet?: boolean; rows: ReturnT
 const recentRows = rows(recent.map((x) => ({ x, showSection: true })));
 ---
 <Layout title="Koji · Memory">
-  <header class="mb-2 flex items-center gap-2">
-    <h1 class="shrink-0 font-semibold max-md:hidden md:text-lg">Memory</h1>
+  <header class="pagehead">
+    <h1>Memory</h1>
     <p class="min-w-0 flex-1 truncate text-xs text-stone-500" title={`${name} keeps these, you read them`}>{notes.filter((n) => n.slug !== 'daily').length} notes · {pages.length} pages · {dreamAgo ? `dream cycle ${dreamAgo}` : 'no dream cycle yet'}</p>
   </header>
 

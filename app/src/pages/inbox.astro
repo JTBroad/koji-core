@@ -9,8 +9,8 @@ import Layout from '../layouts/Layout.astro';
     <!-- The list -->
     <section id="list-view" class="min-w-0">
       <!-- One line: title, counts, New (like chat's list head) -->
-      <header class="mb-2 flex items-center gap-2">
-        <h1 id="view-title" class="shrink-0 truncate font-semibold md:text-lg">Inbox</h1>
+      <header class="pagehead">
+        <h1 id="view-title" class="truncate">Inbox</h1>
         <p id="counts" class="min-w-0 flex-1 truncate text-xs text-stone-500">…</p>
         <button id="new-toggle" class="btn btn-soft shrink-0" title="New item (c)">+ New</button>
       </header>
@@ -200,7 +200,7 @@ import Layout from '../layouts/Layout.astro';
       if (view && view !== '-' && !projects.some((p) => p.name === view)) view = '';
       const p = projects.find((x) => x.name === view);
       $('view-title').textContent = view === '' ? 'Inbox' : view === '-' ? 'General' : view;
-      $('view-title').classList.toggle('max-md:hidden', view === ''); // the app bar already says Inbox
+      $('view-title').classList.toggle('on-phone', view !== ''); // the app bar already says Inbox
       $('project-head').classList.toggle('hidden', !p);
       if (p) {
         const total = p.open + p.done, pct = total ? Math.round((p.done / total) * 100) : 0;

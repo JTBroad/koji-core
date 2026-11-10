@@ -3,12 +3,10 @@ import Layout from '../layouts/Layout.astro';
 // A real shell on this machine (app/term-host.mjs). Off by default; opening it needs the password again.
 ---
 <Layout title="Koji · Terminal" wide>
-  <header class="mb-3 flex items-center justify-between gap-3">
-    <div class="flex min-w-0 items-center gap-2">
-      <h1 class="text-xl font-semibold">Terminal</h1>
-      <span id="state" class="pill pill-muted">…</span>
-    </div>
-    <button id="toggle" class="btn hidden"></button>
+  <header class="pagehead">
+    <h1>Terminal</h1>
+    <span id="state" class="pill pill-muted">…</span>
+    <button id="toggle" class="btn ml-auto hidden"></button>
   </header>
 
   <section id="down" class="card hidden text-sm">

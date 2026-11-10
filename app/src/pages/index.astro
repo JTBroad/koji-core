@@ -5,8 +5,8 @@ import { COMMIT, CHEV } from '../scripts/status-icons';
 const name = agentName();
 ---
 <Layout title="Koji · Status" wide>
-  <h1 class="sr-only">Status</h1>
-  <div class="mb-4 flex items-center justify-between gap-3 md:px-3">
+  <div class="pagehead md:px-3">
+    <h1>Status</h1>
     <div id="views" class="inline-flex shrink-0 rounded-lg border border-stone-200 p-0.5 text-sm dark:border-stone-800" role="tablist">
       <button class="tab" type="button" role="tab" data-view="overview">Overview</button>
       <button class="tab" type="button" role="tab" data-view="setup">Setup</button>

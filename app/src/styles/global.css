@@ -37,6 +37,15 @@
   .subhead { @apply sticky top-[calc(var(--nav)-1px)] z-30 -mx-4 mb-4 flex items-center gap-1 border-b border-stone-200 bg-stone-50 px-4 py-2 dark:border-stone-800 dark:bg-stone-950; }
   /* Phones in an open chat: no app nav, the chat's own bar sits at the top (set by chat.astro) */
   @media (max-width: 767px) { html.in-thread { --nav: 1px; --main-pb: 0px; } html.in-thread body > nav { display: none; } }
+  /* ?nav=0 (see Layout.astro): no app nav on any page; page titles the nav stood in for on phones come back */
+  html.no-nav { --nav: 1px; }
+  html.no-nav body > nav { display: none; }
+
+  /* The title row at the top of every tab: title, a quiet line of detail, actions on the right. On phones the nav
+     already names the page, so the h1 hides there unless it says more (.on-phone, e.g. an Inbox project). */
+  .pagehead { @apply mb-3 flex min-h-9 items-center gap-2; }
+  .pagehead h1 { @apply shrink-0 text-lg font-semibold; }
+  @media (max-width: 767px) { html:not(.no-nav) .pagehead h1:not(.on-phone) { display: none; } }
   /* The chat's bar: a short fade under it, so scrolled messages don't butt against its edge */
   #main > .subhead::after { content: ''; @apply pointer-events-none absolute inset-x-0 top-full h-3 bg-linear-to-b from-stone-50 to-transparent dark:from-stone-950; }
   .back { @apply -my-1.5 -ml-3 flex size-11 shrink-0 items-center justify-center rounded-xl text-3xl leading-none text-stone-500 active:bg-stone-200 dark:active:bg-stone-800; }

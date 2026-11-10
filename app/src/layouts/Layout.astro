@@ -30,13 +30,29 @@ const current = links.find((l) => isHere(l.href));
     <meta name="theme-color" media="(prefers-color-scheme: dark)" content="#000000" />
     <meta name="theme-color" media="(prefers-color-scheme: light)" content="#fafaf9" />
     <title>{title}</title>
+    <!-- ?nav=0 hides the app's menu bar (for embedding a page or a clean window); ?nav=1 brings it back. The choice
+         sticks for the tab, so links keep it. A frame inside the app itself doesn't save it: it shares the tab's storage. -->
+    <script is:inline>
+      (() => {
+        const p = new URLSearchParams(location.search).get('nav');
+        let off = p === '0';
+        try {
+          let inApp = false;
+          try { inApp = top !== window && top.location.origin === location.origin; } catch {}
+          if (p === null) off = !inApp && sessionStorage.getItem('nav') === '0';
+          else if (!inApp) off ? sessionStorage.setItem('nav', '0') : sessionStorage.removeItem('nav');
+        } catch {}
+        document.documentElement.classList.toggle('no-nav', off);
+      })();
+    </script>
     <script is:inline define:vars={{ agent: name }}>window.AGENT_NAME = agent;
       if ('serviceWorker' in navigator) navigator.serviceWorker.register('/sw.js');</script>
   </head>
   <body>
     {nav && (
       <nav class="sticky top-0 z-40 border-b border-stone-200 bg-stone-50/90 backdrop-blur dark:border-stone-800 dark:bg-stone-950/90">
-        <div class:list={['mx-auto flex h-14 items-center gap-1 px-4', wide ? 'max-w-6xl' : 'max-w-3xl']}>
+        <!-- One width on every page, so the bar doesn't jump between tabs (only the content below is narrow or wide) -->
+        <div class="mx-auto flex h-14 max-w-6xl items-center gap-1 px-4">
           <a href="/" class="mr-3 text-lg font-semibold">{name}</a>
           <!-- Wide windows: every link inline. Narrow windows (under 640px, by width, not device): a menu. -->
           {links.map((l) => (
