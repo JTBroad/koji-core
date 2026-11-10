@@ -14,7 +14,6 @@ const json = (data: unknown, status = 200) =>
 
 const SETTING = path.join(STATE_DIR, 'engine-source.json');
 const CONFLICTS = path.join(KOJI_HOME, '.engine-conflicts');
-const LIBRARY = 'library';
 
 /** Conflicts still waiting for a choice (sync-engine --resolve), as paths like "brain/router.md". */
 const listConflicts = (rel = ''): string[] => {
@@ -51,7 +50,7 @@ export const POST: APIRoute = async ({ request }) => {
   if (!fs.existsSync(VERSION)) return json({ error: 'This is the main agent, not a copy, so there is nothing to update from.' }, 400);
   if (body.action === 'source') {
     const p = String(body.path ?? '').trim().replace(/^"|"$/g, '');
-    const asIs = !p || p === LIBRARY || isGitUrl(p); // a git URL or `library` is kept as typed; a folder is made absolute
+    const asIs = !p || isGitUrl(p); // a git URL is kept as typed; a folder is made absolute
     if (!asIs && !fs.existsSync(p)) return json({ error: "That folder doesn't exist on this machine." }, 400);
     writeJson(SETTING, { path: asIs ? p : path.resolve(p) });
     return json(await check());

@@ -10,12 +10,13 @@ import fs from 'node:fs';
 import { fileURLToPath } from 'node:url';
 
 const HOME = path.resolve(process.env.KOJI_HOME ?? path.join(path.dirname(fileURLToPath(import.meta.url)), '..'));
-// Router defaults (brain/router.md rule 0: always an explicit effort).
+// Router defaults (brain/router.md rule 0: always an explicit effort). The alias is what Claude Code gets, so each
+// name always means the newest model of its family and no version lives here. Say `--model claude-opus-5-5` to pin one.
 const MODELS = {
-  haiku: ['claude-haiku-5-5', 'high'],
-  sonnet: ['claude-sonnet-5-5', 'high'],
-  opus: ['claude-opus-5-5', 'medium'],
-  fable: ['claude-fable-5-1', 'high'],
+  haiku: ['haiku', 'high'],
+  sonnet: ['sonnet', 'high'],
+  opus: ['opus', 'medium'],
+  fable: ['fable', 'high'],
 };
 const EFFORTS = ['low', 'medium', 'high', 'xhigh', 'max'];
 const USAGE = 'usage: node app/ask.mjs [--model haiku|sonnet|opus|fable|<id>] [--effort low|medium|high|xhigh|max] [--max-usd 0.25] [--read] [--pad work/<name>.md] "task"';

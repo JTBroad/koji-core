@@ -4,6 +4,7 @@ import path from 'node:path';
 import { KOJI_HOME, STATE_DIR, ensureDir, readJson, writeJson } from './paths';
 import type { HarnessId } from './harnesses';
 import { named } from './identity';
+import { canonicalModel } from './models';
 export type { HarnessId };
 
 // Chats: a small index (state/chats.json) plus Koji's own archive of every message,
@@ -52,7 +53,8 @@ const INDEX = path.join(STATE_DIR, 'chats.json');
 export const ARCHIVE_DIR = path.join(KOJI_HOME, 'archive', 'chats');
 
 export const listChats = (): ChatMeta[] =>
-  readJson<ChatMeta[]>(INDEX, []).sort((a, b) => b.updated.localeCompare(a.updated));
+  readJson<ChatMeta[]>(INDEX, []).sort((a, b) => b.updated.localeCompare(a.updated))
+    .map((c) => ({ ...c, model: canonicalModel(c.model) })); // a chat saved on an older version shows, and runs, as the current one
 
 export const getChat = (id: string): ChatMeta | null => listChats().find((c) => c.id === id) ?? null;
 

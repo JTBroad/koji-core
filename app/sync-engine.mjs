@@ -25,7 +25,6 @@ import os from 'node:os';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import { execFileSync, spawnSync } from 'node:child_process';
-import { fileURLToPath, pathToFileURL } from 'node:url';
 import { listFiles, readFileAt, readSeedAt, isEngine, isSeed, renameFor } from './engine.mjs';
 import { newestTag } from './auto-update.mjs';
 
@@ -50,15 +49,7 @@ const hideLogin = (u) => u.replace(/^([a-z+]+:\/\/)[^/@]*@/i, '$1'); // never pr
 let srcUrl = null;
 let version = null; // the release tag taken from a git URL, if it has any
 let src = srcArg ? path.resolve(srcArg) : null;
-// `library` (or `library:<url>` for a test server): a signed bundle from a library site, fetched and checked by
-// app/library.mjs. Only copies that were given that client have this source.
-if (srcArg && /^library(:|$)/.test(srcArg)) {
-  const client = path.join(path.dirname(fileURLToPath(import.meta.url)), 'library.mjs');
-  if (!fs.existsSync(client)) fail('This copy has no library client (app/library.mjs). Use the git URL of the base repo as the source.');
-  const { fetchEngine, LIBRARY_URL } = await import(pathToFileURL(client).href);
-  srcUrl = 'library';
-  src = await fetchEngine(process.cwd(), srcArg.slice('library:'.length) || LIBRARY_URL).catch((e) => fail(e.message));
-} else if (srcArg && isUrl(srcArg)) {
+if (srcArg && isUrl(srcArg)) {
   srcUrl = hideLogin(srcArg);
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'engine-src-'));
   process.on('exit', () => fs.rmSync(tmp, { recursive: true, force: true }));
@@ -110,7 +101,7 @@ const agents = fs.existsSync(path.join(COPY, 'AGENTS.md')) ? fs.readFileSync(pat
 const name = agents.match(/> Your name is \*\*([^*]+)\*\*/)?.[1] ?? 'Koji';
 
 // ---- The incoming engine ----
-let rev, files, readIncoming, built, priority = 'normal'; // built + priority come from a library bundle only
+let rev, files, readIncoming, built, priority = 'normal'; // built + priority come from a bundle only
 const seedIn = {}; // seed path -> {hash, text?}: upstream's fingerprint now; text only from a Koji folder
 if (fs.existsSync(path.join(src, 'manifest.json'))) {
   const m = JSON.parse(fs.readFileSync(path.join(src, 'manifest.json'), 'utf8'));

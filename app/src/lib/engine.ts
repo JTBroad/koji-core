@@ -5,6 +5,7 @@ import { spawn as crossSpawn } from 'cross-spawn';
 import { spawn, type ChildProcess } from 'node:child_process';
 import { KOJI_HOME, LOGS_DIR, ensureDir } from './paths';
 import { getControl, effortFor, type CycleJob } from './control';
+import { canonicalModel, currentModels } from './models';
 import { appendRun, lastRunEnded, monthSpendUsd, readRuns, type Job, type Run } from './runs';
 import { lastCommitTime, headHash, commitSubject, commitPaths } from './git';
 import { transcriptDirs } from './harnesses/claude';
@@ -315,13 +316,14 @@ class Engine extends EventEmitter {
     const beatItem = beatSlug ? getItem(beatSlug) : null;
     const s0 =
       job === 'check'
-        ? { harness: opts.harness ?? 'claude', model: ADAPTERS[opts.harness ?? 'claude']?.models.includes('claude-haiku-5-5') ? 'claude-haiku-5-5' : ADAPTERS[opts.harness ?? 'claude']?.models[0] ?? '', effort: 'high', maxUsd: 0.1, maxMinutes: 2 }
+        ? { harness: opts.harness ?? 'claude', model: ADAPTERS[opts.harness ?? 'claude']?.models.includes(currentModels().haiku) ? currentModels().haiku : ADAPTERS[opts.harness ?? 'claude']?.models[0] ?? '', effort: 'high', maxUsd: 0.1, maxMinutes: 2 }
         : job === 'scan' ? c.scan
         : job === 'gate' ? { harness: c.heartbeat.harness, model: c.heartbeat.gateModel, effort: c.heartbeat.gateEffort, maxUsd: 0.1, maxMinutes: 3 }
         : job === 'beat' ? c.heartbeat
         : job === 'chat' ? { harness: chat!.harness, model: chat!.model, effort: chat!.effort as any, maxUsd: null, maxMinutes: 30 }
         : c[job];
-    const s = beatItem ? { ...s0, ...itemRunner(beatItem, s0) } : s0;
+    const s1 = beatItem ? { ...s0, ...itemRunner(beatItem, s0) } : s0;
+    const s = { ...s1, model: canonicalModel(s1.model) }; // a saved older version of a family runs as its current one
     // Every job runs on its chosen harness, if that harness is switched on and installed (the check may test one that's off).
     const harness = s.harness as HarnessId;
     const why = unusable(harness, job === 'check' ? { ...c.harnesses, [harness]: true } : c.harnesses);

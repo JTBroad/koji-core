@@ -1,6 +1,7 @@
 import path from 'node:path';
 import { STATE_DIR, readJson, writeJson } from './paths';
 import type { HarnessId } from './harnesses';
+import { FAMILIES, currentModels, canonicalModel, type Family } from './models';
 
 // state/control.json: the user's switches. Starts paused so nothing spends money until the user says so.
 
@@ -8,19 +9,27 @@ export type CycleJob = 'dream' | 'improve';
 export type Effort = 'low' | 'medium' | 'high' | 'xhigh' | 'max';
 export const EFFORTS: Effort[] = ['low', 'medium', 'high', 'xhigh', 'max'];
 
-/** Default effort per model (brain/router.md). null = the model has no effort setting. */
-export const MODEL_EFFORT: Record<string, Effort | null> = {
-  'claude-haiku-5-5': 'high', // never below high on Haiku
-  'claude-sonnet-5-5': 'high',
-  'claude-opus-5-5': 'medium',
-  'claude-fable-5-1': 'high',
-  default: 'medium', // Codex: the model its own config picks
+const FAMILY_EFFORT: Record<Family, Effort | null> = {
+  haiku: 'high', // never below high on Haiku
+  sonnet: 'high',
+  opus: 'medium',
+  fable: 'high',
 };
+
+/** Default effort per model (brain/router.md), keyed by the current model IDs (lib/models.ts). null = the model has no effort setting. */
+export function modelEffort(): Record<string, Effort | null> {
+  const cur = currentModels();
+  return {
+    ...Object.fromEntries(FAMILIES.map((f) => [cur[f], FAMILY_EFFORT[f]])),
+    default: 'medium', // Codex: the model its own config picks
+  };
+}
 
 /** The effort to actually send: none for models without effort support. */
 export function effortFor(model: string, effort: Effort | null | undefined): Effort | null {
-  if (MODEL_EFFORT[model] === null) return null;
-  return effort ?? MODEL_EFFORT[model] ?? 'medium';
+  const def = modelEffort()[canonicalModel(model)];
+  if (def === null) return null;
+  return effort ?? def ?? 'medium';
 }
 
 export interface CycleSettings {
@@ -99,7 +108,7 @@ export const validZone = (z: unknown): z is string => {
 
 export function getControl(): Control {
   const saved = readJson<Partial<Control>>(FILE, {});
-  return {
+  const c = {
     ...DEFAULTS,
     ...saved,
     harnesses: { ...DEFAULTS.harnesses, ...saved.harnesses },
@@ -108,6 +117,10 @@ export function getControl(): Control {
     scan: { ...DEFAULTS.scan, ...saved.scan },
     heartbeat: { ...DEFAULTS.heartbeat, ...saved.heartbeat },
   };
+  // Saved models read as their family's current version (a family bump needs no settings edit).
+  for (const j of [c.dream, c.improve, c.scan, c.heartbeat]) j.model = canonicalModel(j.model);
+  c.heartbeat.gateModel = canonicalModel(c.heartbeat.gateModel);
+  return c;
 }
 
 export function setControl(patch: Partial<Control>): Control {

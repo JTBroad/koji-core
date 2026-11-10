@@ -1,7 +1,7 @@
 import path from 'node:path';
 import { engine } from './engine';
 import { STATE_DIR, readJson } from './paths';
-import { getControl, MODEL_EFFORT } from './control';
+import { getControl, modelEffort } from './control';
 import { harnessList, unusable, HARNESS_IDS, type HarnessId } from './harnesses';
 import { loadUsage, refreshUsage } from './usage';
 import { readRuns, monthSpendUsd, lastRunEnded } from './runs';
@@ -27,7 +27,7 @@ export function statusSnapshot() {
     receipt: buildReceipt(),
     harnesses: harnessList(control.harnesses),
     usage: loadUsage(),
-    modelEffort: MODEL_EFFORT,
+    modelEffort: modelEffort(),
     current: engine.current ? { run: engine.current.run, log: engine.current.log.slice(-100) } : null,
     running: engine.active.size, // chats can run side by side; "current" is the one the Now card shows
     cycles: { dream: cycle('dream'), improve: cycle('improve') },

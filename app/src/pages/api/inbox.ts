@@ -1,6 +1,7 @@
 import type { APIRoute } from 'astro';
 import { listInbox, createItem, changeItem, deleteItem, getItem, setRunner, setSchedule, scheduleProblem, type Who } from '../../lib/inbox';
-import { getControl, MODEL_EFFORT, EFFORTS } from '../../lib/control';
+import { getControl, modelEffort, EFFORTS } from '../../lib/control';
+import { canonicalModel } from '../../lib/models';
 import { harnessList, ADAPTERS, HARNESS_IDS, type HarnessId } from '../../lib/harnesses';
 import { renderMarkdown } from '../../lib/markdown';
 import { uploadChips } from '../../lib/files';
@@ -27,7 +28,7 @@ export const GET: APIRoute = ({ url }) => {
   // ?brief=1: just the open items' titles, newest first (the empty chat's starters)
   if (url.searchParams.get('brief')) return json({ items: all.filter((i) => i.status === 'open').sort((a, b) => b.created.localeCompare(a.created)).map((i) => ({ slug: i.slug, title: i.title, for: i.for })) });
   const items = all
-    .map((i) => ({ ...i, project: i.extra?.project ?? '', runner: i.extra?.model ? { harness: i.extra.harness ?? '', model: i.extra.model, effort: i.extra.effort ?? '' } : null, repeat: i.extra?.repeat ?? '', repeatProblem: repeatProblem(i), blockedBy: blockedBy(i, all), bodyHtml: uploadChips(renderMarkdown(named(i.body))), updatesView: i.updates.map(updateView) }))
+    .map((i) => ({ ...i, project: i.extra?.project ?? '', runner: i.extra?.model ? { harness: i.extra.harness ?? '', model: canonicalModel(i.extra.model), effort: i.extra.effort ?? '' } : null, repeat: i.extra?.repeat ?? '', repeatProblem: repeatProblem(i), blockedBy: blockedBy(i, all), bodyHtml: uploadChips(renderMarkdown(named(i.body))), updatesView: i.updates.map(updateView) }))
     // open, then later, then done; within that, waiting-on-user first; newest first
     .sort((a, b) => (a.status !== b.status ? RANK[a.status] - RANK[b.status] : a.for !== b.for ? (a.for === 'user' ? -1 : 1) : b.created.localeCompare(a.created)));
   const r = engine.current?.run;
@@ -39,7 +40,7 @@ export const GET: APIRoute = ({ url }) => {
   return json({
     items, projects, busy: r ? { id: r.id, job: r.job, items: r.items ?? [], started: r.started } : null,
     // For the Run now picker (same as chat's): what's switched on, and the default a beat uses.
-    harnesses: harnessList(getControl().harnesses), modelEffort: MODEL_EFFORT,
+    harnesses: harnessList(getControl().harnesses), modelEffort: modelEffort(),
     runDefault: { harness: hb.harness, model: hb.model, effort: hb.effort ?? '' },
   });
 };
@@ -93,7 +94,7 @@ export const POST: APIRoute = async ({ request }) => {
     if (model) {
       const harness = String(b.harness ?? '') as HarnessId;
       if (!HARNESS_IDS.includes(harness) || !ADAPTERS[harness].models.includes(model)) return json({ error: 'That harness can’t run that model.' }, 400);
-      r = { harness, model, effort: MODEL_EFFORT[model] === null ? '' : EFFORTS.includes(b.effort) ? b.effort : (MODEL_EFFORT[model] ?? '') };
+      r = { harness, model, effort: modelEffort()[model] === null ? '' : EFFORTS.includes(b.effort) ? b.effort : (modelEffort()[model] ?? '') };
     }
     const res = setRunner(String(b.slug ?? ''), r);
     if (!res) return json({ error: 'Item not found.' }, 404);

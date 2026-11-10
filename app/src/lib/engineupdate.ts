@@ -11,22 +11,17 @@ import { decide, dueForCheck, isHot, CORE_URL, isGitUrl } from '../../auto-updat
 const SETTING = path.join(STATE_DIR, 'engine-source.json');
 const AUTO = path.join(STATE_DIR, 'engine-auto.json');
 export const VERSION = path.join(KOJI_HOME, '.engine-version');
-const LIBRARY = 'library';
-
-// Only a copy that was given the library client (app/library.mjs) can use the `library` source.
-const hasLibrary = () => fs.existsSync(path.join(KOJI_HOME, 'app', 'library.mjs'));
-
 /** Where updates come from: what the user pasted, else the folder this copy was made from (stored relative to this copy),
- *  else the git URL it last updated from, else the base repo (CORE_URL). A copy with the library client keeps using that. */
+ *  else the git URL it last updated from, else the base repo (CORE_URL). */
 export const sourcePath = () => {
   const pasted = readJson<{ path?: string }>(SETTING, {}).path;
   if (pasted) return pasted;
   const ver = readJson<{ from?: string; url?: string }>(VERSION, {});
   if (ver.from) return path.resolve(KOJI_HOME, ver.from);
   if (ver.url && isGitUrl(ver.url)) return ver.url;
-  return hasLibrary() ? LIBRARY : CORE_URL;
+  return CORE_URL;
 };
-export const reachable = (source: string) => (source === LIBRARY ? hasLibrary() : isGitUrl(source) || fs.existsSync(source));
+export const reachable = (source: string) => isGitUrl(source) || fs.existsSync(source);
 
 // --apply also builds app/ to check the update (and reverts it on failure), so it gets longer than the dry run.
 export const run = (args: string[]) =>

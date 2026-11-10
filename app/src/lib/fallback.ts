@@ -6,6 +6,6 @@ export type FallbackHarness = { id: string; label: string; enabled: boolean; ava
 export function fallbackFor(chatHarness: string, chatModel: string, harnesses: FallbackHarness[]): { harness: string; label: string; model: string } | null {
   const h = harnesses.find((x) => x.id !== chatHarness && x.id !== 'copilot' && x.enabled && x.available && !x.limited);
   if (!h) return null;
-  const model = h.models.includes(chatModel) ? chatModel : h.models.includes('claude-sonnet-5-5') ? 'claude-sonnet-5-5' : h.models[0];
+  const model = h.models.includes(chatModel) ? chatModel : h.models.find((m) => m.startsWith('claude-sonnet-')) ?? h.models[0];
   return { harness: h.id, label: h.label, model };
 }

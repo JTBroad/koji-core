@@ -9,8 +9,8 @@ export const EFFORTS = ['low', 'medium', 'high', 'xhigh', 'max'];
 /** "claude-sonnet-5-5" → "Sonnet 5.5" (other models as they are). */
 export const modelLabel = (m: string) => m.replace(/^claude-([a-z]+)-(\d+)-(\d+)$/, (_, f, a, b) => `${f[0].toUpperCase()}${f.slice(1)} ${a}.${b}`);
 
-/** First of `prefer` that's in `list`, else Sonnet 5.5, else the first model. */
-export const pickModel = (list: string[], ...prefer: string[]) => [...prefer, 'claude-sonnet-5-5'].find((x) => list.includes(x)) ?? list[0];
+/** First of `prefer` that's in `list`, else the Sonnet, else the first model. */
+export const pickModel = (list: string[], ...prefer: string[]) => prefer.find((x) => list.includes(x)) ?? list.find((x) => x.startsWith('claude-sonnet-')) ?? list[0];
 
 /** The model `<option>`s, with `keep` selected. */
 export const modelOptions = (list: string[], keep: string) =>

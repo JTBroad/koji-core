@@ -2,6 +2,7 @@ import os from 'node:os';
 import path from 'node:path';
 import fs from 'node:fs';
 import { KOJI_HOME } from '../paths';
+import { familyOf } from '../models';
 
 // Claude Code adapter: builds the command line for a headless run and turns its
 // stream-json output into short human-readable log lines.
@@ -26,7 +27,7 @@ export interface HarnessRun {
 export function claudeCommand(run: HarnessRun): { cmd: string; args: string[] } {
   const args = [
     '-p', run.prompt,
-    '--model', run.model,
+    '--model', familyOf(run.model) ?? run.model, // the alias ("fable"): Claude Code picks its own latest version
     '--output-format', 'stream-json',
     '--verbose',
     '--strict-mcp-config', // no extra connectors: less context, less risk

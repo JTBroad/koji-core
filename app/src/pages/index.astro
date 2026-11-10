@@ -100,14 +100,6 @@ const name = agentName();
         <div id="engine-conflicts" class="mt-2 hidden space-y-2 text-sm"></div>
         <div id="engine-src" class="mt-2 hidden flex gap-2"><input id="engine-path" class="input flex-1" spellcheck="false" placeholder="a git URL, the main Koji's folder, or an exported bundle" aria-label="Where updates come from"><button id="engine-save" class="btn" type="button">Save</button></div>
       </section>
-      <details id="library" class="rowfold hidden">
-        <summary class="set-row"><span class="min-w-0 flex-1">Library<span id="library-note" class="set-help block"></span></span><span class="chev" set:html={CHEV} /></summary>
-        <div class="space-y-2 px-4 pb-4 text-sm">
-          <div id="library-files" class="hidden max-h-40 overflow-auto text-xs"></div>
-          <div class="flex items-center gap-4"><button id="library-publish" class="btn btn-primary hidden" type="button">Publish</button><button id="library-undo" class="quiet-btn" type="button" title="Roll the published library back one version">Undo last publish</button></div>
-          <pre id="library-out" class="hidden max-h-56 overflow-auto whitespace-pre-wrap rounded-lg bg-stone-100 p-3 text-xs dark:bg-stone-950"></pre>
-        </div>
-      </details>
       <details id="new-agent" class="rowfold">
         <summary class="set-row"><span class="min-w-0 flex-1">New agent<span class="set-help block">Clone {name} into another folder, with fresh memory.</span></span><span class="chev" set:html={CHEV} /></summary>
         <div class="space-y-3 px-4 pb-4 text-sm">
@@ -521,7 +513,7 @@ const name = agentName();
       // New harness: offer only the models it can run.
       const job = t.name.split('.')[0], models = hModels(t.value);
       for (const m of document.querySelectorAll<HTMLSelectElement>(`select[name="${job}.model"], select[name="${job}.gateModel"]`)) {
-        const keep = models.includes(m.value) ? m.value : models.includes('claude-sonnet-5-5') ? 'claude-sonnet-5-5' : models[0];
+        const keep = models.includes(m.value) ? m.value : models.find((m) => m.startsWith('claude-sonnet-')) ?? models[0];
         m.innerHTML = modelOptions(models, keep);
         syncEffort(m);
       }
@@ -607,7 +599,7 @@ const name = agentName();
         : j.state === 'missing' ? `Can’t find <code class="break-all">${esc(j.source)}</code> on this machine. Paste the right folder or a git URL.`
         : j.state === 'error' ? `<span class="text-red-600">${esc(j.error)}</span>`
         : j.behind ? `Update available${j.version ? ` (${esc(j.version)})` : ''}: ${files.filter((f) => f.action !== 'keep' && f.action !== 'skip').length} files. Your own edits are kept. One commit, undone with <code>git revert HEAD</code>.`
-        : `Up to date${j.have ? ` · engine ${ver}<code>${esc(j.have)}</code>` : ''}${j.source === 'library' ? ' · from the library' : ''}. ${files.length ? 'Your local edits are kept.' : ''}`;
+        : `Up to date${j.have ? ` · engine ${ver}<code>${esc(j.have)}</code>` : ''}. ${files.length ? 'Your local edits are kept.' : ''}`;
     }
     $('engine-check').onclick = () => engineCheck();
     $('engine-auto').onchange = async (e) => {
@@ -636,65 +628,6 @@ const name = agentName();
       } finally { b.disabled = false; b.textContent = 'Apply update'; }
     };
     engineCheck();
-
-    // Library card: only shows on the main agent. Publishing the engine bundle is a production deploy, so it only runs from this click.
-    async function libraryCheck() {
-      const note = $('library-note');
-      note.textContent = 'Checking…';
-      const r = await fetch('/api/library-publish');
-      const j = await r.json().catch(() => ({}));
-      if (!r.ok) { note.textContent = j.error ?? 'Could not check.'; return; }
-      if (!j.main) return; // a copy has nothing to publish
-      $('library').classList.remove('hidden');
-      const groups: { id: string; subject: string; files: { path: string; kind: string }[]; needs: { id: string; path: string }[] }[] = j.groups ?? [];
-      ($('library-publish') as HTMLButtonElement).classList.toggle('hidden', !j.behind);
-      $('library-files').classList.toggle('hidden', !groups.length);
-      // Nothing is ticked by default: a publish only sends what you pick.
-      $('library-files').innerHTML = (groups.length > 1 ? `<label class="flex items-center gap-2 pb-1 font-medium"><input type="checkbox" id="library-all"> Check all</label>` : '') + groups.map((g) => `<div class="py-1"><label class="flex items-start gap-2"><input type="checkbox" class="library-pick mt-0.5" value="${esc(g.id)}"><span class="min-w-0"><b>${esc(g.subject)}</b> <code>${esc(g.id)}</code>` +
-        `<details class="rowfold"><summary class="flex items-center gap-1 text-stone-500">${g.files.length} file${g.files.length === 1 ? '' : 's'}${g.needs.length ? ` · needs ${esc([...new Set(g.needs.map((n) => n.id))].join(', '))}` : ''}<span class="chev size-3 [&>svg]:size-3">${CHEV}</span></summary>` +
-        g.files.map((c) => `<div><code class="break-all">${{ add: '+', change: '~', remove: '−' }[c.kind] ?? ''} ${esc(c.path)}</code></div>`).join('') + `</details></span></label></div>`).join('');
-      libraryPicked();
-      note.innerHTML = j.state === 'error' ? `<span class="text-red-600">${esc(j.error)}</span>`
-        : j.behind ? `${j.behind} unpublished change${j.behind === 1 ? '' : 's'} (live is <code>${esc(j.published)}</code>). Tick what to ship.`
-        : 'Library is current.';
-    }
-    const libraryIds = () => [...document.querySelectorAll<HTMLInputElement>('.library-pick:checked')].map((x) => x.value);
-    function libraryPicked() {
-      const b = $('library-publish') as HTMLButtonElement;
-      const n = libraryIds().length;
-      b.disabled = !n;
-      b.textContent = n ? `Publish ${n}` : 'Publish';
-      const all = document.getElementById('library-all') as HTMLInputElement | null;
-      if (all) {
-        const total = document.querySelectorAll('.library-pick').length;
-        all.checked = n === total;
-        all.indeterminate = n > 0 && n < total;
-      }
-    }
-    $('library-files').onchange = (e) => {
-      const t = e.target as HTMLInputElement;
-      if (t.id === 'library-all') document.querySelectorAll<HTMLInputElement>('.library-pick').forEach((x) => (x.checked = t.checked));
-      libraryPicked();
-    };
-    async function libraryAct(action: 'publish' | 'undo', label: string, ask: string) {
-      if (!confirm(ask)) return;
-      const out = $('library-out');
-      const bs = [$('library-publish'), $('library-undo')] as HTMLButtonElement[];
-      bs.forEach((b) => (b.disabled = true));
-      const b = $(action === 'publish' ? 'library-publish' : 'library-undo') as HTMLButtonElement;
-      b.textContent = action === 'publish' ? 'Publishing…' : 'Rolling back…';
-      try {
-        const r = await fetch('/api/library-publish', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ action, ids: libraryIds() }) });
-        const j = await r.json().catch(() => ({}));
-        out.classList.remove('hidden');
-        out.textContent = r.ok ? j.output : `Failed: ${j.error ?? r.status}`;
-        toast(r.ok ? label : 'Failed, see the output');
-        libraryCheck();
-      } finally { bs.forEach((x) => (x.disabled = false)); b.textContent = action === 'publish' ? 'Publish' : 'Undo last publish'; libraryPicked(); }
-    }
-    $('library-publish').onclick = () => libraryAct('publish', 'Published', `Publish the ${libraryIds().length} ticked change(s) to the live library? Unticked changes stay unpublished. This is a production deploy.`);
-    $('library-undo').onclick = () => libraryAct('undo', 'Rolled back', 'Roll the live library back to the previous version?');
-    libraryCheck();
 
     // What changed card: Koji's recent self-commits, each with a copy-only undo line.
     async function changesLoad() {

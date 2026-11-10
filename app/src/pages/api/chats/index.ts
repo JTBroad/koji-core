@@ -2,7 +2,7 @@ import type { APIRoute } from 'astro';
 import { listChats, createChat, checkFolder, setChatFolder, renameChat, setArchived, getChat, readMessages, switchChat, previewOf, searchChats, sideBlocker, createSideChat, detachSideChat, freshStart, type HarnessId } from '../../../lib/chats';
 import { harnessList, unusable, ADAPTERS, HARNESS_IDS } from '../../../lib/harnesses';
 import { engine } from '../../../lib/engine';
-import { MODEL_EFFORT, EFFORTS, getControl } from '../../../lib/control';
+import { modelEffort, EFFORTS, getControl } from '../../../lib/control';
 import { branchOf } from '../../../lib/git';
 import { listQueue, enqueue, unqueue } from '../../../lib/queue';
 import { limitedHarnesses } from '../../../lib/runs';
@@ -37,7 +37,7 @@ export const GET: APIRoute = ({ url }) => {
   return json({
     chats: listChats().map((c) => ({ ...c, preview: previewOf(c), ...(c.folder ? { branch: branchOf(c.folder) } : {}) })),
     harnesses: harnessesNow(),
-    modelEffort: MODEL_EFFORT,
+    modelEffort: modelEffort(),
     // solo: a non-chat job holding the repo; replying: chats working now; full: no room for another chat
     busy: { solo: engine.soloJob, replying, full: replying.length >= getControl().maxChats },
     queue: listQueue(),
@@ -53,8 +53,8 @@ export const POST: APIRoute = async ({ request }) => {
     const why = unusable(harness, getControl().harnesses);
     if (why) return json({ error: why }, 400);
     const models = ADAPTERS[harness].models;
-    const model = models.includes(b.model) ? b.model : models.includes('claude-sonnet-5-5') ? 'claude-sonnet-5-5' : models[0];
-    const effort = MODEL_EFFORT[model] === null ? null : EFFORTS.includes(b.effort) ? b.effort : MODEL_EFFORT[model];
+    const model = models.includes(b.model) ? b.model : models.find((m) => m.startsWith('claude-sonnet-')) ?? models[0];
+    const effort = modelEffort()[model] === null ? null : EFFORTS.includes(b.effort) ? b.effort : modelEffort()[model];
     const f = String(b.folder ?? '').trim() ? checkFolder(String(b.folder)) : null;
     if (f && 'error' in f) return json({ error: f.error }, 400);
     return json({ ok: true, chat: createChat(harness, model, effort, f?.folder) });
@@ -102,8 +102,8 @@ export const POST: APIRoute = async ({ request }) => {
     const why = harness === chat.harness ? null : unusable(harness, getControl().harnesses);
     if (why) return json({ error: why }, 400);
     const models = ADAPTERS[harness].models;
-    const model = models.includes(b.model) ? b.model : models.includes('claude-sonnet-5-5') ? 'claude-sonnet-5-5' : models[0];
-    const effort = MODEL_EFFORT[model] === null ? null : EFFORTS.includes(b.effort) ? b.effort : MODEL_EFFORT[model];
+    const model = models.includes(b.model) ? b.model : models.find((m) => m.startsWith('claude-sonnet-')) ?? models[0];
+    const effort = modelEffort()[model] === null ? null : EFFORTS.includes(b.effort) ? b.effort : modelEffort()[model];
     return json({ ok: true, chat: switchChat(id, harness, model, effort) });
   }
   if (b.action === 'fresh') {
@@ -149,7 +149,7 @@ export const POST: APIRoute = async ({ request }) => {
     if (!to) return json({ error: 'No other harness is turned on and free of limits.' }, 409);
     const why = unusable(to.harness as HarnessId, getControl().harnesses);
     if (why) return json({ error: why }, 400);
-    const effort = MODEL_EFFORT[to.model] === null ? null : chat.effort && EFFORTS.includes(chat.effort) ? chat.effort : MODEL_EFFORT[to.model];
+    const effort = modelEffort()[to.model] === null ? null : chat.effort && EFFORTS.includes(chat.effort) ? chat.effort : modelEffort()[to.model];
     switchChat(id, to.harness as HarnessId, to.model, effort);
     return sendOrQueue(id, 'continue');
   }

@@ -3,6 +3,10 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { claudeCommand, parseClaudeLine, CYCLE_TOOLS, SCAN_TOOLS } from './claude';
 import { claudeUsage, type Usage } from '../usage';
+import { routerModels, learnModel, canonicalModel } from '../models';
+
+// The router's models (brain/router.md) come from lib/models.ts and follow Claude Code's own latest.
+// Codex runs OpenAI models, so it uses whatever its own config picks.
 
 // Harness adapters: one per CLI. Each builds the command for one run (a chat turn or a cycle)
 // and turns the harness's JSON output into: streamed text (delta), activity lines, and the final reply.
@@ -11,8 +15,6 @@ import { claudeUsage, type Usage } from '../usage';
 export type HarnessId = 'claude' | 'copilot' | 'pi' | 'codex';
 export const HARNESS_IDS: HarnessId[] = ['claude', 'copilot', 'pi', 'codex'];
 
-/** The router's models (brain/router.md). Codex runs OpenAI models, so it uses whatever its own config picks. */
-const ROUTER_MODELS = ['claude-haiku-5-5', 'claude-sonnet-5-5', 'claude-opus-5-5', 'claude-fable-5-1'];
 
 export interface RunSpec {
   prompt: string;
@@ -71,7 +73,7 @@ const claude: Adapter = {
   note: 'Allowed: files, search, git add/commit/log, web lookups.',
   caps: { dollarCap: true, allowlist: true, web: true, resume: true, images: true, limits: 'run', fork: true },
   cmd: 'claude',
-  models: ROUTER_MODELS,
+  get models() { return routerModels(); },
   command: (r) =>
     claudeCommand({
       prompt: r.prompt, model: r.model, effort: r.effort, maxUsd: r.maxUsd, systemPrompt: r.systemPrompt, addDirs: r.addDirs,
@@ -79,6 +81,7 @@ const claude: Adapter = {
       ...(r.session ? { partial: true, ...(r.session.first ? { sessionId: r.session.id, forkFrom: r.session.forkFrom } : { resume: r.session.id }) } : {}),
     }).args,
   parse(raw, st) {
+    if (raw.includes('"subtype":"init"')) learnModel(json(raw)?.model); // the alias became this model: keep the list current
     if (raw.includes('"rate_limit_event"')) {
       const info = json(raw)?.rate_limit_info;
       const usage = claudeUsage(info);
@@ -114,9 +117,9 @@ const copilot: Adapter = {
   note: 'Copilot subscription (premium requests, no $ cost). Allowed: files, search, git add/commit/log, web lookups.',
   caps: { dollarCap: false, allowlist: true, web: true, resume: true, images: false, limits: 'poll', fork: false }, // no fork flag: --session-id would write into the main session
   cmd: 'copilot',
-  models: ROUTER_MODELS,
+  get models() { return routerModels(); },
   command: (r) => [
-    '-p', withSystem(r), '--output-format', 'json', '--model', r.model.replace(/-(\d+)-(\d+)$/, '-$1.$2'),
+    '-p', withSystem(r), '--output-format', 'json', '--model', canonicalModel(r.model).replace(/-(\d+)-(\d+)$/, '-$1.$2'),
     ...(r.session ? ['--session-id', r.session.id] : []), // same flag creates the session on turn one and resumes it after
     ...(r.effort ? ['--effort', r.effort] : []),
     '--no-ask-user', '--no-auto-update', '--disable-builtin-mcps',
@@ -153,10 +156,10 @@ const pi: Adapter = {
   note: 'Pay per use on an API key. Needs `pi` logged in to Anthropic.',
   caps: { dollarCap: false, allowlist: false, web: false, resume: true, images: false, limits: null, fork: false }, // pi has --fork, but untested with --session-id: off until it is,
   cmd: 'pi',
-  models: ROUTER_MODELS,
+  get models() { return routerModels(); },
   quietStderr: /No project session found with id/, // turn one: --session-id creates the session
   command: (r) => [
-    '-p', '--mode', 'json', '--model', `anthropic/${r.model}`,
+    '-p', '--mode', 'json', '--model', `anthropic/${canonicalModel(r.model)}`,
     ...(r.session ? ['--session-id', r.session.id] : ['--no-session']),
     ...(r.effort && PI_THINKING[r.effort] ? ['--thinking', PI_THINKING[r.effort]] : []),
     ...(r.tools === 'none' ? ['--no-tools'] : []),
