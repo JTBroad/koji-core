@@ -1,0 +1,304 @@
+---
+import Layout from '../layouts/Layout.astro';
+// A real shell on this machine (app/term-host.mjs). Off by default; opening it needs the password again.
+---
+<Layout title="Koji · Terminal" wide>
+  <header class="mb-3 flex items-center justify-between gap-3">
+    <div class="flex min-w-0 items-center gap-2">
+      <h1 class="text-xl font-semibold">Terminal</h1>
+      <span id="state" class="pill pill-muted">…</span>
+    </div>
+    <button id="toggle" class="btn hidden"></button>
+  </header>
+
+  <section id="down" class="card hidden text-sm">
+    The terminal host isn't running. It starts with the app, so restart the app (<code>node app/up.mjs</code> won't do it; stop and start the app).
+  </section>
+
+  <section id="off" class="card hidden space-y-3 text-sm">
+    <p>A real shell on this computer, in the browser. Handy for running <code>claude</code> or <code>pi</code> from your phone.</p>
+    <p class="text-stone-500">It's off until you turn it on. Opening it asks for your password again. Turning it off closes every shell and stops it being reachable over Tailscale.</p>
+    <button id="turn-on" class="btn btn-primary">Turn on</button>
+  </section>
+
+  <form id="lock" class="card hidden space-y-3">
+    <label class="block space-y-1">
+      <span class="label">Password</span>
+      <input id="password" type="password" class="input" autocomplete="current-password" required />
+    </label>
+    <p class="text-xs text-stone-500">Unlocks the terminal in this tab for 12 hours.</p>
+    <button class="btn btn-primary">Unlock</button>
+  </form>
+
+  <section id="main" class="hidden">
+    <div class="mb-2 flex items-center gap-1 overflow-x-auto" id="tabs"></div>
+    <div id="term" class="overflow-hidden rounded-lg bg-[#0c0a09] p-1"></div>
+    <div id="keys" class="mt-2 flex gap-1 overflow-x-auto pb-1">
+      <button class="btn px-3" data-key="esc">Esc</button>
+      <button class="btn px-3" data-key="tab">Tab</button>
+      <button class="btn px-3" data-key="ctrl" id="ctrl">Ctrl</button>
+      <button class="btn px-3" data-key="ctrl-c">^C</button>
+      <button class="btn px-3" data-key="left" aria-label="Left">←</button>
+      <button class="btn px-3" data-key="up" aria-label="Up">↑</button>
+      <button class="btn px-3" data-key="down" aria-label="Down">↓</button>
+      <button class="btn px-3" data-key="right" aria-label="Right">→</button>
+    </div>
+    <p id="conn" class="mt-1 text-xs text-stone-500"></p>
+  </section>
+
+  <script>
+    import { Terminal } from '@xterm/xterm';
+    import { FitAddon } from '@xterm/addon-fit';
+    import '@xterm/xterm/css/xterm.css';
+
+    type Session = { id: string; title: string; attached: number };
+    type Info = { up: boolean; port: number; enabled: boolean; sessions: Session[]; max: number };
+
+    const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
+    const TICKET_KEY = 'kojiTermTicket';
+    const SESSION_KEY = 'kojiTermSession';
+
+    let info: Info | null = null;
+    let ws: WebSocket | null = null;
+    let opened = false;
+    let current: string | null = sessionStorage.getItem(SESSION_KEY);
+    let ctrl = false;
+    let retry: ReturnType<typeof setTimeout> | undefined;
+    let failures = 0; // refusals in a row; stops a retry loop if the unlock went stale
+
+    const coarse = matchMedia('(pointer: coarse)').matches;
+    const term = new Terminal({
+      cursorBlink: true,
+      fontFamily: 'ui-monospace, SFMono-Regular, Consolas, "Cascadia Mono", monospace',
+      fontSize: coarse ? 12 : 14,
+      scrollback: 5000,
+      theme: { background: '#0c0a09', foreground: '#e7e5e4', cursor: '#f59e0b', selectionBackground: '#57534e' },
+    });
+    const fit = new FitAddon();
+    term.loadAddon(fit);
+    let termOpened = false;
+
+    const ticket = (): string | null => {
+      try {
+        const t = JSON.parse(sessionStorage.getItem(TICKET_KEY) ?? 'null');
+        return t && t.exp > Date.now() + 60_000 ? t.ticket : null;
+      } catch { return null; }
+    };
+
+    const showError = (msg: string) => {
+      const el = $('error');
+      el.textContent = msg;
+      el.classList.toggle('hidden', !msg);
+    };
+
+    async function api(body?: unknown) {
+      const res = await fetch('/api/terminal', body ? { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) } : {});
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data.error ?? `Request failed (${res.status})`);
+      return data;
+    }
+
+    function wsBase(): string {
+      // Over Tailscale the host is mounted at /term on the same https origin; locally it has its own port.
+      return location.hostname.endsWith('.ts.net') ? `wss://${location.host}/term` : `ws://${location.hostname}:${info!.port}`;
+    }
+
+    // ---------- layout ----------
+
+    function sizeTerm() {
+      const box = $('term');
+      const vh = window.visualViewport?.height ?? innerHeight;
+      const below = $('keys').offsetHeight + $('conn').offsetHeight + 24;
+      box.style.height = `${Math.max(160, vh - box.getBoundingClientRect().top - below)}px`;
+      if (!termOpened) return;
+      fit.fit();
+      send({ t: 'r', c: term.cols, r: term.rows });
+    }
+    addEventListener('resize', sizeTerm);
+    window.visualViewport?.addEventListener('resize', sizeTerm);
+
+    // ---------- rendering ----------
+
+    function render() {
+      const i = info!;
+      const pill = $('state');
+      pill.textContent = !i.up ? 'Host down' : i.enabled ? 'On' : 'Off';
+      pill.className = `pill ${!i.up ? 'pill-failed' : i.enabled ? 'pill-done' : 'pill-muted'}`;
+
+      const toggle = $('toggle');
+      toggle.classList.toggle('hidden', !i.up || !i.enabled);
+      toggle.textContent = 'Turn off';
+
+      const unlocked = !!ticket();
+      $('down').classList.toggle('hidden', i.up);
+      $('off').classList.toggle('hidden', !i.up || i.enabled);
+      $('lock').classList.toggle('hidden', !i.up || !i.enabled || unlocked);
+      $('main').classList.toggle('hidden', !i.up || !i.enabled || !unlocked);
+
+      const tabs = $('tabs');
+      tabs.replaceChildren(...i.sessions.map((s) => {
+        const wrap = document.createElement('div');
+        wrap.className = `flex shrink-0 items-center rounded-lg border ${s.id === current ? 'border-amber-600 bg-amber-600/10' : 'border-stone-300 dark:border-stone-700'}`;
+        const open = document.createElement('button');
+        open.className = 'px-3 py-2 text-sm pointer-coarse:min-h-11';
+        open.textContent = s.title;
+        open.onclick = () => connect(s.id);
+        const kill = document.createElement('button');
+        kill.className = 'px-2 py-2 text-stone-500 hover:text-red-600 pointer-coarse:min-h-11';
+        kill.setAttribute('aria-label', `Close ${s.title}`);
+        kill.textContent = '×';
+        kill.onclick = async () => {
+          if (!confirm(`Close ${s.title}? Anything running in it stops.`)) return;
+          await api({ action: 'kill', id: s.id }).catch((e) => showError(e.message));
+          if (s.id === current) { current = null; sessionStorage.removeItem(SESSION_KEY); }
+          setTimeout(refresh, 300);
+        };
+        wrap.append(open, kill);
+        return wrap;
+      }));
+      const add = document.createElement('button');
+      add.className = 'btn shrink-0';
+      add.textContent = '+ New';
+      add.disabled = i.sessions.length >= i.max;
+      add.onclick = () => connect('new');
+      tabs.append(add);
+
+      if (!$('main').classList.contains('hidden')) {
+        if (!termOpened) { term.open($('term')); termOpened = true; }
+        sizeTerm();
+        if (!ws) connect(current && i.sessions.some((s) => s.id === current) ? current : i.sessions[0]?.id ?? 'new');
+      } else {
+        disconnect();
+      }
+    }
+
+    async function refresh() {
+      try {
+        info = await api();
+        showError('');
+        render();
+      } catch (e) {
+        showError((e as Error).message);
+      }
+    }
+
+    // ---------- connection ----------
+
+    function send(msg: unknown) {
+      if (ws?.readyState === WebSocket.OPEN) ws.send(JSON.stringify(msg));
+    }
+
+    function disconnect() {
+      clearTimeout(retry);
+      if (ws) { ws.onclose = null; ws.close(); ws = null; }
+    }
+
+    function connect(id: string) {
+      const t = ticket();
+      if (!t || !info) return render();
+      disconnect();
+      term.reset();
+      opened = false;
+      $('conn').textContent = 'Connecting…';
+      const url = `${wsBase()}/ws?ticket=${encodeURIComponent(t)}&session=${encodeURIComponent(id)}&cols=${term.cols}&rows=${term.rows}`;
+      const sock = new WebSocket(url);
+      ws = sock;
+      sock.onopen = () => { opened = true; failures = 0; $('conn').textContent = 'Connected'; term.focus(); };
+      sock.onmessage = (e) => {
+        const m = JSON.parse(e.data);
+        if (m.t === 'o') term.write(m.d);
+        else if (m.t === 's') {
+          current = m.id;
+          sessionStorage.setItem(SESSION_KEY, m.id);
+          sizeTerm();
+          if (id === 'new') refresh();
+        } else if (m.t === 'x') term.write(`\r\n\x1b[2m[shell exited${m.code ? ` with ${m.code}` : ''}]\x1b[0m\r\n`);
+      };
+      sock.onclose = (e) => {
+        if (ws !== sock) return;
+        ws = null;
+        if (e.code === 1000) { $('conn').textContent = 'Shell closed.'; current = null; sessionStorage.removeItem(SESSION_KEY); refresh(); return; }
+        if (!opened) {
+          // Refused before it opened: ticket expired, session gone, too many, or turned off. Recheck and pick again.
+          $('conn').textContent = 'Could not connect.';
+          if (++failures >= 2) {
+            failures = 0;
+            sessionStorage.removeItem(TICKET_KEY);
+            showError('Could not open a shell. Unlock again, or check that the terminal is on.');
+          }
+          if (id !== 'new') { current = null; sessionStorage.removeItem(SESSION_KEY); }
+          refresh();
+          return;
+        }
+        // Dropped (network, phone sleep): come back to the same shell.
+        $('conn').textContent = 'Disconnected, reconnecting…';
+        retry = setTimeout(() => current && connect(current), 1500);
+      };
+    }
+
+    document.addEventListener('visibilitychange', () => {
+      if (document.visibilityState === 'visible' && !ws && current && ticket() && info?.enabled) connect(current);
+    });
+
+    // ---------- input ----------
+
+    const KEYS: Record<string, string> = { esc: '\x1b', tab: '\t', 'ctrl-c': '\x03', left: '\x1b[D', up: '\x1b[A', down: '\x1b[B', right: '\x1b[C' };
+
+    term.onData((d) => {
+      if (ctrl && d.length === 1) {
+        const c = d.toUpperCase().charCodeAt(0);
+        if (c >= 64 && c <= 95) d = String.fromCharCode(c - 64);
+        setCtrl(false);
+      }
+      send({ t: 'i', d });
+    });
+
+    function setCtrl(on: boolean) {
+      ctrl = on;
+      $('ctrl').classList.toggle('btn-primary', on);
+    }
+
+    $('keys').addEventListener('pointerdown', (e) => {
+      const b = (e.target as HTMLElement).closest('button');
+      if (!b) return;
+      e.preventDefault(); // keep the phone keyboard up
+      const key = b.dataset.key!;
+      if (key === 'ctrl') setCtrl(!ctrl);
+      else send({ t: 'i', d: KEYS[key] });
+      term.focus();
+    });
+
+    // ---------- on / off / unlock ----------
+
+    $('turn-on').onclick = async () => {
+      try { await api({ action: 'enable', on: true }); } catch (e) { return showError((e as Error).message); }
+      refresh();
+    };
+
+    $('toggle').onclick = async () => {
+      const n = info?.sessions.length ?? 0;
+      if (!confirm(n ? `Turn the terminal off? This closes ${n} open shell${n > 1 ? 's' : ''}.` : 'Turn the terminal off?')) return;
+      disconnect();
+      try { await api({ action: 'enable', on: false }); } catch (e) { return showError((e as Error).message); }
+      current = null;
+      sessionStorage.removeItem(SESSION_KEY);
+      refresh();
+    };
+
+    $('lock').addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const input = $<HTMLInputElement>('password');
+      try {
+        const t = await api({ action: 'unlock', password: input.value });
+        sessionStorage.setItem(TICKET_KEY, JSON.stringify(t));
+        input.value = '';
+        showError('');
+        render();
+      } catch (err) {
+        showError((err as Error).message);
+      }
+    });
+
+    refresh();
+  </script>
+</Layout>

@@ -1,0 +1,269 @@
+import { sync as spawnSync } from 'cross-spawn';
+import fs from 'node:fs';
+import path from 'node:path';
+import { claudeCommand, parseClaudeLine, CYCLE_TOOLS, SCAN_TOOLS } from './claude';
+import { claudeUsage, type Usage } from '../usage';
+
+// Harness adapters: one per CLI. Each builds the command for one run (a chat turn or a cycle)
+// and turns the harness's JSON output into: streamed text (delta), activity lines, and the final reply.
+// Which ones the user can pick is a setting (control.harnesses); Claude Code is on by default.
+
+export type HarnessId = 'claude' | 'copilot' | 'pi' | 'codex';
+export const HARNESS_IDS: HarnessId[] = ['claude', 'copilot', 'pi', 'codex'];
+
+/** The router's models (brain/router.md). Codex runs OpenAI models, so it uses whatever its own config picks. */
+const ROUTER_MODELS = ['claude-haiku-5-5', 'claude-sonnet-5-5', 'claude-opus-5-5', 'claude-fable-5-1'];
+
+export interface RunSpec {
+  prompt: string;
+  model: string;
+  effort: string | null;
+  tools: 'none' | 'cycle' | 'scan'; // none: answer only · cycle: files + git · scan: cycle + web lookups (chat uses scan)
+  maxUsd: number | null; // only Claude Code can enforce this; the others are bounded by the time limit
+  systemPrompt?: string; // replaces the default system prompt where the harness allows it, else goes before the prompt
+  addDirs?: string[];
+  cwd?: string; // the folder the run starts in, when it's not Koji's own (a workspace-folder chat)
+  session?: { id: string; first: boolean; forkFrom?: string }; // chat: keep the conversation (later turns resume `id`). forkFrom: turn one copies that session (side chat)
+}
+
+export interface Parsed {
+  delta?: string;
+  line?: string;
+  done?: { ok: boolean; costUsd: number | null; text: string; sessionId?: string; ctx?: number }; // ctx: tokens the model read this turn (Claude chats only)
+  usage?: Usage; // a fresh subscription-usage reading (Claude Code reports one every run)
+  limit?: { resetsAt: string | null }; // the harness says it is out of usage (and when it comes back, if known)
+}
+
+/** Text a harness prints when a run stops on a usage or rate limit (used when it gives no structured signal). */
+export const LIMIT_TEXT = /hit your (?:usage )?limit|usage limit|rate.?limit|quota (?:exceeded|exhausted)|too many requests/i;
+
+/** What a harness can do. The UI shows these as badges, and code checks them instead of harness names. */
+export interface Caps {
+  dollarCap: boolean; // enforces a per-run $ limit itself (the others are bounded by the time limit)
+  allowlist: boolean; // only allowlisted commands run (otherwise: full tools, or a sandbox)
+  web: boolean; // can look things up on the web
+  resume: boolean; // a chat continues the same harness session across messages
+  images: boolean; // reads attached photos natively (the others get only the file path in the prompt)
+  limits: 'run' | 'poll' | null; // subscription usage: comes with every run, is read separately, or isn't tracked
+  fork: boolean; // a new session can start as a copy of another (side chats); the original isn't touched
+}
+
+interface Adapter {
+  label: string;
+  note: string; // shown in the UI: what the badges don't say
+  caps: Caps;
+  cmd: string;
+  models: string[];
+  quietStderr?: RegExp; // harmless stderr: not logged, never shown as why a run failed
+  command(r: RunSpec): string[];
+  parse(raw: string, st: Record<string, any>): Parsed; // st lives for one run; st.chat is set for chat turns
+}
+
+const short = (s: unknown, n = 100) => {
+  const t = String(s ?? '').replace(/\s+/g, ' ').trim();
+  return t.length > n ? t.slice(0, n - 1) + '…' : t;
+};
+const json = (raw: string) => { try { return JSON.parse(raw); } catch { return null; } };
+const withSystem = (r: RunSpec) => (r.systemPrompt ? `${r.systemPrompt}\n\n${r.prompt}` : r.prompt);
+
+const claude: Adapter = {
+  label: 'Claude Code',
+  note: 'Allowed: files, search, git add/commit/log, web lookups.',
+  caps: { dollarCap: true, allowlist: true, web: true, resume: true, images: true, limits: 'run', fork: true },
+  cmd: 'claude',
+  models: ROUTER_MODELS,
+  command: (r) =>
+    claudeCommand({
+      prompt: r.prompt, model: r.model, effort: r.effort, maxUsd: r.maxUsd, systemPrompt: r.systemPrompt, addDirs: r.addDirs,
+      allowedTools: r.tools === 'cycle' ? CYCLE_TOOLS : r.tools === 'scan' ? SCAN_TOOLS : [], noTools: r.tools === 'none', cwd: r.cwd,
+      ...(r.session ? { partial: true, ...(r.session.first ? { sessionId: r.session.id, forkFrom: r.session.forkFrom } : { resume: r.session.id }) } : {}),
+    }).args,
+  parse(raw, st) {
+    if (raw.includes('"rate_limit_event"')) {
+      const info = json(raw)?.rate_limit_info;
+      const usage = claudeUsage(info);
+      const resets = typeof info?.resetsAt === 'number' ? new Date(info.resetsAt * 1000).toISOString() : null;
+      return { ...(usage ? { usage } : {}), ...(info?.status === 'rejected' ? { limit: { resetsAt: resets } } : {}) };
+    }
+    if (!st.chat) {
+      const p = parseClaudeLine(raw);
+      return { line: p.line, done: p.done && { ok: p.done.ok, costUsd: p.done.costUsd, text: p.done.text } };
+    }
+    // Chat: text streams as deltas, so only tool calls become activity lines.
+    const d = json(raw);
+    if (!d) return {};
+    if (d.type === 'stream_event' && d.event?.type === 'content_block_delta' && d.event.delta?.type === 'text_delta') return { delta: d.event.delta.text };
+    if (d.type === 'assistant') {
+      const u = d.message?.usage; // the last call of the turn reads the whole conversation: that is the size a cold cache would re-read
+      if (u) st.ctx = (u.input_tokens ?? 0) + (u.cache_read_input_tokens ?? 0) + (u.cache_creation_input_tokens ?? 0);
+      const tools = (d.message?.content ?? []).filter((c: any) => c.type === 'tool_use')
+        .map((c: any) => `→ ${c.name}${c.input?.file_path || c.input?.command || c.input?.pattern ? ': ' + short(c.input.file_path ?? c.input.command ?? c.input.pattern) : ''}`);
+      return tools.length ? { line: tools.join('  ') } : {};
+    }
+    if (d.type === 'result') return { done: { ok: d.subtype === 'success' && !d.is_error, costUsd: typeof d.total_cost_usd === 'number' ? d.total_cost_usd : null, text: String(d.result ?? ''), ...(st.ctx ? { ctx: st.ctx } : {}) } };
+    return {};
+  },
+};
+
+// GitHub Copilot CLI: `--output-format json` event stream. Runs on the Copilot subscription
+// (premium requests, no dollar cost). Loads AGENTS.md and .claude/skills on its own.
+// Model IDs use dots: claude-sonnet-5-5 → claude-sonnet-5.5.
+const COPILOT_SHELL = ['git add', 'git commit', 'git log', 'git status', 'git diff', 'git rm', 'ls', 'date', 'grep'];
+const copilot: Adapter = {
+  label: 'Copilot CLI',
+  note: 'Copilot subscription (premium requests, no $ cost). Allowed: files, search, git add/commit/log, web lookups.',
+  caps: { dollarCap: false, allowlist: true, web: true, resume: true, images: false, limits: 'poll', fork: false }, // no fork flag: --session-id would write into the main session
+  cmd: 'copilot',
+  models: ROUTER_MODELS,
+  command: (r) => [
+    '-p', withSystem(r), '--output-format', 'json', '--model', r.model.replace(/-(\d+)-(\d+)$/, '-$1.$2'),
+    ...(r.session ? ['--session-id', r.session.id] : []), // same flag creates the session on turn one and resumes it after
+    ...(r.effort ? ['--effort', r.effort] : []),
+    '--no-ask-user', '--no-auto-update', '--disable-builtin-mcps',
+    // Copilot can't hide its read tools; with none, it gets no write/shell permission and no Koji files.
+    ...(r.tools === 'none' ? ['--no-custom-instructions']
+      : ['--allow-tool=write', ...COPILOT_SHELL.map((c) => `--allow-tool=shell(${c})`), ...(r.tools === 'scan' ? ['--allow-all-urls'] : [])]),
+    ...(r.addDirs ?? []).flatMap((d) => ['--add-dir', d]),
+  ],
+  parse(raw, st) {
+    const d = json(raw);
+    if (!d) return {};
+    if (d.type === 'assistant.message_delta') return st.chat ? { delta: d.data?.deltaContent ?? '' } : {};
+    if (d.type === 'assistant.message' && d.data?.content) {
+      st.text = d.data.content; // the result event carries no text
+      if (!st.chat) return { line: short(d.data.content, 160) };
+    }
+    if (d.type === 'tool.execution_start') {
+      const a = d.data?.arguments ?? {};
+      const what = a.path ?? a.command ?? a.pattern ?? a.url ?? '';
+      return { line: `→ ${d.data?.toolName}${what ? ': ' + short(what) : ''}` };
+    }
+    if (d.type === 'result') {
+      const n = d.usage?.premiumRequests;
+      return { line: n != null ? `premium requests: ${n}` : undefined, done: { ok: d.exitCode === 0 && !!st.text, costUsd: null, text: st.text ?? '' } };
+    }
+    return {};
+  },
+};
+
+// pi: `--mode json` event stream. Untested here until pi is logged in to Anthropic.
+const PI_THINKING: Record<string, string> = { low: 'low', medium: 'medium', high: 'high', xhigh: 'xhigh', max: 'xhigh' };
+const pi: Adapter = {
+  label: 'pi',
+  note: 'Pay per use on an API key. Needs `pi` logged in to Anthropic.',
+  caps: { dollarCap: false, allowlist: false, web: false, resume: true, images: false, limits: null, fork: false }, // pi has --fork, but untested with --session-id: off until it is,
+  cmd: 'pi',
+  models: ROUTER_MODELS,
+  quietStderr: /No project session found with id/, // turn one: --session-id creates the session
+  command: (r) => [
+    '-p', '--mode', 'json', '--model', `anthropic/${r.model}`,
+    ...(r.session ? ['--session-id', r.session.id] : ['--no-session']),
+    ...(r.effort && PI_THINKING[r.effort] ? ['--thinking', PI_THINKING[r.effort]] : []),
+    ...(r.tools === 'none' ? ['--no-tools'] : []),
+    ...(r.systemPrompt ? ['--system-prompt', r.systemPrompt] : []),
+    r.prompt,
+  ],
+  parse(raw, st) {
+    const d = json(raw);
+    if (!d) return {};
+    if (d.type === 'message_update' && d.assistantMessageEvent?.type === 'text_delta') return st.chat ? { delta: d.assistantMessageEvent.delta } : {};
+    if (d.type === 'tool_execution_start') return { line: `→ ${d.toolName}${d.args?.path || d.args?.command ? ': ' + short(d.args.path ?? d.args.command) : ''}` };
+    if (d.type === 'agent_end') {
+      if (d.willRetry) return { line: 'pi hit a retryable error and is trying again' }; // 429/overload: pi runs again and sends another agent_end
+      const assistant = (d.messages ?? []).filter((m: any) => m.role === 'assistant');
+      const last = assistant[assistant.length - 1];
+      const text = (last?.content ?? []).filter((c: any) => c.type === 'text').map((c: any) => c.text).join('\n');
+      const cost = assistant.reduce((s: number, m: any) => s + (m.usage?.cost?.total ?? 0), 0);
+      return { done: { ok: !!last && last.stopReason !== 'error', costUsd: cost || null, text } };
+    }
+    return {};
+  },
+};
+
+// Codex CLI: `codex exec --json` event stream. Written from the docs, untested until Codex is installed.
+// Runs OpenAI models; "default" leaves the model to Codex's own config. Codex picks its own session
+// id (thread_id), so the app stores it after turn one and resumes with `exec resume <id>`.
+const CODEX_EFFORT: Record<string, string> = { low: 'low', medium: 'medium', high: 'high', xhigh: 'xhigh', max: 'xhigh' };
+const codex: Adapter = {
+  label: 'Codex',
+  note: 'OpenAI models via your Codex login (model: Codex default). Sandboxed to this folder.',
+  caps: { dollarCap: false, allowlist: false, web: false, resume: true, images: false, limits: 'poll', fork: false }, // exec resume has no fork
+  cmd: 'codex',
+  models: ['default'],
+  command: (r) => [
+    'exec', '--json', '--skip-git-repo-check', '--sandbox', r.tools === 'none' ? 'read-only' : 'workspace-write',
+    ...(r.model !== 'default' ? ['-m', r.model] : []),
+    ...(r.effort && CODEX_EFFORT[r.effort] ? ['-c', `model_reasoning_effort=${CODEX_EFFORT[r.effort]}`] : []),
+    ...(r.addDirs ?? []).flatMap((d) => ['--add-dir', d]),
+    ...(!r.session ? ['--ephemeral'] : r.session.first ? [] : ['resume', r.session.id]),
+    withSystem(r),
+  ],
+  parse(raw, st) {
+    const d = json(raw);
+    if (!d) return {};
+    if (d.type === 'thread.started') st.thread = d.thread_id;
+    const it = d.item ?? {};
+    if (d.type === 'item.started' && it.type === 'command_execution') return { line: `→ shell: ${short(it.command)}` };
+    if (d.type === 'item.completed' && it.type === 'file_change') return { line: `→ edit: ${short((it.changes ?? []).map((c: any) => c.path).join(', '))}` };
+    if (d.type === 'item.completed' && it.type === 'agent_message' && it.text) {
+      st.text = it.text;
+      return st.chat ? { delta: (st.sent ? '\n\n' : '') + (st.sent = it.text) } : { line: short(it.text, 160) }; // no token streaming: one delta per message
+    }
+    if (d.type === 'error') return { line: `error: ${short(d.message, 200)}` };
+    if (d.type === 'turn.failed') return { done: { ok: false, costUsd: null, text: String(d.error?.message ?? 'turn failed'), sessionId: st.thread } };
+    if (d.type === 'turn.completed') return { done: { ok: !!st.text, costUsd: null, text: st.text ?? '', sessionId: st.thread } };
+    return {};
+  },
+};
+
+export const ADAPTERS: Record<HarnessId, Adapter> = { claude, copilot, pi, codex };
+
+/**
+ * What to actually spawn. On Windows, npm installs CLIs as `.cmd` shims, and cmd.exe cuts arguments
+ * at a newline (a multi-line chat message would lose the prompt and every flag after it). So for an
+ * npm shim, run its script with node directly. Real executables and macOS/Linux are unchanged.
+ */
+export function spawnTarget(cmd: string, args: string[]): { cmd: string; args: string[] } {
+  if (process.platform !== 'win32') return { cmd, args };
+  for (const dir of (process.env.PATH ?? '').split(path.delimiter).filter(Boolean)) {
+    if (fs.existsSync(path.join(dir, cmd + '.exe'))) break;
+    const shim = path.join(dir, cmd + '.cmd');
+    if (!fs.existsSync(shim)) continue;
+    const js = fs.readFileSync(shim, 'utf8').match(/"%dp0%\\([^"]+\.(?:js|mjs|cjs))"\s+%\*/)?.[1];
+    if (js && fs.existsSync(path.join(dir, js))) return { cmd: process.execPath, args: [path.join(dir, js), ...args] };
+    break;
+  }
+  return { cmd, args };
+}
+
+const cache = new Map<string, { ok: boolean; why: string; at: number }>();
+/** Is the harness CLI installed and runnable? Re-checked every 5 minutes; failures say why. */
+function check(id: HarnessId) {
+  const a = ADAPTERS[id];
+  const hit = cache.get(a.cmd);
+  if (hit && Date.now() - hit.at < 300_000) return hit;
+  const r = spawnSync(a.cmd, ['--version'], { timeout: 20_000, windowsHide: true, encoding: 'utf8' });
+  const code = (r.error as NodeJS.ErrnoException | undefined)?.code;
+  const why = r.error ? (code === 'ENOENT' ? `not installed (no \`${a.cmd}\` on PATH)` : `${a.cmd}: ${code ?? r.error.message}`)
+    : r.status !== 0 ? `${a.cmd} --version exited ${r.status}${r.signal ? ' (' + r.signal + ')' : ''}: ${String(r.stderr ?? '').trim().slice(0, 120)}` : '';
+  const res = { ok: !why, why, at: Date.now() };
+  cache.set(a.cmd, res);
+  return res;
+}
+export const available = (id: HarnessId) => check(id).ok;
+
+/** Why a job can't run on this harness right now, or null if it can. */
+export function unusable(id: HarnessId, enabled: Partial<Record<HarnessId, boolean>>): string | null {
+  if (!ADAPTERS[id]) return `Unknown harness "${id}".`;
+  if (!enabled[id]) return `${ADAPTERS[id].label} is turned off in Settings → Harnesses.`;
+  const c = check(id);
+  return c.ok ? null : `${ADAPTERS[id].label} is ${c.why}.`;
+}
+
+/** Every harness with its switch, install status, and models, for the UI. */
+export function harnessList(enabled: Partial<Record<HarnessId, boolean>>) {
+  return HARNESS_IDS.map((id) => {
+    const c = check(id);
+    return { id, label: ADAPTERS[id].label, enabled: !!enabled[id], available: c.ok, why: c.why, note: ADAPTERS[id].note, caps: ADAPTERS[id].caps, models: ADAPTERS[id].models };
+  });
+}

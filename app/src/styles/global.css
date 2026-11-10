@@ -1,0 +1,188 @@
+@import "tailwindcss";
+
+/* Dark canvas is true black, by design. stone-950 is the dark background everywhere. */
+@theme { --color-stone-950: #000; }
+
+@layer base {
+  /* --nav: the sticky nav's height (h-14 plus its 1px border); bars pinned under it stick here */
+  /* --main-pb: main's bottom padding; 0 in an open phone chat so the composer sits on the bottom edge */
+  html { --nav: calc(3.5rem + 1px); --main-pb: 1.25rem; @apply bg-stone-50 text-stone-900 dark:bg-stone-950 dark:text-stone-100; }
+  body { @apply min-h-dvh antialiased; font-family: ui-sans-serif, system-ui, sans-serif; }
+  /* Native controls (dropdown lists, date pickers, scrollbars) follow the theme. Options need a real background:
+     on a transparent select the browser draws its list white, under our light dark-mode text. */
+  html { color-scheme: light dark; }
+  select option, select optgroup { @apply bg-white text-stone-900 dark:bg-stone-900 dark:text-stone-100; }
+}
+
+@layer components {
+  .card { @apply rounded-xl border border-stone-200 bg-white p-4 dark:border-stone-800 dark:bg-stone-900; }
+  /* pointer-coarse: 44px tap targets on touch screens (the iOS minimum) */
+  .btn { @apply pointer-coarse:min-h-11 inline-flex items-center justify-center gap-1 rounded-lg border border-stone-300 px-3 py-2 text-sm font-medium hover:bg-stone-100 disabled:opacity-40 dark:border-stone-700 dark:hover:bg-stone-800; }
+  .btn-primary { @apply border-transparent bg-amber-600 text-white hover:bg-amber-700 disabled:bg-stone-200 disabled:text-stone-500 disabled:opacity-100 dark:hover:bg-amber-500 dark:disabled:bg-stone-800 dark:disabled:text-stone-500; }
+  /* Same orange, softer: a tint with orange text, for buttons that sit on screen all the time (New chat) */
+  .btn-soft { @apply border-transparent bg-amber-500/15 text-amber-700 hover:bg-amber-500/25 dark:text-amber-400; }
+  /* Same red, softer: Stop sits on screen for the whole run */
+  .btn-soft-danger { @apply border-transparent bg-red-500/15 text-red-700 hover:bg-red-500/25 dark:text-red-300; }
+  .btn-danger { @apply border-transparent bg-red-600 text-white hover:bg-red-700; }
+  /* Status pills: the same words and colors on every page (see pill() in scripts/ui.ts) */
+  .pill { @apply inline-flex shrink-0 items-center gap-1 rounded-full px-2 py-0.5 text-xs font-semibold whitespace-nowrap; }
+  .pill-working { @apply bg-stone-200 text-stone-800 dark:bg-stone-800 dark:text-stone-200; }
+  .pill-done { @apply bg-emerald-100 text-emerald-800 dark:bg-emerald-950 dark:text-emerald-300; }
+  .pill-failed { @apply bg-red-100 text-red-800 dark:bg-red-950 dark:text-red-300; }
+  .pill-waiting { @apply bg-amber-100 text-amber-800 dark:bg-amber-950 dark:text-amber-300; }
+  .pill-muted { @apply bg-stone-200 text-stone-700 dark:bg-stone-800 dark:text-stone-300; }
+  /* Pinned bar under the nav for drill-down pages (a chat, a note): back button plus title */
+  /* Tucked 1px under the nav and solid: on phones a fractional pixel ratio can round open a hairline gap at exactly
+     --nav, and a see-through bar let scrolled text show through */
+  .subhead { @apply sticky top-[calc(var(--nav)-1px)] z-30 -mx-4 mb-4 flex items-center gap-1 border-b border-stone-200 bg-stone-50 px-4 py-2 dark:border-stone-800 dark:bg-stone-950; }
+  /* Phones in an open chat: no app nav, the chat's own bar sits at the top (set by chat.astro) */
+  @media (max-width: 767px) { html.in-thread { --nav: 1px; --main-pb: 0px; } html.in-thread body > nav { display: none; } }
+  /* The chat's bar: a short fade under it, so scrolled messages don't butt against its edge */
+  #main > .subhead::after { content: ''; @apply pointer-events-none absolute inset-x-0 top-full h-3 bg-linear-to-b from-stone-50 to-transparent dark:from-stone-950; }
+  .back { @apply -my-1.5 -ml-3 flex size-11 shrink-0 items-center justify-center rounded-xl text-3xl leading-none text-stone-500 active:bg-stone-200 dark:active:bg-stone-800; }
+  .label { @apply text-xs font-semibold uppercase tracking-wide text-stone-500; }
+  /* text-base (16px): smaller text makes iOS zoom the page when a field is focused */
+  .input { @apply w-full rounded-lg border border-stone-300 bg-transparent px-3 py-2 text-base dark:border-stone-700; }
+  /* Login only: the form sits flat a little above the middle (2.5rem is main's own padding), the field is in the composer's family */
+  .login-wrap { @apply flex min-h-[calc(100dvh-2.5rem)] flex-col justify-center pb-[14dvh]; }
+  .login-field { @apply min-h-12 w-full rounded-lg border border-stone-200 bg-white px-3.5 text-base outline-none placeholder:text-stone-500 focus:border-amber-500 focus:ring-1 focus:ring-amber-500/25 dark:border-stone-800 dark:bg-stone-900; }
+  /* One red, the .pill-failed text color, for the border and the message */
+  .login-field[aria-invalid='true'] { @apply border-red-800 focus:border-red-800 focus:ring-red-800/20 dark:border-red-300 dark:focus:border-red-300 dark:focus:ring-red-300/15; }
+  /* Too many tries: same red as the message, so the page gives one signal */
+  .login-field[data-wait] { @apply border-red-800 focus:border-red-800 focus:ring-red-800/20 dark:border-red-300 dark:focus:border-red-300 dark:focus:ring-red-300/15; }
+  /* .btn-soft's exact tint, full size. One step stronger once there's a password to send */
+  .login-submit { @apply min-h-12 w-full border-transparent bg-amber-500/15 text-base text-amber-700 hover:bg-amber-500/25 dark:text-amber-400 dark:hover:bg-amber-500/25; }
+  .login-field:not(:placeholder-shown) ~ .login-submit { @apply bg-amber-500/25 hover:bg-amber-500/35 dark:hover:bg-amber-500/35; }
+}
+
+/* Rendered markdown (inbox bodies, memory notes) */
+.md { @apply space-y-2 text-sm leading-relaxed; }
+.md h1, .md h2, .md h3 { @apply mt-3 font-semibold; }
+.md ul { @apply list-disc pl-5; }
+.md ol { @apply list-decimal pl-5; }
+.md a { @apply text-amber-700 underline dark:text-amber-500; }
+.md code { @apply rounded bg-stone-100 px-1 py-0.5 text-[0.85em] dark:bg-stone-800; }
+.md pre { @apply overflow-auto rounded-lg bg-stone-100 p-3 dark:bg-stone-800; }
+.md pre code { @apply bg-transparent p-0; }
+.code-copy { @apply absolute right-1.5 top-1.5 grid size-7 place-items-center rounded-md bg-stone-100/90 text-stone-500 hover:text-stone-900 dark:bg-stone-800/90 dark:hover:text-stone-100; }
+.code-copy svg { @apply size-3.5; }
+.jump { @apply absolute bottom-full left-1/2 mb-3 -translate-x-1/2 items-center gap-1.5 whitespace-nowrap rounded-full border border-stone-200 bg-white px-3 py-1.5 text-xs font-medium text-stone-600 shadow-md hover:text-stone-900 dark:border-stone-700 dark:bg-stone-900 dark:text-stone-300 dark:hover:text-stone-100; }
+.jump svg { @apply size-3.5; }
+.md table { @apply w-full text-left text-xs; }
+.md th, .md td { @apply border-b border-stone-200 py-1 pr-2 dark:border-stone-800; }
+.md blockquote { @apply border-l-2 border-stone-300 pl-3 text-stone-500; }
+/* [[note]] links: quiet, underlined only on hover; a missing note stays dashed */
+.md a.wikilink { @apply no-underline hover:underline; }
+.md a.missing { @apply underline decoration-dashed text-stone-500 dark:text-stone-400; }
+/* Uploads in inbox text (lib/files.ts uploadChips): chat's file chip, or an image thumbnail */
+.md a.file-chip { @apply my-1 flex w-fit max-w-full items-center gap-2 rounded-lg bg-stone-300/60 px-2.5 py-1.5 text-xs text-stone-800 no-underline hover:bg-stone-300 dark:bg-stone-900/70 dark:text-stone-200 dark:hover:bg-stone-900; }
+.md a.file-thumb { @apply my-1 block w-fit max-w-full overflow-hidden rounded-2xl; }
+.md a.file-thumb img { @apply h-32 w-auto max-w-full object-cover; }
+
+/* Chat */
+/* The message box: chat, and replies on inbox items */
+.composer { @apply rounded-3xl border border-stone-200 bg-white p-1.5 sm:p-2 shadow-lg shadow-stone-900/5 dark:border-stone-800 dark:bg-stone-900 dark:shadow-none; }
+.composer textarea { @apply max-h-60 w-full resize-none bg-transparent px-2.5 pt-1.5 pb-0.5 text-base outline-none sm:py-1.5; }
+.send { @apply flex size-8 sm:size-9 shrink-0 items-center justify-center rounded-full bg-stone-900 text-lg text-white hover:bg-stone-700 disabled:opacity-40 dark:bg-stone-100 dark:text-stone-900 dark:hover:bg-white; }
+.icon-btn { @apply flex size-8 sm:size-9 shrink-0 items-center justify-center text-stone-500 hover:text-stone-900 dark:text-stone-400 dark:hover:text-stone-100; }
+/* Quiet actions in timeline rows: muted like the row, no underline, brighter on hover */
+.quiet-act { @apply rounded px-1 font-medium text-stone-500 hover:bg-stone-200 hover:text-stone-900 dark:text-stone-400 dark:hover:bg-stone-800 dark:hover:text-stone-100; }
+/* Busy-tail rows (Working, a job running, Up next): the meta tier, one "label · detail · Action" rhythm.
+   The action's own padding is pulled back so every dot has the same gap on both sides. */
+.trow { @apply flex items-center gap-1 text-xs text-stone-400 dark:text-stone-500; }
+.trow > span:first-child, #steps > span:first-child { @apply mr-0.5; }
+.trow .quiet-act { @apply -mx-1 text-stone-500 dark:text-stone-400; }
+.icon-act { @apply flex size-7 items-center justify-center rounded-full text-stone-500 hover:bg-stone-200 hover:text-stone-900 dark:hover:bg-stone-800 dark:hover:text-stone-100; }
+.icon-act svg { @apply size-4; }
+/* Small dropdown menus (inbox item: status, ⋯): a <details> with a floating list */
+.menu > summary::-webkit-details-marker { display: none; }
+.pop { @apply absolute top-full z-40 mt-1 min-w-40 rounded-xl border border-stone-200 bg-white py-1 text-sm shadow-lg dark:border-stone-800 dark:bg-stone-900; }
+.pop-item { @apply block w-full px-3 py-1.5 text-left text-stone-700 hover:bg-stone-100 dark:text-stone-200 dark:hover:bg-stone-800; }
+.pop-item[aria-checked='true'] { @apply font-semibold; }
+/* The When picker: a wide pop (full width on a phone) of quiet option chips; the picked ones go orange */
+.when-pop { @apply left-0 right-0 p-2 sm:right-auto sm:w-80; }
+.qopt { @apply rounded-full border border-stone-200 px-2.5 py-1 text-xs text-stone-600 hover:bg-stone-100 pointer-coarse:min-h-9 dark:border-stone-700 dark:text-stone-300 dark:hover:bg-stone-800; }
+.qopt[aria-pressed='true'] { @apply border-amber-500/40 bg-amber-500/15 text-amber-700 dark:text-amber-400; }
+/* The new item's chips sit in the composer's bottom row at the model pill's size */
+[data-when] > summary svg { @apply size-3.5; }
+#new-chips .quiet-act { @apply px-2 py-1 text-[13px] font-normal sm:text-xs; }
+/* The model picker inside the item's meta line: quiet text like its neighbours, not a pill */
+.meta-line .quiet-act { @apply font-normal; }
+.meta-line .pick { @apply border-0 px-1 py-0.5 text-xs font-normal text-stone-500 hover:bg-stone-200 hover:text-stone-900 dark:text-stone-400 dark:hover:bg-stone-800 dark:hover:text-stone-100; }
+/* A long update, folded: the first lines, fading out */
+.fold-clip { @apply max-h-48 overflow-hidden; mask-image: linear-gradient(to bottom, black 70%, transparent); }
+/* Replies stay near 70 characters wide on desktop, so lines don't run across the whole column */
+#thread .md { @apply md:max-w-[70ch]; }
+/* New-chat starters: quiet rows under the composer */
+.starter { @apply flex w-full items-center gap-2.5 rounded-xl px-3 py-2.5 text-left text-sm text-stone-700 hover:bg-stone-100 dark:text-stone-300 dark:hover:bg-stone-900; }
+.menu-item { @apply block w-full px-3 py-2 text-left text-stone-700 hover:bg-stone-100 pointer-coarse:py-2.5 dark:text-stone-300 dark:hover:bg-stone-800; }
+/* 13px on phones: a step under the 16px placeholder, so the model reads as a setting, not as text */
+.pick-pill { @apply px-2 py-1 text-[13px] text-stone-500 hover:text-stone-900 sm:text-xs dark:text-stone-400 dark:hover:text-stone-100; }
+.pick { @apply rounded-full border border-stone-200 bg-transparent px-2.5 py-1 text-base text-stone-600 sm:text-xs dark:border-stone-700 dark:text-stone-300; }
+/* Status rows stacked at the end of the timeline sit close together (the thread spaces messages 1.25rem apart) */
+#thread > :is([data-srow], #live) + :is([data-srow], [data-qrow]) { margin-top: -0.75rem; }
+.rise { animation: rise 220ms ease-out; }
+@keyframes rise { from { opacity: 0; transform: translateY(6px); } }
+
+/* Inbox: Linear-style views, status tabs, grouped rows, and the item's properties panel */
+.tab { @apply rounded-md px-3 py-1 text-stone-500 pointer-coarse:min-h-10; }
+.tab[aria-selected='true'] { @apply bg-white font-medium text-stone-900 shadow-sm dark:bg-stone-800 dark:text-stone-100; }
+.side { @apply flex shrink-0 items-center gap-2 rounded-md px-2.5 py-1.5 text-sm text-stone-600 hover:bg-stone-100 pointer-coarse:min-h-10 dark:text-stone-400 dark:hover:bg-stone-900; }
+.side[aria-current='true'] { @apply bg-stone-200/70 font-medium text-stone-900 dark:bg-stone-800 dark:text-stone-100; }
+/* The inbox list: flat rows with hairlines like chat's list; a group head is a quiet label, not a band */
+.group-h { @apply flex items-center gap-2 px-4 pb-1 pt-5 text-xs font-medium text-stone-500 first:pt-1 md:px-3; }
+.row { @apply flex w-full items-center gap-3 border-b border-stone-200/70 px-4 py-2.5 text-left text-sm outline-none hover:bg-stone-100 focus-visible:bg-stone-100 pointer-coarse:min-h-12 md:rounded-lg md:border-0 md:px-3 dark:border-stone-800/70 dark:hover:bg-stone-900 dark:focus-visible:bg-stone-900; }
+/* The views strip scrolls sideways on a phone; its right edge fades so a cut-off project reads as "more" */
+@media (max-width: 767px) { .views-strip { mask-image: linear-gradient(to right, black calc(100% - 2.5rem), transparent); scrollbar-width: none; } }
+@media (pointer: fine) { .row.sel { @apply bg-stone-100 dark:bg-stone-900; } }
+/* A row's status circle is a button: a bigger tap target than it looks, and a check hint on hover */
+.check { @apply -m-2 shrink-0 rounded-full p-2 pt-[11px] outline-none hover:bg-stone-200 focus-visible:ring-2 focus-visible:ring-amber-500 dark:hover:bg-stone-800; }
+/* A row's Snooze clock: always there on a phone, but ghosted so six of them don't shout; on desktop only on hover, on the keyboard row, or while its menu is open */
+.snooze { @apply -m-2 shrink-0 self-start rounded-full p-2 text-stone-300 outline-none hover:bg-stone-200 hover:text-stone-700 focus-visible:ring-2 focus-visible:ring-amber-500 dark:text-stone-700 dark:hover:bg-stone-800 dark:hover:text-stone-200 [&>svg]:size-4; }
+@media (pointer: fine) { .snooze { opacity: 0; } .row:hover .snooze, .row.sel .snooze, .snooze:focus-visible, .snooze[aria-expanded='true'] { opacity: 1; } }
+.chip { @apply shrink-0 rounded px-1.5 py-0.5 text-[11px] font-semibold; }
+.prop { @apply grid grid-cols-[5.5rem_minmax(0,1fr)] items-center gap-2 py-1.5 text-sm; }
+.prop > dt { @apply text-xs text-stone-500; }
+kbd { @apply rounded border border-stone-300 px-1 font-mono text-[10px] dark:border-stone-700; }
+@keyframes spin { to { transform: rotate(360deg); } }
+.spin { animation: spin 2.4s linear infinite; }
+@media (prefers-reduced-motion: reduce) { .spin { animation: none; } }
+
+/* Status: Inbox rows on the overview, one surface of hairline rows on Setup */
+/* In the components layer so a row can recolor an icon with a utility */
+@layer components {
+  .row-static { @apply flex w-full items-center gap-3 border-b border-stone-200/70 px-4 py-2.5 text-sm pointer-coarse:min-h-12 md:border-0 md:px-3 dark:border-stone-800/70; }
+  .row-icon { @apply flex size-4 shrink-0 items-center justify-center self-start pt-0.5 text-stone-400 dark:text-stone-500; }
+  .row-icon svg { @apply size-4; }
+  .row-meta { @apply mt-0.5 block text-xs text-stone-500; }
+  /* An opened row shows its whole summary in place, so nothing prints twice */
+  .rowfold[open] > summary .row-meta { @apply whitespace-normal!; }
+  /* Summary and detail read as one block, with one hairline under both */
+  .rowfold[open] > summary.row { @apply border-b-0!; }
+  .rowfold > summary { @apply cursor-pointer list-none; }
+  .rowfold > summary::-webkit-details-marker { display: none; }
+  .chev { @apply -mr-1 flex size-4 shrink-0 items-center justify-center text-stone-400 transition-transform dark:text-stone-600; }
+  .chev svg { @apply size-4; }
+  .rowfold[open] > summary .chev { @apply rotate-90; }
+  .fold-body { @apply border-b border-stone-200/70 px-4 pb-3 pl-11 pt-1 text-xs leading-relaxed text-stone-500 md:border-0 md:px-3 md:pl-10 dark:border-stone-800/70; }
+  /* A quiet text action in a row: no box, brighter on hover; a full tap target on touch */
+  .quiet-btn { @apply inline-flex shrink-0 items-center text-xs font-medium text-stone-500 hover:text-stone-900 disabled:opacity-40 pointer-coarse:-mx-2 pointer-coarse:-my-3.5 pointer-coarse:px-2 pointer-coarse:py-3.5 dark:text-stone-400 dark:hover:text-stone-100; }
+  /* The thing to do about a trouble line: bright, still no box */
+  .quiet-btn.act { @apply text-stone-900 dark:text-stone-100; }
+  /* The worst trouble's fix is the page's one orange action */
+  .trouble:first-child .quiet-btn { @apply text-amber-700 hover:text-amber-800 dark:text-amber-400 dark:hover:text-amber-300; }
+  /* "Show N more" under a group: lines up with the rows' text, the whole width is the tap */
+  .row-foot { @apply flex w-full py-2.5 pl-11 pr-4 text-xs text-stone-500 hover:text-stone-900 md:pl-10 dark:text-stone-400 dark:hover:text-stone-100; }
+  .meter { @apply mt-1.5 block h-1 overflow-hidden rounded-full bg-stone-200 dark:bg-stone-800; }
+  .meter > span { @apply block h-full rounded-full; }
+  .sect-h { @apply pb-1.5 pt-6 text-xs font-medium text-stone-500; }
+  .surface { @apply divide-y divide-stone-200 rounded-xl border border-stone-200 bg-white dark:divide-stone-800 dark:border-stone-800 dark:bg-stone-900/50; }
+  .set-row { @apply flex items-center gap-3 px-4 py-2.5 text-sm pointer-coarse:min-h-12; }
+  .set-help { @apply mt-0.5 text-xs text-stone-500; }
+  .set-row .input { @apply w-40 shrink-0 border-transparent bg-stone-100 py-1 sm:w-48 sm:text-sm dark:border-transparent dark:bg-stone-800/70; }
+  .set-row .input[type='number'], .set-row .input[type='time'] { @apply w-28 sm:w-32; }
+  #view-setup input[type='checkbox']:not(.switch) { accent-color: var(--color-amber-600); }
+  .switch { @apply relative h-5 w-9 shrink-0 cursor-pointer appearance-none rounded-full bg-stone-300 transition-colors checked:bg-amber-500 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-amber-500 dark:bg-stone-700 dark:checked:bg-amber-500; }
+  .switch::before { content: ''; @apply absolute left-0.5 top-0.5 size-4 rounded-full bg-white transition-transform; }
+  .switch:checked::before { @apply translate-x-4; }
+}

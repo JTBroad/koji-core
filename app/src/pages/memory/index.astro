@@ -1,0 +1,231 @@
+---
+import Layout from '../../layouts/Layout.astro';
+import { agentName } from '../../lib/identity';
+import { listNotes, listPages, readIndex, linksIn, plainMd, dailyDays, type Note, type Page } from '../../lib/memory';
+import { lastRunEnded } from '../../lib/runs';
+import { NOTE, PAGE, FOLDER, DAILY, SEARCH, EXPAND } from '../../scripts/memory-icons';
+const name = agentName();
+
+// Inbox-style rows: one per note, grouped by the `## ` headings of memory/_index.md, then each section folder,
+// then pages, then a quiet "Not in the index" group. Search runs as you type (/api/memory), in the page script.
+const q = (Astro.url.searchParams.get('q') ?? '').slice(0, 200);
+const notes = listNotes();
+const pages = listPages().sort((a, b) => b.updated.localeCompare(a.updated) || a.title.localeCompare(b.title)); // newest first
+const bySlug = new Map(notes.map((n) => [n.slug, n]));
+const daily = bySlug.get('daily');
+const dailyCount = daily ? dailyDays(daily.body).reduce((k, d) => k + (d.date ? d.entries.length : 0), 0) : 0;
+// Header line: counts, and when the dream cycle last filed daily notes into memory (state/runs.jsonl).
+const dream = lastRunEnded('dream', true);
+const dreamAgo = dream ? (() => { const m = Math.round((Date.now() - dream.getTime()) / 60000); return m < 60 ? `${m}m ago` : m < 1440 ? `${Math.round(m / 60)}h ago` : `${Math.round(m / 1440)}d ago`; })() : '';
+
+// _index.md → [heading, [note, blurb][]]
+const groups: [string, [Note, string][]][] = [];
+for (const l of readIndex().split('\n')) {
+  const h = l.match(/^##\s+(.+)/);
+  if (h) { groups.push([h[1].trim(), []]); continue; }
+  const m = l.match(/^\s*[-*]\s+\[\[([a-z0-9-]+)\]\]\s*:?\s*(.*)/);
+  const n = m && bySlug.get(m[1]);
+  if (n && !n.section) {
+    if (!groups.length) groups.push(['Notes', []]);
+    groups.at(-1)![1].push([n, plainMd(m[2])]);
+  }
+}
+const indexed = new Set(groups.flatMap(([, l]) => l.map(([n]) => n.slug)));
+const sections = [...new Set(notes.map((n) => n.section).filter(Boolean))].sort();
+const unlisted = notes.filter((n) => !n.section && n.slug !== 'daily' && !indexed.has(n.slug));
+const recent = [...notes.filter((n) => n.slug !== 'daily'), ...pages].sort((a, b) => (b.updated || '').localeCompare(a.updated || ''));
+
+/** "today", "3d", like the Inbox */
+const ago = (d: string) => {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(d)) return '';
+  const days = Math.round((new Date().setHours(0, 0, 0, 0) - new Date(d + 'T00:00').getTime()) / 86400000);
+  return days <= 0 ? 'today' : `${days}d`;
+};
+const cap = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
+const isPage = (x: Note | Page): x is Page => !('body' in x);
+const links = (n: Note) => { const k = linksIn(n.body).size; return k ? `${k} link${k === 1 ? '' : 's'}` : ''; };
+const meta = (x: Note | Page, blurb = '', showSection = false) => {
+  if (isPage(x)) return blurb; // the icon already says page
+  return [showSection && x.section ? cap(x.section) : '', links(x), blurb || plainMd(x.body.replace(/^#\s+.+$/m, '')).slice(0, 140)].filter(Boolean).join(' · ');
+};
+type Row = { x: Note | Page; blurb?: string; showSection?: boolean };
+const rows = (list: Row[]) => list.map((r) => ({
+  href: isPage(r.x) ? `/pages/${r.x.slug}` : `/memory/${r.x.slug}`,
+  page: isPage(r.x) ? r.x.slug : '',
+  icon: isPage(r.x) ? PAGE : NOTE,
+  title: r.x.title,
+  when: ago(r.x.updated),
+  meta: meta(r.x, r.blurb, r.showSection),
+}));
+const indexGroups: { head: string; icon?: string; quiet?: boolean; rows: ReturnType<typeof rows> }[] = [
+  ...groups.filter(([, l]) => l.length).map(([h, l]) => ({ head: h, rows: rows(l.map(([x, blurb]) => ({ x, blurb }))) })),
+  ...sections.map((s) => ({ head: cap(s), icon: FOLDER, rows: rows(notes.filter((n) => n.section === s).map((x) => ({ x }))) })),
+  ...(pages.length ? [{ head: 'Pages', rows: rows(pages.map((x) => ({ x, blurb: x.text.slice(0, 140) }))) }] : []),
+  ...(unlisted.length ? [{ head: 'Not in the index', quiet: true, rows: rows(unlisted.map((x) => ({ x }))) }] : []),
+];
+const recentRows = rows(recent.map((x) => ({ x, showSection: true })));
+---
+<Layout title="Koji · Memory">
+  <header class="mb-2 flex items-center gap-2">
+    <h1 class="shrink-0 font-semibold max-md:hidden md:text-lg">Memory</h1>
+    <p class="min-w-0 flex-1 truncate text-xs text-stone-500" title={`${name} keeps these, you read them`}>{notes.filter((n) => n.slug !== 'daily').length} notes · {pages.length} pages · {dreamAgo ? `dream cycle ${dreamAgo}` : 'no dream cycle yet'}</p>
+  </header>
+
+  <!-- Search (the Inbox's box, with a line icon) and Index / Recent share one row -->
+  <div class="mb-2 flex items-center gap-2">
+    <label class="relative min-w-0 flex-1">
+      <span class="pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2 text-stone-500 [&>svg]:size-4" set:html={SEARCH} />
+      <input id="search" type="search" value={q} placeholder="Search notes, pages, daily" aria-label="Search notes, pages and daily notes" title="Search (/)" autocomplete="off" enterkeyhint="go"
+        class="w-full rounded-lg border border-stone-200 bg-white py-1.5 pl-8 pr-3 text-sm placeholder:text-stone-500 focus:border-stone-400 focus:outline-none pointer-coarse:min-h-10 dark:border-stone-800 dark:bg-stone-900 dark:focus:border-stone-600" />
+    </label>
+    <div id="tabs" class="inline-flex shrink-0 rounded-lg border border-stone-200 p-0.5 text-sm dark:border-stone-800" role="tablist">
+      <button class="tab" data-sort="index" aria-selected="true">Index</button>
+      <button class="tab" data-sort="recent" aria-selected="false" title="Recently updated first">Recent</button>
+    </div>
+  </div>
+
+  <div id="results" class="-mx-4 hidden md:mx-0" aria-live="polite"></div>
+
+  <div id="lists" class="-mx-4 md:mx-0">
+    <!-- Inbox's views strip: jump to one section; it scrolls sideways on a phone -->
+    {indexGroups.length > 1 && (
+      <nav id="chips" class="views-strip mb-1 flex gap-1 overflow-x-auto px-4 md:px-0" aria-label="Sections">
+        <a href="#" class="side" data-group="" aria-current="true"><span>All</span><span class="pl-1 text-xs opacity-60">{indexGroups.reduce((k, g) => k + g.rows.length, 0)}</span></a>
+        {indexGroups.map((g) => (
+          <a href={`#${encodeURIComponent(g.head)}`} class="side" data-group={g.head} aria-current="false"><span class="truncate">{g.head}</span><span class="pl-1 text-xs opacity-60">{g.rows.length}</span></a>
+        ))}
+      </nav>
+    )}
+    {daily && (
+      <div data-only="index-all"><a href="/memory/daily" class="row">
+        <span class="mt-0.5 self-start text-stone-400 [&>svg]:size-4" set:html={DAILY} />
+        <span class="min-w-0 flex-1">
+          <span class="flex items-baseline gap-2"><span class="min-w-0 flex-1 truncate">Daily notes</span><span class="shrink-0 text-xs tabular-nums text-stone-500">{ago(daily.updated)}</span></span>
+          <span class="mt-0.5 block truncate text-xs text-stone-500">What {name} noticed · {dailyCount ? `${dailyCount} waiting for the dream cycle` : 'all filed into notes'}</span>
+        </span>
+      </a></div>
+    )}
+
+    <div data-list="index">
+      {indexGroups.map((g) => (
+        <section data-group={g.head} class:list={[g.quiet && 'opacity-70']}>
+          <div class="group-h">{g.icon && <span class="[&>svg]:size-3.5" set:html={g.icon} />}<span>{g.head}</span><span class="font-normal opacity-60">{g.rows.length}</span></div>
+          {g.rows.map((r) => (
+            <a href={r.href} data-page={r.page || undefined} class="row">
+              <span class="mt-0.5 self-start text-stone-400 [&>svg]:size-4" set:html={r.icon} />
+              <span class="min-w-0 flex-1">
+                <span class="flex items-baseline gap-2"><span class="min-w-0 flex-1 truncate">{r.title}</span><span class="shrink-0 text-xs tabular-nums text-stone-500">{r.when}</span>{r.page && <span class="shrink-0 self-center text-stone-500 [&>svg]:size-3.5" title="Opens in the page viewer" set:html={EXPAND} />}</span>
+                {r.meta && <span class="mt-0.5 block truncate text-xs text-stone-500">{r.meta}</span>}
+              </span>
+            </a>
+          ))}
+        </section>
+      ))}
+      {!indexGroups.length && <p class="px-4 py-8 text-center text-sm text-stone-500">No notes yet. {name} writes them in <code>memory/</code>.</p>}
+    </div>
+
+    <div data-list="recent" class="hidden">
+      <div class="group-h"><span>Recently updated</span><span class="font-normal opacity-60">{recentRows.length}</span></div>
+      {recentRows.map((r) => (
+        <a href={r.href} data-page={r.page || undefined} class="row">
+          <span class="mt-0.5 self-start text-stone-400 [&>svg]:size-4" set:html={r.icon} />
+          <span class="min-w-0 flex-1">
+            <span class="flex items-baseline gap-2"><span class="min-w-0 flex-1 truncate">{r.title}</span><span class="shrink-0 text-xs tabular-nums text-stone-500">{r.when}</span>{r.page && <span class="shrink-0 self-center text-stone-500 [&>svg]:size-3.5" title="Opens in the page viewer" set:html={EXPAND} />}</span>
+            {r.meta && <span class="mt-0.5 block truncate text-xs text-stone-500">{r.meta}</span>}
+          </span>
+        </a>
+      ))}
+    </div>
+  </div>
+  <p class="mt-3 hidden text-xs text-stone-500 md:block">Keys: <kbd>/</kbd> search · <kbd>Enter</kbd> open the first match · <kbd>Esc</kbd> clear · Files: <code>memory/_index.md</code>, <code>pages/</code></p>
+
+  <script>
+    import { $, esc, ago, AGENT } from '../../scripts/ui';
+    import { NOTE, PAGE, ASK, EXPAND } from '../../scripts/memory-icons';
+    import { openPageViewer } from '../../scripts/page-viewer';
+
+    type Hit = { kind: 'note' | 'page'; slug: string; title: string; path: string; section: string; updated: string; before: string; match: string; after: string };
+    const input = $('search') as HTMLInputElement;
+    const SORT_KEY = 'memorySort';
+    let seq = 0, timer = 0;
+
+    // Section chips (Index only): show one group, or all of them. The hash keeps the pick across a back.
+    let group = '';
+    function setGroup(g: string) {
+      group = g;
+      document.querySelectorAll<HTMLElement>('#chips [data-group]').forEach((c) => c.setAttribute('aria-current', String(c.dataset.group === g)));
+      document.querySelectorAll<HTMLElement>('section[data-group]').forEach((s) => s.classList.toggle('hidden', !!g && s.dataset.group !== g));
+      document.querySelector<HTMLElement>('[data-only="index-all"]')?.classList.toggle('hidden', !!g);
+      history.replaceState(null, '', g ? `#${encodeURIComponent(g)}` : location.pathname + location.search);
+    }
+    $('chips')?.addEventListener('click', (e) => {
+      const c = (e.target as HTMLElement).closest<HTMLElement>('[data-group]');
+      if (!c) return;
+      e.preventDefault();
+      setGroup(c.dataset.group!);
+      c.scrollIntoView({ inline: 'nearest', block: 'nearest' });
+    });
+
+    function setSort(s: string) {
+      document.querySelectorAll<HTMLElement>('[data-list]').forEach((l) => l.classList.toggle('hidden', l.dataset.list !== s));
+      $('chips')?.classList.toggle('hidden', s !== 'index');
+      document.querySelectorAll<HTMLElement>('[data-sort]').forEach((b) => b.setAttribute('aria-selected', String(b.dataset.sort === s)));
+      try { localStorage.setItem(SORT_KEY, s); } catch {}
+    }
+    setSort(localStorage.getItem(SORT_KEY) === 'recent' ? 'recent' : 'index');
+    const fromHash = decodeURIComponent(location.hash.slice(1));
+    if (fromHash && document.querySelector(`section[data-group="${CSS.escape(fromHash)}"]`)) setGroup(fromHash);
+    $('tabs').addEventListener('click', (e) => { const b = (e.target as HTMLElement).closest<HTMLElement>('[data-sort]'); if (b) { input.value = ''; run(); setSort(b.dataset.sort!); if (group) setGroup(''); } });
+
+    const cap = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
+    function hitRow(h: Hit) {
+      const href = h.kind === 'page' ? `/pages/${h.slug}` : `/memory/${h.slug}`;
+      const where = h.kind === 'page' ? 'Page' : h.section ? cap(h.section) : h.slug === 'daily' ? 'Daily' : '';
+      const snip = h.match ? `${esc(h.before)}<b class="font-semibold text-stone-700 dark:text-stone-200">${esc(h.match)}</b>${esc(h.after)}` : esc(h.after);
+      return `<a href="${href}" ${h.kind === 'page' ? `data-page="${h.slug}"` : ''} class="row">
+        <span class="mt-0.5 self-start text-stone-400 [&>svg]:size-4">${h.kind === 'page' ? PAGE : NOTE}</span>
+        <span class="min-w-0 flex-1">
+          <span class="flex items-baseline gap-2"><span class="min-w-0 flex-1 truncate">${esc(h.title)}</span><span class="shrink-0 text-xs tabular-nums text-stone-500">${h.updated ? ago(h.updated) : ''}</span>${h.kind === 'page' ? `<span class="shrink-0 self-center text-stone-500 [&>svg]:size-3.5" title="Opens in the page viewer">${EXPAND}</span>` : ''}</span>
+          <span class="mt-0.5 line-clamp-2 text-xs text-stone-500">${[where && esc(where), snip].filter(Boolean).join('<span aria-hidden="true"> · </span>')}</span>
+        </span></a>`;
+    }
+
+    async function run() {
+      const q = input.value.trim(), n = ++seq;
+      const url = new URL(location.href);
+      q ? url.searchParams.set('q', q) : url.searchParams.delete('q');
+      history.replaceState(null, '', url);
+      $('lists').classList.toggle('hidden', !!q);
+      $('results').classList.toggle('hidden', !q);
+      $('tabs').classList.toggle('opacity-70', !!q);
+      document.querySelectorAll<HTMLElement>('[data-sort]').forEach((b) => b.setAttribute('aria-selected', String(!q && b.dataset.sort === (localStorage.getItem(SORT_KEY) ?? 'index'))));
+      if (!q) { $('results').innerHTML = ''; return; }
+      const r = await fetch(`/api/memory?q=${encodeURIComponent(q)}`).then((x) => x.json()).catch(() => null);
+      if (n !== seq) return; // a newer keystroke won
+      const hits: Hit[] = r?.hits ?? [];
+      const ask = `/chat#draft=${encodeURIComponent(`What do you know about ${q}?`)}`;
+      $('results').innerHTML = hits.length
+        ? `<div class="group-h"><span>${hits.length} ${hits.length === 1 ? 'match' : 'matches'}</span></div>${hits.map(hitRow).join('')}`
+        : `<div class="px-4 py-8 text-center text-sm text-stone-500"><p>Nothing in memory matches “${esc(q)}”.</p>
+            <a href="${ask}" class="btn btn-soft mt-3 inline-flex items-center gap-1.5 [&>svg]:size-4">${ASK}Ask ${esc(AGENT)}</a></div>`;
+    }
+
+    input.addEventListener('input', () => { clearTimeout(timer); timer = window.setTimeout(run, 90); });
+    input.addEventListener('keydown', (e) => {
+      if (e.key === 'Escape') { input.value = ''; input.blur(); run(); }
+      if (e.key === 'Enter') { e.preventDefault(); clearTimeout(timer); run().then(() => $('results').querySelector<HTMLAnchorElement>('a.row')?.click()); }
+    });
+    document.addEventListener('keydown', (e) => {
+      const t = e.target as HTMLElement;
+      if (e.key === '/' && !['INPUT', 'TEXTAREA', 'SELECT'].includes(t.tagName) && !t.isContentEditable) { e.preventDefault(); input.focus(); }
+    });
+    // Pages open in place, in the viewer chat uses; a modifier click still gets a new tab.
+    document.addEventListener('click', (e) => {
+      const a = (e.target as HTMLElement).closest<HTMLAnchorElement>('a[data-page]');
+      if (!a || e.ctrlKey || e.metaKey || e.shiftKey || e.button !== 0) return;
+      e.preventDefault();
+      openPageViewer(a.dataset.page!);
+    });
+    if (input.value.trim()) run();
+  </script>
+</Layout>

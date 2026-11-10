@@ -1,0 +1,70 @@
+---
+name: inbox
+description: >
+  The shared to-do list between Koji and the user: one markdown file per item in
+  inbox/. Use when the user says "add a todo", "put that in the inbox", "what's on
+  my plate", "what are you working on", or hands Koji a task to do later; when Koji
+  needs to ask the user something that can wait; or when a cycle produces a
+  suggestion. Triggers: inbox, todo, task, backlog, "for later", "remind me".
+---
+
+# Inbox
+
+One file per item in `inbox/`. That's the whole system. The file explorer *is* the
+board, and git history is the record of what got done.
+
+## File format
+
+File name: a short slug, e.g. `inbox/set-cycle-budget.md`.
+If a title contains `"`, wrap it in single quotes (`title: 'Say "hi" to the team'`); nested double quotes break the frontmatter.
+
+```markdown
+---
+title: Decide the budget for scheduled cycles
+for: user          # who acts next: user | koji
+status: open       # open | later | done
+created: 2026-10-02
+---
+
+What and why, in a few lines. Link notes or pages if useful.
+
+## Updates
+- 2026-10-02 (koji): created from Migration Phase 6.
+```
+
+- **Reminders** add `remind: 2026-10-06T18:00` (local time) to a `for: user` item. The app sends a push to the phone when that time passes, once per value. Say what the reminder is in the title and first lines of the body, since that is the notification text.
+- **Scheduled tasks** put `remind:` on a `for: koji` item instead: at that time the app starts a run on it (like Run now), once per value. Before then the heartbeat and scans leave it alone (the digest shows it parked as "scheduled"). With `repeat: hour | day | week | month` (not `min`), the item stays open and the app moves `remind:` forward each time it starts, so on a repeating task add an update with the result and leave it open. The item page sets both (Runs at / Remind me).
+- **Repeats** add `repeat: min | hour | day | week | month` next to `remind:`. Without `repeat:`, a
+  `remind:` fires once (the one-time option). With it, marking the item done creates the next item: same
+  title and body, `status: open`, and `remind:` moved forward one period (past the current time, so no backlog).
+  Works whether the item is marked done in the app or by editing the file: within a minute the app writes
+  `next: <slug>` on the done item and creates the next one (`app/src/lib/inbox.ts`, `sweepRepeats`). Don't create it by hand.
+  **To stop a repeat for good** (its job is finished), delete the `repeat:` line first, then mark it done.
+  Done with `repeat:` still on always makes the next one.
+- **Model per item:** when you file a `for: koji` item, set the keys from the "Inbox tasks" table in `brain/router.md`.
+  Otherwise optional: `harness:`, `model:`, `effort:` (e.g. `claude`, `claude-opus-5-5`, `high`). A heartbeat beat on
+  that item, from **Run now** or the gate naming `inbox/<slug>.md`, runs on it; without them it uses the heartbeat's model
+  (Sonnet high). The app's item page sets them with the same picker as chat. Scans stay on their own model.
+- **Project tasks** add `project: <name>` and optionally `after: <slug>, <slug>` (see the `projects` skill).
+- **`for: koji`** means Koji's job. **`for: user`** means waiting on the user (a decision, a
+  review, a login). Flip it when the ball changes hands, and add an update line.
+- **Later** (`status: later`) is the user's parking spot for things they aren't ready to work on. The app has a Later tab and a Later button on open items. Nothing acts on a `later` item: no scan, heartbeat, reminder, or count. Don't reopen or work on one; it stays on `after:` lists as unfinished. The user moves it back.
+- **Done** means `status: done` plus one final update line saying what happened and where
+  the result lives (path). Leave it so the user can see it.
+- **Delete** an item the user wants gone by adding `delete: yes` to its frontmatter. The app removes the file and commits it (a model's `rm` gets blocked unattended). The app also has a Delete button.
+- **Cleanup:** the dream cycle deletes `done` items older than 7 days. Git keeps them.
+- Keep it short. If an item needs a long write-up, that's a page in `pages/`; link it.
+
+## Rules
+
+- **Don't flood it.** Quality over quantity. Koji adds at most one or two items per cycle,
+  and only things with a clear next step. Ideas without one go in `daily.md`.
+- **Section work** items are fine here. Prefix the title with the section's `[Word]` tag (see `brain/user.md`) so they're easy to spot.
+- When the user asks "what's open?", list the `open` items, `for: user` first, one line each.
+- **The folder is not the board.** Done items stay for up to 7 days, so `ls inbox/` overcounts. Before saying
+  anything about the inbox, read the status: `grep -l '^status: open' inbox/*.md` (`later` items aren't open).
+- **Who wrote an update** is tagged: `(user)` lines are the user's words (usually from the app), and
+  `(koji)` lines are yours. Always tag your own: `- 2026-10-02 (koji): …`.
+- **Pages get a link.** When an update or chat reply is about a page you made, write its path
+  as `pages/<slug>.html`. The app turns that into a link that opens in a new tab.
+- Commit inbox changes like any other change, e.g. `inbox: +1 for user (cycle budget)`.

@@ -1,0 +1,370 @@
+<!doctype html>
+<html lang="en" data-resolution="landscape">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=1920, height=1080" />
+    <script src="https://cdn.jsdelivr.net/npm/gsap@3.14.2/dist/gsap.min.js"></script>
+    <!--
+      Mark Rober style sample · "Can Koji finish the to-do list while I sleep?" · 92 s · silent-safe
+      Built from .claude/skills/video-style/styles/mark-rober.md. Beat sheet:
+        0.0-8.4    1 hook      "This is Koji. And this is a vault..." "The only problem is..."
+        8.4-14.4   2 stakes    I'm asleep; every thought costs money
+        14.4-26.4  4 plan      3-part gauntlet, AKA names, on the charcoal "lab"
+        26.4-29.4  5 montage   "a 3-second build montage"
+        29.4-43.4  6-8 loop 1  attempt 1 -> build fails (tally X) -> typo explainer + red arrow -> retry
+        43.4-61.0  6-8 loop 2  attempt 2 -> budget wall (tally X) -> empty-inbox explainer -> $0.001 gate fix
+        61.0-64.4  9 lesson    fails as Mario lives
+        64.4-80.4  10-11 climax/payoff  fast cuts, wait for it, replay x0.25 + red arrow, touchdown (tally check)
+        80.4-92.0  12 callback morning, 12 commits, "just, you know...", end card
+    -->
+    <style>
+      * { margin: 0; padding: 0; box-sizing: border-box; }
+      html, body { width: 1920px; height: 1080px; overflow: hidden; background: #2b2b2b; }
+      #root { position: relative; width: 1920px; height: 1080px; overflow: hidden;
+        font-family: "Montserrat", sans-serif; color: #fff; }
+      .clip { position: absolute; inset: 0; }
+      .abs { position: absolute; }
+
+      /* backgrounds: pastel "world" and charcoal "lab" */
+      .sky { background: linear-gradient(#7fd3dc 0 72%, #6cc070 72% 100%); }
+      .night { background: linear-gradient(#1d2b53 0 72%, #2f5d3a 72% 100%); }
+      .dawn { background: linear-gradient(#ffd9a8 0 72%, #6cc070 72% 100%); }
+      .lab { background: #2b2b2b; }
+      .lab::before { content: ""; position: absolute; inset: 0; opacity: .5;
+        background-image: linear-gradient(#353535 2px, transparent 2px), linear-gradient(90deg, #353535 2px, transparent 2px);
+        background-size: 96px 96px; }
+      .flash { display: flex; align-items: center; justify-content: center; font: 900 170px/1 "Montserrat", sans-serif; letter-spacing: -0.03em; }
+
+      /* caption: white all-caps on black, low center */
+      .cap { position: absolute; left: 50%; bottom: 92px; transform: translateX(-50%); white-space: nowrap;
+        background: #000; color: #fff; font-weight: 900; font-size: 58px; line-height: 1; padding: 22px 34px;
+        text-transform: uppercase; letter-spacing: 0.01em; }
+      .part { position: absolute; left: 90px; top: 80px; font: 900 44px/1 "Montserrat", sans-serif; color: #ffd23f; letter-spacing: .06em; }
+
+      /* Koji the bot */
+      .bot { position: absolute; width: 240px; height: 300px; }
+      .bot .ant { position: absolute; left: 112px; top: 0; width: 16px; height: 50px; background: #333; }
+      .bot .ant::after { content: ""; position: absolute; left: -12px; top: -24px; width: 40px; height: 40px; border-radius: 50%; background: #e63a2e; }
+      .bot .head { position: absolute; left: 0; top: 46px; width: 240px; height: 190px; border-radius: 40px; background: #f28c28; border: 10px solid #333; }
+      .bot .face { position: absolute; left: 26px; top: 34px; width: 168px; height: 100px; border-radius: 22px; background: #1d1d1d; }
+      .bot .eye { position: absolute; top: 28px; width: 36px; height: 44px; border-radius: 12px; background: #7fffd0; }
+      .bot .eye.l { left: 30px; } .bot .eye.r { right: 30px; }
+      .bot .legs { position: absolute; left: 50px; top: 236px; width: 140px; height: 64px;
+        background: linear-gradient(90deg, #333 0 30px, transparent 30px 110px, #333 110px 140px); }
+
+      /* the vault */
+      .vault { position: absolute; width: 420px; height: 420px; border-radius: 50%; background: #9aa3ad; border: 28px solid #5d656e; }
+      .vault .wheel { position: absolute; left: 50%; top: 50%; width: 220px; height: 220px; margin: -110px 0 0 -110px; border-radius: 50%; border: 18px solid #3d434a; }
+      .vault .wheel i { position: absolute; left: 50%; top: 50%; width: 260px; height: 18px; margin: -9px 0 0 -130px; background: #3d434a; border-radius: 9px; }
+      .vault .wheel i:nth-child(2) { transform: rotate(60deg); } .vault .wheel i:nth-child(3) { transform: rotate(120deg); }
+      .vault .latch { position: absolute; right: -60px; top: 170px; width: 90px; height: 50px; background: #5d656e; border-radius: 10px; }
+      .gold { position: absolute; font: 900 260px/1 "Montserrat", sans-serif; color: #ffd23f; -webkit-text-stroke: 10px #333; paint-order: stroke fill; text-shadow: 0 0 60px rgba(255,210,63,.7); }
+
+      /* obstacles */
+      .cards { position: absolute; width: 200px; height: 220px; }
+      .cards b { position: absolute; width: 180px; height: 120px; border-radius: 14px; background: #fff; border: 8px solid #333; }
+      .gear { position: absolute; width: 190px; height: 190px; border-radius: 50%; background: #e63a2e; border: 10px solid #333;
+        box-shadow: 0 0 0 22px #e63a2e inset; outline: 22px dashed #e63a2e; outline-offset: -2px; }
+      .wall { position: absolute; width: 220px; height: 300px; border: 10px solid #333;
+        background: repeating-linear-gradient(#c8553d 0 52px, #333 52px 60px); display: flex; align-items: center; justify-content: center;
+        font: 900 120px/1 "Montserrat", sans-serif; color: #ffd23f; }
+
+      /* lab pieces */
+      .big { font: 900 280px/1 "Montserrat", sans-serif; letter-spacing: -0.03em; }
+      .bar { position: absolute; left: 360px; top: 430px; width: 1200px; height: 120px; border: 10px solid #fff; border-radius: 20px; overflow: hidden; }
+      .bar i { position: absolute; left: 0; top: 0; bottom: 0; width: 100%; background: #1f9e4a; transform-origin: left center; }
+      .bar span { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; font: 900 60px/1 "Montserrat", sans-serif; color: #fff; }
+      .code { position: absolute; left: 120px; top: 380px; font: 700 84px/1.4 ui-monospace, Consolas, monospace; color: #e8e8e8; }
+      .code .k { color: #ff9e64; } .code .s { color: #9ece6a; } .code .bad { color: #ff5c57; text-decoration: underline wavy #ff5c57; }
+      .box { position: absolute; padding: 34px 40px; border-radius: 24px; border: 8px solid #fff; font: 900 52px/1.1 "Montserrat", sans-serif; text-align: center; }
+      .arrowR { position: absolute; width: 150px; height: 26px; background: #fff; }
+      .arrowR::after { content: ""; position: absolute; right: -30px; top: -24px; border-left: 46px solid #fff; border-top: 37px solid transparent; border-bottom: 37px solid transparent; }
+      .dot { position: absolute; width: 44px; height: 44px; border-radius: 50%; background: #ffd23f; }
+
+      /* red callout arrow (drawn on) */
+      svg.red { position: absolute; overflow: visible; }
+      svg.red path { fill: none; stroke: #e63a2e; stroke-width: 22; stroke-linecap: round; stroke-linejoin: round; }
+
+      /* failure tally, top right */
+      #tally { position: absolute; right: 80px; top: 70px; display: flex; gap: 18px; }
+      #tally b { width: 96px; height: 96px; border-radius: 18px; background: rgba(0,0,0,.55); border: 6px solid #fff;
+        display: flex; align-items: center; justify-content: center; font: 900 64px/1 "Montserrat", sans-serif; color: #fff; }
+      #tally b span { opacity: 0; }
+
+      .burst { position: absolute; left: 960px; top: 470px; width: 20px; height: 20px; }
+      .burst i { position: absolute; width: 26px; height: 70px; border-radius: 13px; left: -13px; top: -35px; }
+      #black { background: #000; opacity: 0; }
+    </style>
+  </head>
+  <body>
+    <div id="root" data-composition-id="main" data-start="0" data-duration="92" data-width="1920" data-height="1080">
+
+      <!-- 1 HOOK -->
+      <div id="s1" class="clip sky" data-start="0" data-duration="2.6" data-track-index="1">
+        <div class="bot" style="left:840px;top:250px;transform:scale(1.7)"><div class="ant"></div><div class="head"><div class="face"><div class="eye l"></div><div class="eye r"></div></div></div><div class="legs"></div></div>
+        <div class="cap">This is Koji.</div>
+      </div>
+      <div id="s2" class="clip sky" data-start="2.6" data-duration="2.6" data-track-index="1">
+        <div class="bot" style="left:240px;top:340px;transform:scale(1.1)"><div class="ant"></div><div class="head"><div class="face"><div class="eye l"></div><div class="eye r"></div></div></div><div class="legs"></div></div>
+        <div class="vault" style="left:1100px;top:170px;transform:scale(1.3)"><div class="wheel"><i></i><i></i><i></i></div><div class="latch"></div></div>
+        <div class="gold" style="left:1230px;top:270px;transform:scale(1.3)">✓</div>
+        <div class="cap">And this is a vault of finished tasks.</div>
+      </div>
+      <div id="s3" class="clip sky" data-start="5.2" data-duration="3.2" data-track-index="1">
+        <div class="bot" style="left:60px;top:420px;transform:scale(.6)"><div class="ant"></div><div class="head"><div class="face"><div class="eye l"></div><div class="eye r"></div></div></div><div class="legs"></div></div>
+        <div class="cards" style="left:420px;top:470px"><b style="left:0;top:80px"></b><b style="left:14px;top:40px"></b><b style="left:28px;top:0"></b></div>
+        <div class="gear" style="left:760px;top:500px"></div>
+        <div class="wall" style="left:1100px;top:400px">$</div>
+        <div class="vault" style="left:1460px;top:300px;transform:scale(.7)"><div class="wheel"><i></i><i></i><i></i></div></div>
+        <div class="cap">The only problem is…</div>
+      </div>
+
+      <!-- 2 STAKES -->
+      <div id="s4" class="clip night" data-start="8.4" data-duration="2.8" data-track-index="1">
+        <div class="abs" style="left:1400px;top:120px;width:200px;height:200px;border-radius:50%;background:#f4f1d0;box-shadow:-50px 0 0 0 #1d2b53 inset"></div>
+        <div class="abs" style="left:640px;top:360px;width:640px;height:420px;background:#e9d8c4;border:10px solid #333"></div>
+        <div class="abs" style="left:600px;top:200px;width:0;height:0;border-left:360px solid transparent;border-right:360px solid transparent;border-bottom:180px solid #c8553d"></div>
+        <div class="abs zz" style="left:1180px;top:240px;font:900 110px/1 Montserrat;color:#fff">Z<small style="font-size:80px">z</small><small style="font-size:56px">z</small></div>
+        <div class="cap">I'm asleep. It's on its own.</div>
+      </div>
+      <div id="s5" class="clip lab" data-start="11.2" data-duration="3.2" data-track-index="1">
+        <div class="big abs" id="cost1" style="left:0;right:0;top:330px;text-align:center;color:#ffd23f">$0.00</div>
+        <div class="cap">And every thought costs real money.</div>
+      </div>
+
+      <!-- 4 PLAN -->
+      <div id="s6" class="clip lab" data-start="14.4" data-duration="3" data-track-index="1">
+        <svg class="abs" width="1920" height="1080" style="left:0;top:0"><path id="route" d="M200 520 H1720" stroke="#888" stroke-width="14" stroke-dasharray="1520" stroke-dashoffset="1520" fill="none"/></svg>
+        <div class="box n1" style="left:420px;top:440px;background:#2f6fd6">1</div>
+        <div class="box n2" style="left:900px;top:440px;background:#2f6fd6">2</div>
+        <div class="box n3" style="left:1380px;top:440px;background:#2f6fd6">3</div>
+        <div class="cap">So I built a 3-part gauntlet.</div>
+      </div>
+      <div id="s7" class="clip lab" data-start="17.4" data-duration="3" data-track-index="1">
+        <div class="part">PART 1 / 3</div>
+        <div class="cards" style="left:860px;top:300px;transform:scale(2.4)"><b style="left:0;top:80px"></b><b style="left:14px;top:40px"></b><b style="left:28px;top:0"></b></div>
+        <div class="cap">AKA the inbox avalanche</div>
+      </div>
+      <div id="s8" class="clip lab" data-start="20.4" data-duration="3" data-track-index="1">
+        <div class="part">PART 2 / 3</div>
+        <div class="gear" style="left:865px;top:330px;transform:scale(2.2)"></div>
+        <div class="cap">AKA the 3 a.m. build</div>
+      </div>
+      <div id="s9" class="clip lab" data-start="23.4" data-duration="3" data-track-index="1">
+        <div class="part">PART 3 / 3</div>
+        <div class="wall" style="left:850px;top:300px;transform:scale(1.7)">$</div>
+        <div class="cap">AKA the budget wall</div>
+      </div>
+
+      <!-- 5 MONTAGE: one second per flash -->
+      <div id="s10a" class="clip flash" data-start="26.4" data-duration="1" data-track-index="1" style="background:#2f6fd6">SKILL.md</div>
+      <div id="s10b" class="clip flash" data-start="27.4" data-duration="1" data-track-index="1" style="background:#e63a2e">heartbeat.ts</div>
+      <div id="s10c" class="clip flash" data-start="28.4" data-duration="1" data-track-index="1" style="background:#1f9e4a">inbox/
+        <div class="cap" style="font-size:44px">A 3-second build montage</div>
+      </div>
+
+      <!-- LOOP 1 -->
+      <div id="s11" class="clip sky" data-start="29.4" data-duration="3" data-track-index="1">
+        <div class="bot walk" style="left:120px;top:360px;transform:scale(1.1)"><div class="ant"></div><div class="head"><div class="face"><div class="eye l"></div><div class="eye r"></div></div></div><div class="legs"></div></div>
+        <div class="cards fly" style="left:1000px;top:400px;transform:scale(1.6)"><b style="left:0;top:80px"></b><b style="left:14px;top:40px"></b><b style="left:28px;top:0"></b></div>
+        <div class="cap">Attempt 1. What could possibly go wrong?</div>
+      </div>
+      <div id="s12" class="clip lab" data-start="32.4" data-duration="3.6" data-track-index="1">
+        <div class="part">PART 2 / 3</div>
+        <div class="bar"><i></i><span>BUILDING…</span></div>
+        <div class="cap">Sure enough.</div>
+      </div>
+      <div id="s13" class="clip lab" data-start="36" data-duration="4.4" data-track-index="1">
+        <div class="code"><span class="k">import</span> { tick } <span class="k">from</span> <span class="s">"./<span class="bad">heartbaet</span>"</span></div>
+        <svg class="red" width="10" height="10" style="left:1280px;top:620px"><path d="M220 200 Q120 120 40 30 M40 30 L120 40 M40 30 L50 110"/></svg>
+        <div class="cap">One typo. The worst kind of bug.</div>
+      </div>
+      <div id="s14" class="clip lab" data-start="40.4" data-duration="3" data-track-index="1">
+        <div class="box" style="left:150px;top:400px;background:#e63a2e">READ ERROR</div>
+        <div class="arrowR" style="left:600px;top:470px"></div>
+        <div class="box" style="left:820px;top:400px;background:#f28c28">FIX</div>
+        <div class="arrowR" style="left:1060px;top:470px"></div>
+        <div class="box" style="left:1280px;top:400px;background:#1f9e4a">RETRY</div>
+        <div class="cap">So it reads the error and tries again.</div>
+      </div>
+
+      <!-- LOOP 2 -->
+      <div id="s15" class="clip lab" data-start="43.4" data-duration="3" data-track-index="1">
+        <div class="part">PART 2 / 3</div>
+        <div class="bar ok"><i></i><span>BUILD PASSED ✓</span></div>
+        <div class="cap">Attempt 2. Build: green.</div>
+      </div>
+      <div id="s16" class="clip lab" data-start="46.4" data-duration="3.6" data-track-index="1">
+        <div class="part">PART 3 / 3</div>
+        <div class="big abs" id="cost2" style="left:0;right:0;top:330px;text-align:center;color:#ffd23f">$0.37</div>
+        <div class="cap">Then it hit the budget wall.</div>
+      </div>
+      <div id="s17" class="clip lab" data-start="50" data-duration="4" data-track-index="1">
+        <div class="abs" style="left:620px;top:280px;width:420px;height:300px;border:12px solid #fff;border-radius:20px;border-top-width:60px"></div>
+        <div class="abs" style="left:660px;top:400px;font:900 78px/1 Montserrat;color:#888">EMPTY</div>
+        <div class="abs" style="left:1140px;top:340px;font:900 120px/1 Montserrat;color:#fff">× 200</div>
+        <svg class="red" width="10" height="10" style="left:1080px;top:600px"><path d="M260 180 Q150 140 60 40 M60 40 L140 46 M60 40 L66 120"/></svg>
+        <div class="cap">$4 spent checking an empty inbox.</div>
+      </div>
+      <div id="s18" class="clip lab" data-start="54" data-duration="7" data-track-index="1">
+        <div class="box g1" style="left:130px;top:380px;width:420px;background:#2f6fd6">FREE<br>CHECK</div>
+        <div class="box g2" style="left:750px;top:380px;width:420px;background:#f28c28">$0.001<br>GATE</div>
+        <div class="box g3" style="left:1370px;top:380px;width:420px;background:#7a4fd6">BIG<br>MODEL</div>
+        <div class="dot d1" style="left:330px;top:620px"></div>
+        <div class="dot d2" style="left:330px;top:620px"></div>
+        <div class="dot d3" style="left:330px;top:620px"></div>
+        <div class="dot d4" style="left:330px;top:620px;background:#7fffd0"></div>
+        <div class="cap">The fix: a $0.001 gate before the big model.</div>
+      </div>
+
+      <!-- 9 LESSON -->
+      <div id="s19" class="clip sky" data-start="61" data-duration="3.4" data-track-index="1">
+        <div class="abs" style="left:0;right:0;top:300px;text-align:center;font:900 150px/1 Montserrat;color:#fff;text-shadow:0 10px 0 #333">✗ ✗ = 2 LIVES</div>
+        <div class="cap">Every fail showed us where the pit was.</div>
+      </div>
+
+      <!-- 10-11 CLIMAX + PAYOFF -->
+      <div id="s20" class="clip flash" data-start="64.4" data-duration="1.5" data-track-index="1" style="background:#e63a2e">ATTEMPT 3</div>
+      <div id="s21" class="clip lab" data-start="65.9" data-duration="1.5" data-track-index="1">
+        <div class="part">PART 1 / 3</div>
+        <div class="big abs" style="left:0;right:0;top:330px;text-align:center;color:#1f9e4a">INBOX ✓</div>
+      </div>
+      <div id="s22" class="clip lab" data-start="67.4" data-duration="1.5" data-track-index="1">
+        <div class="part">PART 2 / 3</div>
+        <div class="big abs" style="left:0;right:0;top:330px;text-align:center;color:#1f9e4a">BUILD ✓</div>
+      </div>
+      <div id="s23" class="clip lab" data-start="68.9" data-duration="1.5" data-track-index="1">
+        <div class="part">PART 3 / 3</div>
+        <div class="big abs" style="left:0;right:0;top:330px;text-align:center;color:#1f9e4a">$0.03 ✓</div>
+      </div>
+      <div id="s24" class="clip sky" data-start="70.4" data-duration="3" data-track-index="1">
+        <div class="vault" style="left:750px;top:170px;transform:scale(1.35)"><div class="wheel spin1"><i></i><i></i><i></i></div><div class="latch"></div></div>
+        <div class="cap">Wait for it…</div>
+      </div>
+      <div id="s25" class="clip sky" data-start="73.4" data-duration="3" data-track-index="1">
+        <div class="vault" style="left:750px;top:170px;transform:scale(1.35)"><div class="wheel spin2"><i></i><i></i><i></i></div><div class="latch"></div></div>
+        <svg class="red" width="10" height="10" style="left:1320px;top:560px"><path d="M240 200 Q150 160 40 30 M40 30 L120 36 M40 30 L46 110"/></svg>
+        <div class="part" style="color:#fff;text-shadow:0 4px 0 #333">REPLAY ×0.25</div>
+        <div class="cap">The latch. Watch the latch.</div>
+      </div>
+      <div id="s26" class="clip sky" data-start="76.4" data-duration="4" data-track-index="1">
+        <div class="vault door" style="left:750px;top:170px"><div class="wheel"><i></i><i></i><i></i></div></div>
+        <div class="gold g" style="left:860px;top:240px;transform:scale(1.4)">✓</div>
+        <div class="burst"><i style="background:#e63a2e"></i><i style="background:#2f6fd6"></i><i style="background:#1f9e4a"></i><i style="background:#ffd23f"></i><i style="background:#f28c28"></i><i style="background:#e63a2e"></i><i style="background:#2f6fd6"></i><i style="background:#1f9e4a"></i></div>
+        <div class="cap">Touchdown confirmed.</div>
+      </div>
+
+      <!-- 12 CALLBACK -->
+      <div id="s27" class="clip dawn" data-start="80.4" data-duration="4" data-track-index="1">
+        <div class="abs sun" style="left:1400px;top:520px;width:240px;height:240px;border-radius:50%;background:#ffd23f"></div>
+        <div class="abs" style="left:700px;top:180px;width:420px;height:640px;border-radius:50px;background:#222;border:14px solid #333">
+          <div style="margin:60px 30px;background:#fff;border-radius:20px;padding:30px;color:#222;font:900 54px/1.15 Montserrat">12 commits<br><span style="color:#1f9e4a">0 broken</span><br><span style="color:#f28c28">$0.31</span></div>
+        </div>
+        <div class="cap">I woke up to 12 commits.</div>
+      </div>
+      <div id="s28" class="clip sky" data-start="84.4" data-duration="4" data-track-index="1">
+        <div class="bot" style="left:840px;top:250px;transform:scale(1.7)"><div class="ant"></div><div class="head"><div class="face"><div class="eye l" style="height:14px;top:44px"></div><div class="eye r" style="height:14px;top:44px"></div></div></div><div class="legs"></div></div>
+        <div class="cap">Just, you know… leave it a good to-do list.</div>
+      </div>
+      <div id="s29" class="clip lab" data-start="88.4" data-duration="3.6" data-track-index="1">
+        <div class="big abs" style="left:0;right:0;top:320px;text-align:center">KOJI<span style="color:#f28c28">.</span></div>
+        <div class="abs" style="left:0;right:0;top:580px;text-align:center;font:700 44px/1 Montserrat;color:#aaa">style: mark rober · made with make-video</div>
+      </div>
+
+      <div id="tally" class="clip" data-start="29.4" data-duration="51" data-track-index="2" style="inset:70px 80px auto auto"><b id="t1"><span>✗</span></b><b id="t2"><span>✗</span></b><b id="t3"><span>✓</span></b></div>
+      <div id="black" class="clip" data-start="0" data-duration="92" data-track-index="3"></div>
+    </div>
+
+    <script>
+      const tl = gsap.timeline({ paused: true });
+      const pop = (sel, t, d = 0.45, to = 1) => tl.fromTo(sel, { scale: to * 0.2, opacity: 0 }, { scale: to, opacity: 1, duration: d, ease: "back.out(2.2)" }, t);
+      const cap = (id, t) => tl.fromTo(`${id} .cap`, { y: 30, opacity: 0 }, { y: 0, opacity: 1, duration: 0.25, ease: "power2.out" }, t + 0.1);
+      const draw = (sel, t, d = 0.5) => tl.fromTo(sel, { strokeDasharray: 900, strokeDashoffset: 900 }, { strokeDashoffset: 0, duration: d, ease: "power2.out" }, t);
+      const count = (sel, from, to, t, d, ease = "power1.in") => {
+        const o = { v: from };
+        tl.fromTo(o, { v: from }, { v: to, duration: d, ease, onUpdate: () => { document.querySelector(sel).textContent = "$" + o.v.toFixed(2); } }, t);
+      };
+      const mark = (n, ch, color, t) => {
+        tl.set(`#t${n}`, { backgroundColor: color }, t);
+        tl.set(`#t${n} span`, { opacity: 1 }, t);
+        tl.fromTo(`#t${n}`, { scale: 1.8 }, { scale: 1, duration: 0.35, ease: "back.out(3)" }, t);
+      };
+
+      // every scene with a caption gets it on the cut
+      ["s1","s2","s3","s4","s5","s6","s7","s8","s9","s10c","s11","s12","s13","s14","s15","s16","s17","s18","s19","s24","s25","s26","s27","s28"]
+        .forEach((id) => cap("#" + id, Number(document.getElementById(id).dataset.start)));
+
+      // 1 hook
+      pop("#s1 .bot", 0.1, 0.6, 1.7);
+      tl.to("#s1 .bot", { y: -20, duration: 0.4, yoyo: true, repeat: 3, ease: "sine.inOut" }, 0.8);
+      pop("#s2 .vault", 2.7, 0.5, 1.3); pop("#s2 .gold", 3.1, 0.5, 1.3);
+      ["#s3 .cards", "#s3 .gear", "#s3 .wall"].forEach((s, i) => pop(s, 5.6 + i * 0.35));
+      tl.to("#s3 .bot", { rotation: -8, duration: 0.3, yoyo: true, repeat: 3 }, 6.8);
+
+      // 2 stakes
+      tl.fromTo("#s4 .zz", { y: 20, opacity: 0.3 }, { y: -30, opacity: 1, duration: 2.4, ease: "sine.inOut" }, 8.5);
+      count("#cost1", 0, 0.37, 11.6, 2.4);
+
+      // 4 plan
+      tl.to("#route", { strokeDashoffset: 0, duration: 1.4, ease: "power2.inOut" }, 14.5);
+      pop("#s6 .n1", 14.9); pop("#s6 .n2", 15.3); pop("#s6 .n3", 15.7);
+      tl.fromTo("#s7 .cards b", { y: -400, opacity: 0 }, { y: 0, opacity: 1, duration: 0.5, stagger: 0.2, ease: "bounce.out" }, 17.5);
+      pop("#s8 .gear", 20.5, 0.45, 2.2); tl.to("#s8 .gear", { rotation: 180, duration: 2.5, ease: "none" }, 20.8);
+      tl.fromTo("#s9 .wall", { y: 500 }, { y: 0, duration: 0.6, ease: "power3.out" }, 23.5);
+
+      // 5 montage
+      ["#s10a", "#s10b", "#s10c"].forEach((s, i) => tl.fromTo(s, { scale: 1.15 }, { scale: 1, duration: 0.8, ease: "power2.out" }, 26.4 + i));
+
+      // loop 1: attempt, fail, explain, fix
+      tl.to("#s11 .walk", { x: 520, duration: 2.6, ease: "none" }, 29.5);
+      tl.to("#s11 .fly b", { y: -500, x: (i) => 200 + i * 140, rotation: (i) => 40 + i * 30, duration: 0.8, stagger: 0.1, ease: "power2.in" }, 31.0);
+      tl.fromTo("#s12 .bar i", { scaleX: 0 }, { scaleX: 0.72, duration: 1.6, ease: "power1.inOut" }, 32.5);
+      tl.set("#s12 .bar i", { backgroundColor: "#e63a2e" }, 34.2);
+      tl.set("#s12 .bar span", { textContent: "BUILD FAILED ✗" }, 34.2);
+      tl.fromTo("#s12 .bar", { x: -24 }, { x: 0, duration: 0.4, ease: "elastic.out(1,0.2)" }, 34.2);
+      mark(1, "✗", "#e63a2e", 34.2);
+      draw("#s13 svg path", 36.9, 0.6);
+      [0, 1, 2].forEach((i) => pop(`#s14 .box:nth-of-type(${i + 1})`, 40.5 + i * 0.6));
+      tl.fromTo("#s14 .arrowR", { scaleX: 0, transformOrigin: "left center" }, { scaleX: 1, duration: 0.3, stagger: 0.6 }, 40.8);
+
+      // loop 2: build passes, budget wall fails, explainer, gate fix
+      tl.fromTo("#s15 .bar i", { scaleX: 0 }, { scaleX: 1, duration: 1.2, ease: "power2.out" }, 43.5);
+      tl.fromTo("#s15 .bar span", { opacity: 0 }, { opacity: 1, duration: 0.2 }, 44.7);
+      count("#cost2", 0.37, 4.12, 46.6, 2.0, "power3.in");
+      tl.to("#cost2", { color: "#e63a2e", duration: 0.1 }, 48.6);
+      tl.fromTo("#cost2", { x: -30 }, { x: 0, duration: 0.5, ease: "elastic.out(1,0.2)" }, 48.6);
+      mark(2, "✗", "#e63a2e", 48.6);
+      draw("#s17 svg path", 50.8, 0.6);
+      pop("#s18 .g1", 54.1); pop("#s18 .g2", 54.7); pop("#s18 .g3", 55.3);
+      // yellow dots (empty checks) stop at the gate; the mint dot (real work) goes through
+      ["#s18 .d1", "#s18 .d2", "#s18 .d3"].forEach((s, i) =>
+        tl.fromTo(s, { x: 0, opacity: 1 }, { x: 560, duration: 0.7, ease: "power1.in" }, 56.0 + i * 0.6)
+          .to(s, { opacity: 0, scale: 0.2, duration: 0.25 }, 56.7 + i * 0.6));
+      tl.fromTo("#s18 .d4", { x: 0 }, { x: 1240, duration: 1.4, ease: "power1.inOut" }, 58.0);
+
+      // 9 lesson
+      pop("#s19 .abs", 61.1, 0.6);
+
+      // 10 climax: fast cuts
+      ["#s20", "#s21", "#s22", "#s23"].forEach((s, i) => tl.fromTo(s, { scale: 1.12 }, { scale: 1, duration: 0.6, ease: "power2.out" }, 64.4 + i * 1.5));
+      tl.fromTo("#s24 .spin1", { rotation: 0 }, { rotation: 540, duration: 3, ease: "power1.in" }, 70.4);
+      tl.fromTo("#s25 .spin2", { rotation: 400 }, { rotation: 540, duration: 2.9, ease: "none" }, 73.4);
+      draw("#s25 svg path", 73.8, 0.7);
+      tl.fromTo("#s26 .door", { rotationY: 0, transformPerspective: 1600, transformOrigin: "left center" }, { rotationY: -100, duration: 0.9, ease: "power2.out" }, 76.5);
+      pop("#s26 .g", 76.8, 0.6, 1.4);
+      tl.fromTo("#s26 .burst i", { x: 0, y: 0, rotation: 0, opacity: 1 },
+        { x: (i) => Math.cos(i * 0.785) * 620, y: (i) => Math.sin(i * 0.785) * 420, rotation: (i) => i * 70, opacity: 0, duration: 1.6, ease: "power2.out" }, 76.9);
+      mark(3, "✓", "#1f9e4a", 76.9);
+
+      // 12 callback
+      tl.fromTo("#s27 .sun", { y: 200 }, { y: -300, duration: 4, ease: "sine.out" }, 80.4);
+      pop("#s28 .bot", 84.5, 0.5, 1.7);
+      pop("#s29 .big", 88.5, 0.6);
+      tl.to("#black", { opacity: 1, duration: 1.2, ease: "power1.in" }, 90.8);
+
+      window.__timelines = window.__timelines || {};
+      window.__timelines["main"] = tl;
+      tl.seek(0);
+    </script>
+  </body>
+</html>

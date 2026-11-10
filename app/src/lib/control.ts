@@ -1,0 +1,117 @@
+import path from 'node:path';
+import { STATE_DIR, readJson, writeJson } from './paths';
+import type { HarnessId } from './harnesses';
+
+// state/control.json: the user's switches. Starts paused so nothing spends money until the user says so.
+
+export type CycleJob = 'dream' | 'improve';
+export type Effort = 'low' | 'medium' | 'high' | 'xhigh' | 'max';
+export const EFFORTS: Effort[] = ['low', 'medium', 'high', 'xhigh', 'max'];
+
+/** Default effort per model (brain/router.md). null = the model has no effort setting. */
+export const MODEL_EFFORT: Record<string, Effort | null> = {
+  'claude-haiku-5-5': 'high', // never below high on Haiku
+  'claude-sonnet-5-5': 'high',
+  'claude-opus-5-5': 'medium',
+  'claude-fable-5-1': 'high',
+  default: 'medium', // Codex: the model its own config picks
+};
+
+/** The effort to actually send: none for models without effort support. */
+export function effortFor(model: string, effort: Effort | null | undefined): Effort | null {
+  if (MODEL_EFFORT[model] === null) return null;
+  return effort ?? MODEL_EFFORT[model] ?? 'medium';
+}
+
+export interface CycleSettings {
+  harness: HarnessId;
+  model: string;
+  effort: Effort | null; // every model run uses an explicit effort level (null only where unsupported)
+  everyHours: number; // due when the last run/commit is older than this
+  maxUsd: number | null; // hard cap per run (Claude Code --max-budget-usd); null = no cap
+  maxMinutes: number | null; // time limit per run, for every harness; null = no limit
+}
+
+export interface ScanSettings {
+  harness: HarnessId;
+  model: string;
+  effort: Effort | null;
+  everyMinutes: number; // how often the app checks the inbox files (free); a model runs only if something changed
+  maxUsd: number | null;
+  maxMinutes: number | null;
+}
+
+export interface HeartbeatSettings {
+  enabled: boolean;
+  harness: HarnessId; // runs both the gate and the beat
+  model: string; // the real beat
+  effort: Effort | null;
+  gateModel: string; // the quick "is there work to move forward?" check
+  gateEffort: Effort | null;
+  minHours: number; // Koji picks the next beat within [minHours, maxHours]
+  maxHours: number;
+  quietStart: string; // HH:MM, user's time zone: no nudges in this window (Koji may still work)
+  quietEnd: string;
+  timeZone: string;
+  maxUsd: number | null;
+  maxMinutes: number | null;
+}
+
+export interface Control {
+  paused: boolean;
+  monthlyCapUsd: number | null; // null = no monthly cap (subscription plans)
+  archiveWarnMB: number; // past this, the app files an inbox item with options for the chat archive
+  maxChats: number; // chats that may reply at the same time (cycles still run alone)
+  usageCeilingPct?: number; // background work waits past this share of a plan window (5 h); the week stays on pace. Default 90
+  usageBoost?: { pct: number; until: string; skipWeek?: boolean }; // a one-off 5 h line until `until` (ISO); skipWeek also ignores the week pace until then
+  harnesses: Record<HarnessId, boolean>; // which harnesses show up as options (chat and every job)
+  dream: CycleSettings;
+  improve: CycleSettings;
+  scan: ScanSettings;
+  heartbeat: HeartbeatSettings;
+}
+
+const FILE = path.join(STATE_DIR, 'control.json');
+
+export const DEFAULTS: Control = {
+  paused: true,
+  monthlyCapUsd: null,
+  archiveWarnMB: 100,
+  maxChats: 3,
+  harnesses: { claude: true, copilot: false, pi: false, codex: false },
+  // Cadence, models and effort match the main Koji's tuned settings; the per-run caps stay so a new copy can't overspend.
+  dream: { harness: 'claude', model: 'claude-sonnet-5-5', effort: 'high', everyHours: 24, maxUsd: 0.5, maxMinutes: 20 },
+  improve: { harness: 'claude', model: 'claude-opus-5-5', effort: 'medium', everyHours: 12, maxUsd: 1, maxMinutes: 30 },
+  scan: { harness: 'claude', model: 'claude-haiku-5-5', effort: 'xhigh', everyMinutes: 30, maxUsd: 0.5, maxMinutes: 15 },
+  heartbeat: {
+    enabled: true, harness: 'claude', model: 'claude-sonnet-5-5', effort: 'high', gateModel: 'claude-haiku-5-5', gateEffort: 'xhigh',
+    minHours: 0.15, maxHours: 0.5, quietStart: '23:00', quietEnd: '07:00',
+    // Until onboarding (or Status settings) saves one, guess this machine's zone. Never a hardcoded place.
+    timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC', maxUsd: 0.5, maxMinutes: 20,
+  },
+};
+
+/** True for an IANA zone name this runtime knows ("Europe/Berlin", "UTC"). */
+export const validZone = (z: unknown): z is string => {
+  if (typeof z !== 'string' || !z.trim()) return false;
+  try { new Intl.DateTimeFormat('en-US', { timeZone: z }); return true; } catch { return false; }
+};
+
+export function getControl(): Control {
+  const saved = readJson<Partial<Control>>(FILE, {});
+  return {
+    ...DEFAULTS,
+    ...saved,
+    harnesses: { ...DEFAULTS.harnesses, ...saved.harnesses },
+    dream: { ...DEFAULTS.dream, ...saved.dream },
+    improve: { ...DEFAULTS.improve, ...saved.improve },
+    scan: { ...DEFAULTS.scan, ...saved.scan },
+    heartbeat: { ...DEFAULTS.heartbeat, ...saved.heartbeat },
+  };
+}
+
+export function setControl(patch: Partial<Control>): Control {
+  const next = { ...getControl(), ...patch };
+  writeJson(FILE, next);
+  return next;
+}

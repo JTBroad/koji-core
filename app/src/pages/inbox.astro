@@ -1,0 +1,617 @@
+---
+import Layout from '../layouts/Layout.astro';
+---
+<Layout title="Koji · Inbox" wide>
+  <!-- Linear-style: a quiet sidebar of views, a dense list grouped by status, and an item page with a properties panel. -->
+  <div class="md:grid md:grid-cols-[12rem_minmax(0,1fr)] md:gap-8">
+    <nav id="views" class="views-strip -mx-4 mb-3 flex gap-1 overflow-x-auto border-b border-stone-200 bg-stone-50 px-4 py-1.5 max-md:-mt-5 md:static md:mx-0 md:mb-0 md:flex-col md:gap-0.5 md:overflow-visible md:border-0 md:bg-transparent md:p-0 dark:border-stone-800 dark:bg-stone-950" aria-label="Views"></nav>
+
+    <!-- The list -->
+    <section id="list-view" class="min-w-0">
+      <!-- One line: title, counts, New (like chat's list head) -->
+      <header class="mb-2 flex items-center gap-2">
+        <h1 id="view-title" class="shrink-0 truncate font-semibold md:text-lg">Inbox</h1>
+        <p id="counts" class="min-w-0 flex-1 truncate text-xs text-stone-500">…</p>
+        <button id="new-toggle" class="btn btn-soft shrink-0" title="New item (c)">+ New</button>
+      </header>
+
+      <!-- New item: chat's composer. The first line is the title, more lines are the details; For, Project and When are quiet chips. -->
+      <form id="new" class="composer relative mb-3 hidden">
+        <textarea rows="1" id="new-text" placeholder="New item…" enterkeyhint="send" aria-label="New item: the first line is the title"></textarea>
+        <div class="flex items-center gap-0.5">
+          <input id="new-file" type="file" multiple class="hidden" />
+          <button id="new-attach" type="button" class="icon-btn" aria-label="Attach files" title="Attach files"></button>
+          <button id="new-mic" type="button" class="icon-btn hidden" aria-label="Voice typing" title="Voice typing: tap to start, tap again to stop"></button>
+          <button id="new-mic-cancel" type="button" class="hidden px-2 text-xs text-stone-500 underline" title="Discard the recording">Cancel</button>
+          <div id="new-chips" class="flex min-w-0 flex-1 flex-wrap items-center"></div>
+          <button class="send" type="submit" aria-label="Add item" title="Add (Enter)">↑</button>
+        </div>
+      </form>
+
+      <section id="project-head" class="mb-3 hidden rounded-xl border border-stone-200 px-4 py-3 dark:border-stone-800"></section>
+
+      <!-- Search (chat's box) and the Open / Later / Done tabs share one row. Search looks in every tab. -->
+      <div class="mb-2 flex items-center gap-2">
+        <input id="search" type="search" placeholder="Search" aria-label="Search items, their details and updates" title="Search (/)" autocomplete="off" class="min-w-0 flex-1 rounded-lg border border-stone-200 bg-white px-3 py-1.5 text-sm placeholder:text-stone-500 focus:border-stone-400 focus:outline-none pointer-coarse:min-h-10 dark:border-stone-800 dark:bg-stone-900 dark:focus:border-stone-600" />
+        <div id="tabs" class="inline-flex shrink-0 rounded-lg border border-stone-200 p-0.5 text-sm dark:border-stone-800" role="tablist">
+          <button class="tab" data-tab="open">Open</button>
+          <button class="tab" data-tab="later" title="Parked items. Nothing acts on them until you move them back.">Later <span id="later-count" class="text-xs opacity-60"></span></button>
+          <button class="tab" data-tab="done">Done</button>
+        </div>
+      </div>
+
+      <div id="list" class="-mx-4 md:mx-0"></div>
+      <p class="mt-3 hidden text-xs text-stone-500 md:block">Keys: <kbd>/</kbd> search · <kbd>j</kbd>/<kbd>k</kbd> move · <kbd>Enter</kbd> open · <kbd>x</kbd> done · <kbd>s</kbd> snooze · <kbd>c</kbd> new · <kbd>Esc</kbd> back</p>
+    </section>
+
+    <!-- One item -->
+    <section id="detail-view" class="hidden min-w-0"></section>
+  </div>
+
+
+  <script>
+    import { $, esc, ago, toast, postJson, onChange, AGENT } from '../scripts/ui';
+    import { mountPicker, runnerText, type Harness, type Runner } from '../scripts/picker';
+    import { ATTACH_ICON, line, mountAttach, mountMic } from '../scripts/composer';
+    import { REPEAT_WORD, CLOCK, whenText, whenPop, applyWhen, presets, SNOOZE } from '../scripts/when';
+
+    type Status = 'open' | 'later' | 'done';
+    type Update = { date: string; who: string; name: string; html: string };
+    type Item = {
+      slug: string; title: string; for: 'user' | 'koji'; status: Status; created: string; project: string; repeat: string;
+      repeatProblem: string | null; blockedBy: string[]; bodyHtml: string; updatesView: Update[]; runner: Runner | null;
+      extra?: Record<string, string>;
+    };
+    type Project = { name: string; status: string; path: string; goalHtml: string; open: number; done: number; next: string | null };
+
+    let items: Item[] = [];
+    let projects: Project[] = [];
+    let harnesses: Harness[] = [];
+    let modelEffort: Record<string, string | null> = {};
+    let runDefault: Runner = { harness: 'claude', model: 'claude-sonnet-5-5', effort: 'high' };
+    let busy: { id: string; job: string; items: string[]; started?: string } | null = null;
+    // Which list: '' = all, '-' = general (no project), else a project name. Kept in the URL hash. ?i=<slug> opens one item.
+    let view = decodeURIComponent(location.hash.slice(1));
+    let open: string | null = new URLSearchParams(location.search).get('i');
+    let tab: Status = 'open';
+    let cursor = 0; // keyboard selection in the list
+    let showAll = false; // full update history on the open item
+    let snoozeOpen: string | null = null; // which row's Snooze menu is open
+    let whenOpen: string | null = null; // which When picker is open: 'new' or an item slug (kept open across re-renders)
+    let draft = { for: 'koji', project: '', at: '', repeat: '' }; // the new item's chips
+    // Search: every word must appear in the title, the details or an update. Looks across Open, Later and Done.
+    let query = '';
+    const hay = new Map<string, string>(); // cleared on each load
+    const matches = (i: Item) => {
+      if (!hay.has(i.slug)) hay.set(i.slug, `${i.title}\n${plain(i.bodyHtml)}\n${i.updatesView.map((u) => plain(u.html)).join('\n')}`.toLowerCase());
+      return query.toLowerCase().split(/\s+/).filter(Boolean).every((w) => hay.get(i.slug)!.includes(w));
+    };
+    // Updates you haven't seen: how many updates each item had when you last opened it (this browser only).
+    // The first visit counts everything as seen, so the list doesn't open covered in dots.
+    const SEEN_KEY = 'inboxSeen';
+    let seen: Record<string, number> | null = (() => { try { return JSON.parse(localStorage.getItem(SEEN_KEY) ?? 'null'); } catch { return null; } })();
+    const unseen = (i: Item) => !!seen && i.slug !== open && i.updatesView.length > (seen[i.slug] ?? 0) && i.updatesView.at(-1)?.who !== 'user';
+    function markSeen() {
+      const first = !seen, s = seen ?? {};
+      for (const i of items) if (first || i.slug === open) s[i.slug] = i.updatesView.length;
+      seen = s; localStorage.setItem(SEEN_KEY, JSON.stringify(s));
+    }
+
+    const working = (i: Item) => !!busy?.items.includes(i.slug);
+    const inView = () => items.filter((i) => (view === '' ? true : view === '-' ? !i.project : i.project === view));
+    const proj = (i: Item) => projects.find((p) => p.name === i.project);
+
+    // Status icons, Linear-style: empty circle = to do, dot = waiting on you, half = working, check = done, dashed = later.
+    function icon(i: Item) {
+      const svg = (body: string, cls: string, title: string) => `<svg viewBox="0 0 14 14" class="size-3.5 shrink-0 ${cls}" aria-label="${title}" role="img"><title>${title}</title>${body}</svg>`;
+      if (i.status === 'done') return svg('<circle cx="7" cy="7" r="6.5" fill="currentColor"/><path d="M4 7.2l2 2 4-4.4" fill="none" stroke="white" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>', 'text-emerald-500', 'Done');
+      if (i.status === 'later') return svg('<circle cx="7" cy="7" r="6" fill="none" stroke="currentColor" stroke-width="1.5" stroke-dasharray="2.2 2"/>', 'text-stone-400', 'Later');
+      if (working(i)) return svg('<circle cx="7" cy="7" r="6" fill="none" stroke="currentColor" stroke-width="1.5"/><path d="M7 3a4 4 0 0 1 0 8z" fill="currentColor"/>', 'text-stone-400 spin', `${AGENT} is on it`);
+      if (i.for === 'user') return svg('<circle cx="7" cy="7" r="6" fill="none" stroke="currentColor" stroke-width="1.5"/><circle cx="7" cy="7" r="2.5" fill="currentColor"/>', 'text-amber-500', 'Waiting on you');
+      return svg('<circle cx="7" cy="7" r="6" fill="none" stroke="currentColor" stroke-width="1.5"/>', 'text-stone-400', `${AGENT}’s`);
+    }
+
+    // A leading [Word] in the title becomes a chip (e.g. "[Work] fix the build").
+    const split = (t: string) => { const m = t.match(/^\[(\w+)\]\s*/); return { tag: m?.[1] ?? '', text: m ? t.slice(m[0].length) : t }; };
+    const tagChip = (tag: string) => tag ? `<span class="chip bg-stone-200 font-medium capitalize text-stone-600 dark:bg-stone-800 dark:text-stone-300">${esc(tag)}</span>` : '';
+
+    const plain = (html: string) => html.replace(/<[^>]+>/g, ' ').replace(/&nbsp;/g, ' ').replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&#39;|&quot;/g, "'").replace(/&amp;/g, '&').replace(/\s+/g, ' ').trim();
+    const small = (svg: string) => `<span class="inline-flex [&>svg]:size-3">${svg}</span>`;
+
+    // Search words in bold (on already-escaped text)
+    const mark = (html: string) => {
+      const words = query.split(/\s+/).filter(Boolean).map((w) => esc(w).replace(/[.*+?^${}()|[\]\\]/g, '\\$&'));
+      return words.length ? html.replace(new RegExp(`(${words.join('|')})`, 'gi'), '<b class="font-semibold text-stone-700 dark:text-stone-200">$1</b>') : html;
+    };
+
+    // The quiet second line: the facts first (project, when, repeat, waits), then the newest update.
+    function metaLine(i: Item) {
+      const p = proj(i), out: string[] = [];
+      if (i.project && (view === '' || query)) out.push(`<span>${esc(i.project)}</span>`);
+      if (p && p.status !== 'active' && i.status === 'open') out.push(`<span title="${AGENT} only plans until the project is active">${esc(p.status)}</span>`);
+      if (p?.next === i.slug && i.status === 'open') out.push('<span>next</span>');
+      const at = i.extra?.remind;
+      if (at && i.status === 'open') out.push(`<span class="inline-flex items-center gap-1 align-[-2px]" title="${i.for === 'koji' ? 'Runs' : 'Reminds you'} at ${esc(at.replace('T', ' '))}">${small(CLOCK)}${esc(whenText(at))}</span>`);
+      if (i.repeat) out.push(i.repeatProblem ? `<span class="text-red-600 dark:text-red-400" title="${esc(i.repeatProblem)}">bad repeat</span>` : `<span>${esc(REPEAT_WORD[i.repeat] ?? i.repeat)}</span>`);
+      if (i.status === 'open' && i.blockedBy.length) out.push(`<span>waits on ${i.blockedBy.length}</span>`);
+      // While searching, the text that matched; otherwise the newest update (or the details)
+      const texts = [...i.updatesView.map((u) => plain(u.html)).reverse(), plain(i.bodyHtml)];
+      const w0 = query.toLowerCase().split(/\s+/)[0];
+      const hit = w0 ? texts.find((t) => t.toLowerCase().includes(w0)) : '';
+      const said = hit ? `${hit.toLowerCase().indexOf(w0) > 40 ? '…' : ''}${hit.slice(Math.max(0, hit.toLowerCase().indexOf(w0) - 40))}` : texts.find(Boolean) ?? '';
+      const mine = !hit && i.updatesView.at(-1)?.who === 'user' ? 'You: ' : '';
+      if (said) out.push(`<span class="text-stone-400 dark:text-stone-500">${mine}${mark(esc(said.slice(0, 160)))}</span>`);
+      return out.join('<span aria-hidden="true"> · </span>');
+    }
+
+    function rowHtml(i: Item, n: number) {
+      const { tag, text } = split(i.title);
+      const waits = i.status === 'open' && i.blockedBy.length;
+      const fresh = unseen(i);
+      // A dot, like chat's list: pulsing while the agent works on it, solid for an update you haven't opened yet
+      const dot = working(i) ? `<span class="size-2 shrink-0 animate-pulse rounded-full bg-amber-500" title="${AGENT} is on it" aria-label="${AGENT} is on it"></span>`
+        : fresh ? '<span class="size-2 shrink-0 rounded-full bg-amber-500" title="New update" aria-label="New update"></span>' : '';
+      const meta = metaLine(i);
+      // Snooze: a phone reminder (or, for the agent, a run) at a quick time, or park it in Later
+      const agent = i.for === 'koji', zOpen = snoozeOpen === i.slug;
+      const snooze = i.status !== 'open' ? '' : `<button type="button" class="snooze" data-snooze="${i.slug}" title="Snooze" aria-label="Snooze: ${esc(text)}" aria-haspopup="menu" aria-expanded="${zOpen}">${SNOOZE}</button>
+        ${zOpen ? `<div class="pop right-2 top-[calc(100%-0.25rem)]" role="menu"><div class="px-3 pb-1 pt-1.5 text-xs text-stone-500">${agent ? `${AGENT} starts on it` : 'Remind me'}</div>
+          ${presets().map(([l, v]) => `<button type="button" class="pop-item" role="menuitem" data-snooze-at="${v}" data-slug="${i.slug}">${l}</button>`).join('')}
+          <button type="button" class="pop-item border-t border-stone-200 dark:border-stone-800" role="menuitem" data-snooze-at="pick" data-slug="${i.slug}">Pick a time…</button>
+          <button type="button" class="pop-item" role="menuitem" data-snooze-at="later" data-slug="${i.slug}">Later, no time</button></div>` : ''}`;
+      return `<a href="?i=${i.slug}${location.hash}" class="row group relative ${n === cursor ? 'sel' : ''} ${waits ? 'opacity-55' : ''} ${zOpen ? 'z-30' : ''}" data-open="${i.slug}" data-n="${n}">
+        <button type="button" class="check self-start" data-check="${i.slug}" title="${i.status === 'done' ? 'Reopen' : 'Mark done'}" aria-label="${i.status === 'done' ? 'Reopen' : 'Mark done'}: ${esc(text)}">${icon(i)}</button>
+        <span class="min-w-0 flex-1">
+          <span class="flex items-baseline gap-2"><span class="flex min-w-0 flex-1 items-center gap-1.5">${tagChip(tag)}<span class="truncate ${fresh ? 'font-semibold' : ''}">${mark(esc(text))}</span>${dot}</span>
+            <span class="shrink-0 text-xs text-stone-500 tabular-nums" title="${esc(i.created)}">${ago(i.created)}</span></span>
+          ${meta ? `<span class="mt-0.5 block truncate text-xs text-stone-500">${meta}</span>` : ''}
+        </span>
+        ${snooze}
+      </a>`;
+    }
+
+    // Groups, like Linear's status groups. Open: working, waiting on you, Koji's (blocked last).
+    function groups(list: Item[]): [string, Item[]][] {
+      if (query) return [['Open', list.filter((i) => i.status === 'open')], ['Later', list.filter((i) => i.status === 'later')], ['Done', list.filter((i) => i.status === 'done')]];
+      if (tab !== 'open') return [[tab === 'later' ? 'Later' : 'Done', list]];
+      const w = list.filter(working), rest = list.filter((i) => !working(i));
+      const blockedLast = (a: Item, b: Item) => Number(!!a.blockedBy.length) - Number(!!b.blockedBy.length);
+      return [
+        [`${AGENT} is on it`, w],
+        ['Waiting on you', rest.filter((i) => i.for === 'user')],
+        [`${AGENT}’s`, rest.filter((i) => i.for === 'koji').sort(blockedLast)],
+      ];
+    }
+
+    const STATUS_DOT: Record<string, string> = { planning: 'bg-stone-400', active: 'bg-amber-500', paused: 'bg-stone-600', done: 'bg-emerald-500' };
+
+    function renderNav() {
+      const n = (f: (i: Item) => boolean) => items.filter((i) => i.status === 'open' && f(i)).length;
+      const link = (v: string, label: string, count: number, dot = '', hint = '') =>
+        `<a href="#${encodeURIComponent(v)}" class="side" data-view="${esc(v)}" aria-current="${view === v && !open}" ${hint ? `title="${esc(hint)}"` : ''}>
+          ${dot ? `<span class="size-2 shrink-0 rounded-full ${dot}"></span>` : ''}<span class="truncate">${esc(label)}</span>
+          <span class="ml-auto pl-2 text-xs opacity-60">${count || ''}</span></a>`;
+      $('views').innerHTML = link('', 'All', n(() => true)) + link('-', 'General', n((i) => !i.project)) +
+        (projects.length ? '<div class="label hidden px-2.5 pb-1 pt-4 md:block">Projects</div>' : '') +
+        projects.map((p) => link(p.name, p.name, n((i) => i.project === p.name), STATUS_DOT[p.status], `${p.name}: ${p.status}`)).join('');
+    }
+
+    function renderList() {
+      if (view && view !== '-' && !projects.some((p) => p.name === view)) view = '';
+      const p = projects.find((x) => x.name === view);
+      $('view-title').textContent = view === '' ? 'Inbox' : view === '-' ? 'General' : view;
+      $('view-title').classList.toggle('max-md:hidden', view === ''); // the app bar already says Inbox
+      $('project-head').classList.toggle('hidden', !p);
+      if (p) {
+        const total = p.open + p.done, pct = total ? Math.round((p.done / total) * 100) : 0;
+        const next = items.find((i) => i.slug === p.next);
+        $('project-head').innerHTML = `
+          <div class="flex flex-wrap items-center gap-3">
+            <div class="md min-w-0 flex-1 text-sm">${p.goalHtml}</div>
+            ${menu(`<span class="size-2 shrink-0 rounded-full ${STATUS_DOT[p.status] ?? ''}"></span><span>${esc(p.status)}</span><span class="opacity-60">⌄</span>`,
+              ['planning', 'active', 'paused', 'done'].map((s) => `<button class="pop-item" data-pstatus="${s}" aria-checked="${s === p.status}">${s}</button>`).join(''), 'Project status', { right: true })}
+          </div>
+          <div class="mt-2 flex items-center gap-3 text-xs text-stone-500">
+            <div class="h-1.5 flex-1 overflow-hidden rounded-full bg-stone-200 dark:bg-stone-800"><div class="h-full bg-emerald-500" style="width:${pct}%"></div></div>
+            <span>${p.done}/${total}</span>
+          </div>
+          <p class="mt-1.5 text-xs text-stone-500">${next ? `Next: <a class="underline" href="?i=${next.slug}#${encodeURIComponent(p.name)}" data-open="${next.slug}">${esc(next.title)}</a> · ` : ''}${p.status === 'active' ? `${AGENT} works on these on its own.` : `${AGENT} only plans while ${esc(p.status)}.`} <code>projects/${esc(p.name)}/project.md</code></p>`;
+      }
+      renderNewChips();
+      const v = inView(), openItems = v.filter((i) => i.status === 'open');
+      const mine = openItems.filter((i) => i.for === 'user').length;
+      $('counts').textContent = `${mine} for you · ${openItems.length - mine} for ${AGENT}`;
+      $('later-count').textContent = String(v.filter((i) => i.status === 'later').length || '');
+      document.querySelectorAll<HTMLElement>('[data-tab]').forEach((b) => b.setAttribute('aria-selected', String(!query && b.dataset.tab === tab)));
+      $('tabs').classList.toggle('opacity-50', !!query);
+      const shown = query ? v.filter(matches) : v.filter((i) => i.status === tab);
+      let n = 0;
+      const html = groups(shown).filter(([, l]) => l.length).map(([h, l]) =>
+        `<div class="group-h"><span>${esc(h)}</span><span class="font-normal opacity-60">${l.length}</span></div>` + l.map((i) => rowHtml(i, n++)).join('')).join('');
+      $('list').innerHTML = html || `<p class="px-4 py-8 text-center text-sm text-stone-500">${query ? 'Nothing matches.' : tab === 'open' ? 'Nothing open. Nice.' : tab === 'later' ? 'Nothing parked. Use Later on an item to clear it off your plate.' : 'Nothing done yet. The dream cycle clears done items after 7 days.'}</p>`;
+      cursor = Math.min(cursor, Math.max(0, n - 1));
+    }
+
+    // ---- One item ----
+    // Reads like a chat thread: title, one quiet meta line, the body, then updates as messages
+    // (yours as bubbles on the right, the agent's as plain text), and a live Working row while it runs.
+    const PERSON = line('<circle cx="12" cy="8" r="4" /><path d="M4 21a8 8 0 0 1 16 0" />');
+    const FOLDER = line('<path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z" />');
+    const COPY_SVG = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="9" width="12" height="12" rx="2" /><path d="M5 15H4a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1h10a1 1 0 0 1 1 1v1" /></svg>';
+    const withCodeCopy = (html: string) => html.replace(/<pre>/g, `<div class="relative"><button type="button" data-copy-code class="code-copy" title="Copy code" aria-label="Copy code">${COPY_SVG}</button><pre>`).replace(/<\/pre>/g, '</pre></div>');
+    const unfolded = new Set<number>(); // long updates the user opened
+    const day = (d: string) => (d ? new Date(d + 'T12:00:00').toLocaleDateString(undefined, { month: 'short', day: 'numeric' }) : '');
+    /** "42s", "6m 13s", "1h 4m" */
+    function span(ms: number) {
+      const s = Math.max(0, Math.round(ms / 1000));
+      return s < 60 ? `${s}s` : s < 3600 ? `${Math.floor(s / 60)}m${s % 60 ? ` ${s % 60}s` : ''}` : `${Math.floor(s / 3600)}h ${Math.floor((s % 3600) / 60)}m`;
+    }
+
+    function updatesHtml(i: Item) {
+      const list = i.updatesView, SHOWN = 6;
+      const hidden = showAll ? 0 : Math.max(0, list.length - SHOWN);
+      const one = (u: Update, n: number) => {
+        const long = u.html.replace(/<[^>]+>/g, '').length > 700 && !unfolded.has(n); // by text: chips and thumbnails are long HTML
+        const body = `<div class="md ${long ? 'fold-clip' : ''}" data-u="${n}">${withCodeCopy(u.html)}</div>${long ? `<button class="quiet-act mt-1 text-xs" data-act="unfold" data-n="${n}">Show more</button>` : ''}`;
+        if (u.who === 'user') return `<div class="flex justify-end"><div class="flex max-w-[85%] flex-col items-end gap-1">
+            <div class="max-w-full rounded-2xl bg-stone-200 px-3.5 py-2.5 text-sm dark:bg-stone-800">${body}</div>
+            <span class="px-1 text-[11px] text-stone-400 dark:text-stone-500">${esc(day(u.date))}</span></div></div>`;
+        return `<div class="px-1">${body}
+          <div class="-ml-1.5 mt-0.5 flex items-center gap-1 text-[11px] text-stone-400 dark:text-stone-500">
+            <button type="button" data-act="copy" data-n="${n}" class="grid size-7 place-items-center rounded-md hover:bg-stone-200 hover:text-stone-800 dark:hover:bg-stone-800 dark:hover:text-stone-200 [&>svg]:size-3.5" title="Copy" aria-label="Copy">${COPY_SVG}</button>
+            <span>${u.who === 'koji' ? '' : `${esc(u.name || 'Note')} · `}${esc(day(u.date))}</span></div></div>`;
+      };
+      return `<div class="mt-6 space-y-5 border-t border-stone-200 pt-5 dark:border-stone-800">
+        ${hidden ? `<button class="quiet-act text-xs" data-act="all-updates">Show ${hidden} earlier</button>` : ''}
+        ${list.map((u, n) => (n < hidden ? '' : one(u, n))).join('')}</div>`;
+    }
+
+    // While the agent works on this item: like chat's row. Stop ends just this run; Output is the live log on Home.
+    function workingHtml() {
+      if (!busy) return '';
+      return `<div class="trow mt-5 px-1">
+        <span class="size-2 shrink-0 animate-pulse rounded-full bg-amber-500" aria-hidden="true"></span><span class="font-medium">Working</span>
+        <span id="elapsed" class="tabular-nums" data-start="${esc(busy.started ?? '')}">${busy.started ? `· ${span(Date.now() - new Date(busy.started).getTime())}` : ''}</span>
+        <span>·</span><button type="button" class="quiet-act" data-act="stop">Stop</button>
+        <span>·</span><a href="/#now" class="quiet-act">Output</a></div>`;
+    }
+
+    function renderDetail(i: Item) {
+      const { tag, text } = split(i.title);
+      const p = proj(i);
+      const at = i.extra?.remind ?? '';
+      const STATUS_WORD: Record<Status, string> = { open: 'Open', later: 'Later', done: 'Done' };
+      const statusMenu = menu(`${icon(i)}<span>${STATUS_WORD[i.status]}</span>`,
+        (['open', 'later', 'done'] as Status[]).map((s) => `<button class="pop-item" data-act="status" data-to="${s}" aria-checked="${i.status === s}">${STATUS_WORD[s]}</button>`).join(''), 'Status');
+      const waits = i.blockedBy.map((s) => `<a class="underline" href="?i=${s}" data-open="${s}">${esc(items.find((x) => x.slug === s)?.title ?? s)}</a>`).join(', ');
+      const dot = '<span class="text-stone-300 dark:text-stone-700">·</span>';
+      const meta = [
+        statusMenu,
+        `<button class="quiet-act inline-flex items-center gap-1 py-0.5" data-act="hand" title="Hand it over: switch who it waits on">${small(PERSON)}<span>${i.for === 'user' ? 'Waiting on you' : `For ${esc(AGENT)}`}</span></button>`,
+        p ? `<a href="#${encodeURIComponent(p.name)}" data-view="${esc(p.name)}" class="quiet-act inline-flex items-center gap-1 py-0.5" title="Project: ${esc(p.status)}">${small(FOLDER)}<span>${esc(p.name)}</span></a>` : '',
+        waits ? `<span class="truncate">waits on ${waits}</span>` : '',
+        whenMenu(i.slug, at, i.repeat, i.for === 'koji', i.for === 'koji' ? 'Schedule a run' : 'Remind me'),
+        `<span title="${esc(i.created)}">${ago(i.created)}</span>`,
+      ].filter(Boolean).join(dot);
+      // How it runs lives in the composer's right group, like chat's model pill: the runner pill, then Run now.
+      const runNow = i.status === 'open' && !working(i)
+        ? `<button type="button" class="pick-pill shrink-0 font-medium disabled:opacity-40" data-act="run" ${busy ? `title="${AGENT} is busy; this starts as soon as the current job ends"` : `title="${AGENT} works on this now"`}>${busy ? 'Run when free' : 'Run now'}</button>` : '';
+      $('detail-view').innerHTML = `
+        <header class="subhead max-md:-mt-5 md:mx-0 md:px-0">
+          <a href="/inbox${location.hash}" class="back" data-act="back" aria-label="Back to the list">‹</a>
+          <div class="min-w-0 flex-1 truncate text-sm text-stone-500">${p ? `<a href="#${encodeURIComponent(p.name)}" data-view="${esc(p.name)}" class="hover:underline">${esc(p.name)}</a>` : '<a href="/inbox" data-act="back" class="hover:underline">Inbox</a>'}</div>
+          ${menu('<span class="px-1 text-base leading-none">⋯</span>', `<button class="pop-item" data-act="copy-path">Copy file path</button><div class="px-3 pb-1 text-[11px] text-stone-500"><code>inbox/${esc(i.slug)}.md</code></div><button class="pop-item text-red-600 dark:text-red-400" data-act="delete">Delete item</button>`, 'More', { right: true })}
+        </header>
+        <article class="mx-auto flex min-h-[calc(100dvh-var(--nav)-1.25rem-var(--main-pb)-3.25rem)] max-w-3xl flex-col">
+          <h1 class="text-xl font-semibold leading-snug">${tagChip(tag)} ${esc(text)}</h1>
+          <div class="meta-line relative mt-1.5 flex flex-wrap items-center gap-x-1 gap-y-0.5 text-xs text-stone-500">${meta}</div>
+          ${i.bodyHtml ? `<div class="md mt-4 text-[15px]">${withCodeCopy(i.bodyHtml)}</div>` : ''}
+          ${i.updatesView.length ? updatesHtml(i) : ''}
+          ${working(i) ? workingHtml() : ''}
+          <div class="flex-1 pb-4"></div>
+          <!-- Pinned to the bottom like chat's composer, so a reply is always one tap away -->
+          <div class="sticky bottom-0 bg-stone-50 pb-[max(0.75rem,env(safe-area-inset-bottom))] dark:bg-stone-950">
+          <div id="item-composer" class="composer relative">
+            <textarea rows="1" id="reply" placeholder="Add an update or reply…"></textarea>
+            <div class="flex items-center gap-1">
+              <input id="file" type="file" multiple class="hidden" />
+              <button id="attach" type="button" class="icon-btn" aria-label="Attach files" title="Attach files">${ATTACH_ICON}</button>
+              <button id="mic" type="button" class="icon-btn hidden" aria-label="Voice typing" title="Voice typing: tap to start, tap again to stop"></button>
+              <button id="mic-cancel" type="button" class="hidden px-2 text-xs text-stone-500 underline" title="Discard the recording">Cancel</button>
+              <span class="flex-1"></span>
+              <span id="runner"></span>${runNow}
+              <button type="button" class="send" data-act="update" aria-label="Add update" title="Add update">↑</button>
+            </div>
+          </div>
+          </div>
+        </article>`;
+      const reply = () => document.getElementById('reply') as HTMLTextAreaElement | null;
+      const grow = () => { const t = reply(); if (t) { t.style.height = 'auto'; t.style.height = t.scrollHeight + 'px'; } };
+      mountAttach({ button: $('attach'), input: $('file') as HTMLInputElement, drop: $('item-composer'), text: reply, target: async () => `item=${i.slug}`, grow });
+      mountMic({ mic: $('mic'), cancel: $('mic-cancel'), text: reply, grow });
+      mountPicker($('runner'), {
+        harnesses, modelEffort, value: i.runner, def: runDefault, up: true,
+        onChange: async (r) => {
+          if (await postJson('/api/inbox', { action: 'runner', slug: i.slug, ...(r ?? { harness: '', model: '', effort: '' }) })) toast(r ? `Runs on ${runnerText(r, harnesses, modelEffort)}` : 'Back to the default model');
+          await load();
+        },
+      });
+    }
+
+    // Small dropdowns: a <details> with a floating list. A When menu has no `relative`, so its pop spans the
+    // nearest positioned box (the composer or the meta line) and fits a phone screen.
+    function menu(summary: string, body: string, title: string, o: { right?: boolean; when?: string } = {}) {
+      return `<details class="menu ${o.when ? '' : 'relative'}" data-menu ${o.when ? `data-when="${esc(o.when)}" ${whenOpen === o.when ? 'open' : ''}` : ''}>
+          <summary class="quiet-act flex cursor-pointer list-none items-center gap-1 py-0.5" title="${title}">${summary}</summary>
+          <div class="pop ${o.when ? 'when-pop' : o.right ? 'right-0' : 'left-0'}">${body}</div></details>`;
+    }
+
+    // Schedule: a time (and optional repeat). For the user it's a phone reminder; for the agent the app starts a run then.
+    function whenMenu(ctx: string, at: string, repeat: string, agent: boolean, empty: string) {
+      const label = `${CLOCK}<span>${at ? `${esc(whenText(at))}${repeat ? ` · ${esc(REPEAT_WORD[repeat] ?? repeat)}` : ''}` : empty}</span>`;
+      return menu(label, whenPop(at, repeat, agent), agent ? `${AGENT} starts on it at a time` : 'A phone reminder at a time', { when: ctx });
+    }
+    async function saveSchedule(slug: string, remind: string, repeat: string) {
+      if (await postJson('/api/inbox', { action: 'schedule', slug, remind, repeat })) toast(remind ? `Set for ${whenText(remind)}${repeat ? `, ${REPEAT_WORD[repeat]}` : ''}` : 'Schedule cleared');
+      await load();
+    }
+
+    // The new item's chips: who it's for, the project, and when.
+    function renderNewChips() {
+      const agent = draft.for === 'koji';
+      const forMenu = menu(`<span>${agent ? `For ${esc(AGENT)}` : 'For me'}</span>`,
+        `<button type="button" class="pop-item" data-new="for" data-v="koji" aria-checked="${agent}">For ${esc(AGENT)}</button><button type="button" class="pop-item" data-new="for" data-v="user" aria-checked="${!agent}">For me</button>`, 'Who it’s for');
+      const projMenu = projects.length ? menu(`<span>${draft.project ? esc(draft.project) : 'Project'}</span>`,
+        [['', 'No project'], ...projects.map((p) => [p.name, p.name])].map(([v, l]) => `<button type="button" class="pop-item" data-new="project" data-v="${esc(v)}" aria-checked="${draft.project === v}">${esc(l)}</button>`).join(''), 'Project') : '';
+      $('new-chips').innerHTML = forMenu + projMenu + whenMenu('new', draft.at, draft.repeat, agent, 'When');
+    }
+
+    function render() {
+      renderNav();
+      const item = open ? items.find((i) => i.slug === open) : null;
+      if (open && !item && items.length) open = null;
+      $('list-view').classList.toggle('hidden', !!item);
+      $('views').classList.toggle('max-md:hidden', !!item); // on a phone the item's breadcrumb says where you are
+      $('detail-view').classList.toggle('hidden', !item);
+      document.documentElement.classList.toggle('in-thread', !!item); // on a phone an open item hides the app bar, like an open chat
+      if (item) renderDetail(item); else renderList();
+    }
+
+    async function load() {
+      // Don't wipe a half-typed reply or a recording, or close an open picker.
+      const typing = (document.getElementById('reply') as HTMLTextAreaElement | null)?.value.trim() || document.querySelector('[data-p="panel"]:not(.hidden), #mic[data-rec]');
+      const r = await fetch('/api/inbox');
+      if (r.status === 401) return (location.href = '/login');
+      const j = await r.json();
+      ({ items, busy } = j);
+      projects = j.projects ?? []; harnesses = j.harnesses ?? []; modelEffort = j.modelEffort ?? {}; runDefault = j.runDefault ?? runDefault;
+      hay.clear(); markSeen();
+      if (!typing) render(); else renderNav();
+    }
+
+    function go(slug: string | null, v = view) {
+      open = slug; view = v; showAll = false; whenOpen = null; unfolded.clear();
+      if (slug) markSeen();
+      history.pushState(null, '', (slug ? `?i=${slug}` : '/inbox') + (view ? '#' + encodeURIComponent(view) : ''));
+      render();
+      if (!slug) (document.querySelector(`[data-n="${cursor}"]`) as HTMLElement | null)?.focus({ preventScroll: true });
+      window.scrollTo({ top: 0 });
+    }
+    window.addEventListener('popstate', () => {
+      open = new URLSearchParams(location.search).get('i'); view = decodeURIComponent(location.hash.slice(1)); render();
+    });
+
+    async function change(slug: string, c: object, msg: string) {
+      if (await postJson('/api/inbox', { action: 'change', slug, ...c })) toast(msg);
+      await load(); render();
+    }
+    async function snooze(slug: string, to: string) {
+      const it = items.find((i) => i.slug === slug);
+      if (!it) return;
+      if (to === 'later') {
+        it.status = 'later'; renderList(); // feels instant; load() below brings the truth
+        if (await postJson('/api/inbox', { action: 'change', slug, status: 'later' }))
+          toast('Moved to Later', { label: 'Undo', run: () => change(slug, { status: 'open' }, 'Undone') });
+      } else {
+        const was = { at: it.extra?.remind ?? '', repeat: it.repeat ?? '' };
+        if (await postJson('/api/inbox', { action: 'schedule', slug, remind: to, repeat: was.repeat }))
+          toast(`${it.for === 'koji' ? 'Runs' : 'Reminds you'} ${whenText(to)}`, { label: 'Undo', run: () => saveSchedule(slug, was.at, was.repeat) });
+      }
+      await load(); render();
+    }
+    async function copy(text: string) {
+      try { await navigator.clipboard.writeText(text); }
+      catch { // no clipboard API over plain http (e.g. a phone on Tailscale)
+        const ta = Object.assign(document.createElement('textarea'), { value: text });
+        document.body.append(ta); ta.select(); document.execCommand('copy'); ta.remove();
+      }
+      toast('Copied');
+    }
+    // The Working row's clock.
+    setInterval(() => {
+      const el = document.getElementById('elapsed');
+      if (el?.dataset.start) el.textContent = `· ${span(Date.now() - new Date(el.dataset.start).getTime())}`;
+    }, 1000);
+    const replyText = () => { const t = document.getElementById('reply') as HTMLTextAreaElement | null; const v = t?.value ?? ''; if (t) t.value = ''; return v; };
+
+    document.addEventListener('click', (e) => {
+      const el = e.target as HTMLElement;
+      if (el.closest('[data-p]')) return; // the picker handles itself
+      // One menu open at a time; a click outside closes it.
+      document.querySelectorAll<HTMLDetailsElement>('details[data-menu][open]').forEach((d) => { if (!d.contains(el) || el.closest('.pop-item')) d.open = false; });
+      const code = el.closest('[data-copy-code]') as HTMLElement | null;
+      if (code) { copy(code.nextElementSibling?.textContent ?? ''); return; }
+      const viewLink = el.closest('[data-view]') as HTMLElement | null;
+      if (viewLink) { e.preventDefault(); cursor = 0; go(null, viewLink.dataset.view!); return; }
+      // The status circle on a row: one tap marks it done (or reopens a done one), with Undo in the toast.
+      const chk = el.closest('[data-check]') as HTMLElement | null;
+      if (chk) {
+        e.preventDefault(); e.stopPropagation();
+        const it = items.find((i) => i.slug === chk.dataset.check);
+        if (!it) return;
+        const was = it.status, to: Status = was === 'done' ? 'open' : 'done';
+        it.status = to; renderList(); // feels instant; load() below brings the truth
+        (async () => {
+          if (await postJson('/api/inbox', { action: 'change', slug: it.slug, status: to }))
+            toast(to === 'done' ? 'Marked done' : 'Reopened', { label: 'Undo', run: () => change(it.slug, { status: was }, 'Undone') });
+          await load(); render();
+        })();
+        return;
+      }
+      // A row's Snooze: the clock opens its menu; a pick sets the time (or parks it), with Undo in the toast.
+      const zBtn = el.closest('[data-snooze]') as HTMLElement | null;
+      if (zBtn) { e.preventDefault(); e.stopPropagation(); snoozeOpen = snoozeOpen === zBtn.dataset.snooze ? null : zBtn.dataset.snooze!; renderList(); return; }
+      const zPick = el.closest('[data-snooze-at]') as HTMLElement | null;
+      if (zPick) {
+        e.preventDefault(); e.stopPropagation(); snoozeOpen = null;
+        // "Pick a time…" opens the item with its full When picker
+        if (zPick.dataset.snoozeAt === 'pick') { go(zPick.dataset.slug!); whenOpen = zPick.dataset.slug!; render(); } else snooze(zPick.dataset.slug!, zPick.dataset.snoozeAt!);
+        return;
+      }
+      if (snoozeOpen) { snoozeOpen = null; renderList(); if (el.closest('[data-open]')) { e.preventDefault(); return; } } // a tap outside just closes it
+      const opener = el.closest('[data-open]') as HTMLElement | null;
+      if (opener && !(e as MouseEvent).metaKey && !(e as MouseEvent).ctrlKey) { e.preventDefault(); cursor = Number(opener.dataset.n ?? cursor); go(opener.dataset.open!); return; }
+      const tabBtn = el.closest('[data-tab]') as HTMLElement | null;
+      if (tabBtn) { tab = tabBtn.dataset.tab as Status; cursor = 0; query = ''; ($('search') as HTMLInputElement).value = ''; render(); return; }
+      const ps = el.closest('[data-pstatus]') as HTMLElement | null;
+      if (ps) {
+        const to = ps.dataset.pstatus!;
+        (async () => { if (await postJson('/api/inbox', { action: 'project-status', project: view, status: to })) toast(`${view} is now ${to}`); await load(); })();
+        return;
+      }
+      const nb = el.closest('[data-new]') as HTMLElement | null;
+      if (nb) {
+        if (nb.dataset.new === 'for') draft.for = nb.dataset.v!; else draft.project = nb.dataset.v!;
+        if (draft.for === 'koji' && draft.repeat === 'min') draft.repeat = 'hour'; // an agent run every minute would burn money
+        renderNewChips(); return;
+      }
+      const wb = el.closest('[data-w]') as HTMLElement | null;
+      if (wb) {
+        const ctx = (wb.closest('[data-when]') as HTMLElement).dataset.when!;
+        const it = items.find((i) => i.slug === ctx);
+        const cur = ctx === 'new' ? draft : { at: it?.extra?.remind ?? '', repeat: it?.repeat ?? '' };
+        const r = applyWhen(wb.dataset.w!, wb.dataset.v ?? '', cur.at, cur.repeat);
+        if (!r.at) r.repeat = '';
+        whenOpen = r.close ? null : ctx;
+        if (ctx === 'new') { draft.at = r.at; draft.repeat = r.repeat; renderNewChips(); }
+        else saveSchedule(ctx, r.at, r.repeat);
+        return;
+      }
+      const b = el.closest('[data-act]') as HTMLElement | null;
+      if (!b) return;
+      const item = items.find((i) => i.slug === open);
+      if (b.dataset.act === 'back') { e.preventDefault(); go(null); return; }
+      if (!item) return;
+      const slug = item.slug;
+      switch (b.dataset.act) {
+        case 'all-updates': showAll = true; render(); break;
+        case 'unfold': unfolded.add(Number(b.dataset.n)); render(); break;
+        case 'copy': copy((document.querySelector(`[data-u="${b.dataset.n}"]`) as HTMLElement | null)?.innerText ?? ''); break;
+        case 'copy-path': copy(`inbox/${slug}.md`); break;
+        case 'stop':
+          if (!busy || !confirm(`Stop ${AGENT}'s run on this item?`)) return;
+          (async () => { if (await postJson('/api/control', { action: 'stop', runId: busy!.id })) toast('Stopped'); await load(); })();
+          break;
+        case 'update': { const text = replyText(); if (!text.trim()) return (document.getElementById('reply') as HTMLElement).focus(); change(slug, { update: text }, 'Update added'); break; }
+        case 'hand': { const to = item.for === 'user' ? 'koji' : 'user'; change(slug, { for: to, update: replyText() }, to === 'koji' ? `Handed to ${AGENT}` : 'Back on your plate'); break; }
+        case 'status': {
+          const to = b.dataset.to as Status;
+          if (to === item.status) return;
+          change(slug, { status: to, update: replyText() }, to === 'done' ? 'Marked done' : to === 'later' ? 'Moved to Later' : item.status === 'later' ? 'Back in Open' : 'Reopened');
+          break;
+        }
+        case 'run': {
+          // A beat on this item, on its own model (or the heartbeat's). A half-typed note is saved first so it's seen.
+          const text = replyText();
+          (async () => {
+            if (text.trim()) await postJson('/api/inbox', { action: 'change', slug, update: text });
+            const wasBusy = !!busy;
+            if (await postJson('/api/control', { action: 'run', job: 'beat', slug })) toast(wasBusy ? `Queued: ${AGENT} starts this when the current job ends` : `${AGENT} is on it`);
+            await load();
+          })();
+          break;
+        }
+        case 'delete':
+          // Git keeps the file's history, so this can be undone with a revert.
+          if (!confirm(`Delete "${item.title}"?`)) return;
+          (async () => { if (await postJson('/api/inbox', { action: 'delete', slug })) toast('Deleted'); await load(); go(null); })();
+          break;
+      }
+    });
+
+    // Keep a When picker open across re-renders until it's closed (summary tap, outside tap, or a quick pick).
+    document.addEventListener('toggle', (e) => {
+      const d = e.target as HTMLElement;
+      if (!d.dataset?.when) return;
+      if ((d as HTMLDetailsElement).open) whenOpen = d.dataset.when; else if (whenOpen === d.dataset.when) whenOpen = null;
+    }, true);
+
+    document.addEventListener('input', (e) => {
+      const t = e.target as HTMLTextAreaElement;
+      if (t.id !== 'reply' && t.id !== 'new-text') return;
+      t.style.height = 'auto'; t.style.height = t.scrollHeight + 'px';
+    });
+
+    document.addEventListener('keydown', (e) => {
+      const t = e.target as HTMLElement;
+      // Enter adds the reply on a keyboard, like chat; on touch screens Enter is a new line.
+      if (t.id === 'reply' && e.key === 'Enter' && !e.shiftKey && !e.isComposing && !matchMedia('(pointer: coarse)').matches) {
+        e.preventDefault(); (document.querySelector('[data-act="update"]') as HTMLElement).click(); return;
+      }
+      // The new item: Enter adds it (Shift+Enter for a line of details), Esc closes it.
+      if (t.id === 'new-text' && e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); ($('new') as HTMLFormElement).requestSubmit(); return; }
+      if (t.id === 'new-text' && e.key === 'Escape') { $('new').classList.add('hidden'); t.blur(); return; }
+      if (t.id === 'search' && e.key === 'Escape') { (t as HTMLInputElement).value = ''; query = ''; t.blur(); renderList(); return; }
+      if (t.matches('input, textarea, select') || e.metaKey || e.ctrlKey || e.altKey) return;
+      if (e.key === '/' && !open) { e.preventDefault(); $('search').focus(); return; }
+      if (e.key === 'Escape' && open) { go(null); return; }
+      if (open) return;
+      const rows = [...document.querySelectorAll<HTMLElement>('#list [data-n]')];
+      if (e.key === 'j' || e.key === 'k') {
+        e.preventDefault();
+        cursor = Math.max(0, Math.min(rows.length - 1, cursor + (e.key === 'j' ? 1 : -1)));
+        rows.forEach((r) => r.classList.toggle('sel', Number(r.dataset.n) === cursor));
+        rows[cursor]?.focus({ preventScroll: false });
+      } else if (e.key === 'Enter' && rows[cursor] && t === document.body) { go(rows[cursor].dataset.open!); }
+      else if (e.key === 'c') { e.preventDefault(); $('new-toggle').click(); }
+      else if (e.key === 's' && rows[cursor]) { e.preventDefault(); (rows[cursor].querySelector('[data-snooze]') as HTMLElement | null)?.click(); }
+      else if (e.key === 'Escape' && snoozeOpen) { snoozeOpen = null; renderList(); }
+      else if (e.key === 'x' && rows[cursor]) { e.preventDefault(); (rows[cursor].querySelector('[data-check]') as HTMLElement | null)?.click(); }
+    });
+
+    // New item: the first line is the title, the rest is the details.
+    const newText = () => $('new-text') as HTMLTextAreaElement;
+    const growNew = () => { const t = newText(); t.style.height = 'auto'; t.style.height = t.scrollHeight + 'px'; };
+    $('new-attach').innerHTML = ATTACH_ICON;
+    mountAttach({ button: $('new-attach'), input: $('new-file') as HTMLInputElement, drop: $('new'), text: newText, target: async () => 'item=new', grow: growNew });
+    mountMic({ mic: $('new-mic'), cancel: $('new-mic-cancel'), text: newText, grow: growNew });
+    $('new-toggle').onclick = () => {
+      const f = $('new');
+      f.classList.toggle('hidden');
+      if (f.classList.contains('hidden')) return;
+      if (!newText().value.trim()) draft.project = view && view !== '-' ? view : '';
+      renderNewChips(); newText().focus();
+    };
+    ($('new') as HTMLFormElement).onsubmit = async (e) => {
+      e.preventDefault();
+      const raw = newText().value.trim();
+      if (!raw) return newText().focus();
+      const [first, ...rest] = raw.split(/\r?\n/);
+      // A first line over 200 characters: a short title, and the whole text as the details.
+      const long = first.trim().length > 200;
+      const title = long ? first.trim().slice(0, 120).trimEnd() + '…' : first.trim(), body = long ? raw : rest.join('\n').trim();
+      if (await postJson('/api/inbox', { action: 'create', title, body, for: draft.for, project: draft.project, remind: draft.at, repeat: draft.repeat })) {
+        toast(draft.for === 'user' ? 'Added to your list' : `Added for ${AGENT}`);
+        newText().value = ''; growNew();
+        draft = { for: 'koji', project: draft.project, at: '', repeat: '' }; whenOpen = null;
+        $('new').classList.add('hidden'); tab = 'open';
+      }
+      await load();
+    };
+
+    $('search').addEventListener('input', (e) => { query = (e.target as HTMLInputElement).value.trim(); cursor = 0; renderList(); });
+
+    onChange(() => load());
+    load();
+  </script>
+</Layout>

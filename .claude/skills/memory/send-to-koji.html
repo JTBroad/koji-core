@@ -1,0 +1,33 @@
+<!-- Send to Koji: paste just before </body> in any page with a form.
+     Optional: <meta name="koji-item" content="<inbox-slug>"> in <head> says which item the answers go to.
+     Pages run sandboxed (no cookies, no API), so the button opens the app's /send page with the
+     answers in the URL hash. You confirm there and the app posts them as a (user) update. -->
+<div id="koji-send" style="margin:32px 0;padding-top:16px;border-top:1px solid #333">
+  <button type="button" style="font:inherit;padding:8px 16px;border-radius:8px;border:0;background:#7cc4ff;color:#111;cursor:pointer">Send to Koji</button>
+  <span class="dim" style="margin-left:10px;opacity:.7">Opens a confirm screen in the app first.</span>
+</div>
+<script>
+document.querySelector('#koji-send button').onclick = () => {
+  const labelText = (el) => { const l = el.closest('label')?.cloneNode(true); l?.querySelectorAll('select, textarea, input').forEach((c) => c.remove()); return l?.textContent; };
+  const name = (el) => (labelText(el) ||el.getAttribute('aria-label') || el.placeholder || el.name || el.id || '').replace(/\s+/g, ' ').trim();
+  const lines = [];
+  document.querySelectorAll('input, textarea, select').forEach((el) => {
+    if (el.closest('#koji-send')) return;
+    if (el.type === 'checkbox' || el.type === 'radio') {
+      if (el.type === 'checkbox' || el.checked) lines.push(`- [${el.checked ? 'x' : ' '}] ${name(el)}`);
+    } else if (el.value.trim()) {
+      lines.push(`- ${name(el)}: ${el.value.trim()}`);
+    }
+  });
+  const payload = {
+    page: location.pathname.split('/').pop(),
+    item: document.querySelector('meta[name="koji-item"]')?.content || '',
+    text: lines.join('\n'),
+  };
+  // Inline in a chat card, popups are blocked: the answers go to the chat composer instead (koji.send, added by the app).
+  if (window.koji && parent !== window) return koji.send(`Answers from ${payload.page}${payload.item ? ` (for inbox/${payload.item}.md)` : ''}:
+${payload.text}`);
+  // /send is the app confirm route; the page URL resolves it even from a sandbox.
+  window.open(new URL('/send', location.href).href + '#' + encodeURIComponent(JSON.stringify(payload)), '_blank');
+};
+</script>

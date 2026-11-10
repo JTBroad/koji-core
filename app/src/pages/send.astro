@@ -1,0 +1,71 @@
+---
+import Layout from '../layouts/Layout.astro';
+import { agentName } from '../lib/identity';
+const name = agentName();
+---
+<Layout title="Koji · Send answers">
+  <h1 class="mb-1 text-xl font-semibold">Send answers to {name}</h1>
+  <p id="from" class="mb-4 text-sm text-stone-500"></p>
+
+  <form id="send" class="card hidden space-y-3">
+    <label class="block text-sm">Inbox item
+      <select id="item" class="input mt-1"></select>
+    </label>
+    <label class="block text-sm">Answers (edit if you like)
+      <textarea id="text" class="input mt-1 min-h-40 font-mono text-sm"></textarea>
+    </label>
+    <p class="text-xs text-stone-500">Posts as your update on the item and hands it to {name}.</p>
+    <div class="flex gap-2">
+      <button class="btn btn-primary" type="submit">Send</button>
+      <a class="btn" href="/inbox">Cancel</a>
+    </div>
+  </form>
+
+  <script>
+    import { $, toast, postJson, showError, AGENT } from '../scripts/ui';
+
+    // The page's "Send to Koji" button puts {page, item, text} in the URL hash.
+    let payload: { page?: string; item?: string; text?: string } = {};
+    try {
+      // After a login redirect the hash is gone from the URL; the login page stashed it.
+      const hash = location.hash.length > 1 ? location.hash : sessionStorage.getItem('koji-hash') || '';
+      sessionStorage.removeItem('koji-hash');
+      payload = JSON.parse(decodeURIComponent(hash.slice(1)));
+    } catch {
+      /* handled below */
+    }
+
+    async function init() {
+      if (!payload.text) {
+        $('from').textContent = `Nothing to send. Use the "Send to ${AGENT}" button on a page after filling it in.`;
+        return;
+      }
+      $('from').textContent = `From page: ${payload.page || 'unknown'}`;
+      const r = await fetch('/api/inbox');
+      if (r.status === 401) return void (location.href = '/login');
+      const open: { slug: string; title: string }[] = ((await r.json()).items ?? []).filter((i: any) => i.status === 'open');
+      const select = $('item') as HTMLSelectElement;
+      select.innerHTML = open.map((i) => `<option value="${i.slug}">${i.title.replace(/[&<>"]/g, '')}</option>`).join('');
+      if (payload.item && open.some((i) => i.slug === payload.item)) select.value = payload.item;
+      else select.insertAdjacentHTML('afterbegin', '<option value="" selected disabled>Pick an item…</option>');
+      ($('text') as HTMLTextAreaElement).value = payload.text;
+      $('send').classList.remove('hidden');
+    }
+
+    $('send').addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const slug = ($('item') as HTMLSelectElement).value;
+      const text = ($('text') as HTMLTextAreaElement).value.trim();
+      if (!slug) return showError('Pick an inbox item first.');
+      if (!text) return showError('Nothing to send.');
+      // Updates are single lines in the item file, so lines are joined with "; ".
+      const update = `Answers from ${payload.page || 'a page'}: ${text.split(/\r?\n/).map((l) => l.replace(/^-\s+/, '').trim()).filter(Boolean).join('; ')}`;
+      if (await postJson('/api/inbox', { action: 'change', slug, update, for: 'koji' })) {
+        toast(`Sent to ${AGENT}`);
+        setTimeout(() => (location.href = '/inbox'), 800);
+      }
+    });
+
+    init();
+  </script>
+</Layout>

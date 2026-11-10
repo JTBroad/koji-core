@@ -1,0 +1,66 @@
+---
+import Layout from '../layouts/Layout.astro';
+import { hasPassword } from '../lib/auth';
+import { agentName } from '../lib/identity';
+import { getControl } from '../lib/control';
+if (hasPassword()) return Astro.redirect('/');
+const error = Astro.url.searchParams.get('error');
+const name = agentName();
+// Shown as a first guess only (this machine's zone); the script below swaps in the browser's own, and the user confirms.
+const zone = getControl().heartbeat.timeZone;
+const zones = Intl.supportedValuesOf('timeZone');
+const ERRORS: Record<string, string> = {
+  tz: "That time zone isn't one this machine knows. Pick one from the list, like America/Chicago or Europe/Berlin.",
+  pw: 'Passwords must match and be at least 10 characters.',
+  name: 'Names are 1–30 letters, numbers, spaces, hyphens, or apostrophes.',
+  v1: "That v1 folder doesn't exist on this machine. Check the path, or leave it empty to start fresh.",
+};
+---
+<Layout title={`${name} · Setup`} nav={false}>
+  <form method="post" action="/api/setup" class="card mx-auto mt-12 max-w-md space-y-4">
+    <div>
+      <h1 class="text-xl font-semibold">Welcome. Let's set up your agent.</h1>
+      <p class="text-sm text-stone-500">Same soul as Koji. Its own name, memory, and tweaks.</p>
+    </div>
+
+    <label class="block text-sm font-medium">Name
+      <input class="input mt-1" name="name" maxlength="30" placeholder="What should it be called?" required autofocus />
+    </label>
+
+    <label class="block text-sm font-medium">Your time zone
+      <input class="input mt-1" name="timeZone" id="setup-tz" list="setup-tz-list" value={zone} required spellcheck="false" autocomplete="off" />
+      <datalist id="setup-tz-list">{zones.map((z) => <option value={z} />)}</datalist>
+      <span class="mt-1 block text-xs font-normal text-stone-500">Guessed from this device. Fix it if it's wrong: quiet hours and daily totals follow it. You can change it later in Status settings.</span>
+    </label>
+
+    <label class="block text-sm font-medium">Anything different about this one? <span class="font-normal text-stone-500">(optional)</span>
+      <textarea class="input mt-1" name="tweaks" rows="3" maxlength="2000"
+        placeholder="e.g. Work agent for my team. Focus on code reviews and releases. A bit more formal."></textarea>
+    </label>
+
+    <label class="block text-sm font-medium">What should it help you with first? <span class="font-normal text-stone-500">(optional)</span>
+      <textarea class="input mt-1" name="goals" rows="3" maxlength="2000"
+        placeholder="One goal per line, e.g. Ship my side project by December. Keep my notes tidy."></textarea>
+      <span class="mt-1 block text-xs font-normal text-stone-500">Saved as its goals. It will also offer to interview you, so it learns who you are.</span>
+    </label>
+
+    <label class="block text-sm font-medium">Bring in data from a v1 folder <span class="font-normal text-stone-500">(optional)</span>
+      <input class="input mt-1" name="v1" placeholder="Leave empty to start fresh" spellcheck="false" />
+      <span class="mt-1 block text-xs font-normal text-stone-500">Read-only: nothing in that folder changes. Your agent brings it over one step at a time once you press Resume.</span>
+    </label>
+
+    <div class="space-y-2">
+      <span class="block text-sm font-medium">Password for this control panel</span>
+      <input class="input" type="password" name="password" placeholder="10+ characters" minlength="10" autocomplete="new-password" required />
+      <input class="input" type="password" name="confirm" placeholder="Confirm password" minlength="10" autocomplete="new-password" required />
+      <span class="block text-xs text-stone-500">Stored only as a hash on this machine. To reset it, delete <code>state/auth.json</code>.</span>
+    </div>
+
+    {error && <p class="text-sm text-red-600">{ERRORS[error] ?? ERRORS.pw}</p>}
+    <button class="btn btn-primary w-full" type="submit">Set up and continue</button>
+  </form>
+  <script is:inline>
+    // The browser knows the user's zone better than the server does (the app may run on another machine).
+    try { var z = Intl.DateTimeFormat().resolvedOptions().timeZone; if (z) document.getElementById('setup-tz').value = z; } catch (e) {}
+  </script>
+</Layout>

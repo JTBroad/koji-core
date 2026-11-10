@@ -1,0 +1,44 @@
+---
+name: projects
+description: >
+  Koji's project registry: projects/_index.md plus one projects/<name>/project.md each,
+  with a status, a path to the real code, and a goal. Tasks are inbox items tagged
+  project: <name>, ordered by after:. Use when the user mentions a project, says "add a
+  project", "what's next on X", "break this into tasks", or when heartbeat looks for the
+  next task. Triggers: project, tasks, timeline, desk.
+---
+
+# Projects
+
+Pointers, not copies. Real code stays where it lives (or under the optional gitignored `desk/`).
+
+## `projects/<name>/project.md`
+```markdown
+---
+name: koji-app
+status: planning     # planning | active | paused | done
+path: C:/code/my-app       # or desk/<name>
+---
+Goal in a sentence or two.
+```
+
+## Tasks are inbox items
+A task is a normal inbox item (see the `inbox` skill) with two extra frontmatter keys:
+```markdown
+project: koji-app
+after: another-task-slug      # optional: slugs that must be done first, comma-separated
+```
+- **Next task** = the project's oldest open item whose `after:` items are all done (or deleted).
+- The app's Inbox has a sidebar per project with the goal, a status dropdown, and progress.
+
+## Rules
+- Add a project: create the folder and `project.md`, add a row to `_index.md`.
+- Break it down: Koji drafts tasks from the goal as inbox items, 3–6 at a time, not a flood.
+  The user edits freely.
+- **Planning vs active:** while a project isn't `active`, Koji only plans and writes tasks. It edits
+  code inside `path` only when `status: active` (set by the user). Same for its tasks: a `for: koji`
+  item in a non-active project gets a plan or a reply, not the work.
+- Which project? Match the working folder or the user's words against name and path. One match: go.
+  Zero or several: ask via an inbox item. Never guess.
+- Never name the Private section of `brain/user.md`. Work the user keeps in its own section stays there (see `brain/user.md`).
+- Heartbeat picks the next task from `active` projects (the app's gate digest lists them).

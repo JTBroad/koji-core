@@ -1,0 +1,248 @@
+<!doctype html>
+<!-- mental-model page template. Fill every {{...}}; repeat the marked blocks as needed; delete these comments. -->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="dark">
+<meta name="theme-color" content="#0f1115">
+<title>Mental model: {{AREA}}</title>
+<meta name="description" content="{{ONE_LINE: what this area is and the task it was built for}}">
+<style>
+  :root {
+    --bg: #0f1115; --panel: #171a21; --line: #262b36; --text: #e6e8ee; --dim: #9aa3b5;
+    --accent: #7cc4ff; --warn: #ffcf70; --ok: #8de0a6; --chip: #1f2530;
+    --mono: ui-monospace, SFMono-Regular, Consolas, "Liberation Mono", monospace;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--text); font: 16px/1.6 system-ui, -apple-system, "Segoe UI", sans-serif; }
+  main { max-width: 900px; margin: 0 auto; padding: 32px 20px 80px; }
+  header .kicker { color: var(--accent); font: 600 12px/1 var(--mono); letter-spacing: .12em; text-transform: uppercase; }
+  h1 { font-size: 2rem; line-height: 1.2; margin: 8px 0 6px; }
+  .meta { color: var(--dim); font-size: .9rem; }
+  .meta code { color: var(--dim); }
+  nav { position: sticky; top: 0; z-index: 5; background: color-mix(in srgb, var(--bg) 92%, transparent); backdrop-filter: blur(6px);
+        border-bottom: 1px solid var(--line); margin: 20px -20px 0; padding: 10px 20px; display: flex; gap: 14px; flex-wrap: wrap; font-size: .85rem; }
+  nav a { color: var(--dim); text-decoration: none; }
+  nav a:hover { color: var(--text); }
+  section { margin-top: 44px; }
+  h2 { font-size: 1.25rem; margin: 0 0 4px; }
+  .lede { color: var(--dim); margin: 0 0 16px; font-size: .95rem; }
+  .breath { font-size: 1.15rem; border-left: 3px solid var(--accent); padding: 4px 0 4px 16px; margin: 24px 0 0; }
+  code, .loc { font-family: var(--mono); font-size: .85em; }
+  .loc { color: var(--accent); background: var(--chip); padding: 1px 6px; border-radius: 4px; white-space: nowrap; }
+  pre { background: #0b0d11; border: 1px solid var(--line); border-radius: 8px; padding: 12px 14px; overflow-x: auto; font: 13px/1.5 var(--mono); margin: 10px 0 0; }
+  .unsure { color: var(--warn); font-size: .8rem; font-weight: 600; }
+  .unsure::before { content: "not sure · "; }
+
+  /* The map: layers stacked top to bottom, concepts as chips that jump to their card */
+  .map { display: grid; gap: 8px; }
+  .layer { display: grid; grid-template-columns: 150px 1fr; gap: 12px; align-items: center; background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 12px 14px; }
+  .layer > b { color: var(--dim); font-size: .8rem; text-transform: uppercase; letter-spacing: .06em; }
+  .chips { display: flex; flex-wrap: wrap; gap: 8px; }
+  .chip { display: inline-block; background: var(--chip); border: 1px solid var(--line); color: var(--text); text-decoration: none; padding: 4px 10px; border-radius: 999px; font-size: .9rem; }
+  .chip:hover, .chip.on { border-color: var(--accent); color: var(--accent); }
+  .arrow { text-align: center; color: var(--dim); font-size: .8rem; }
+  @media (max-width: 600px) { .layer { grid-template-columns: 1fr; } }
+
+  /* Concept cards */
+  .cards { display: grid; gap: 12px; }
+  .card { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 16px 18px; scroll-margin-top: 60px; transition: border-color .2s; }
+  .card:target, .card.on { border-color: var(--accent); }
+  .card h3 { margin: 0; font-size: 1.05rem; }
+  .card .what { margin: 4px 0 0; }
+  .card dl { display: grid; grid-template-columns: 110px 1fr; gap: 6px 12px; margin: 12px 0 0; font-size: .92rem; }
+  .card dt { color: var(--dim); }
+  .card dd { margin: 0; }
+
+  /* Trace */
+  ol.trace { list-style: none; counter-reset: hop; padding: 0; margin: 0; border-left: 2px solid var(--line); }
+  ol.trace li { counter-increment: hop; position: relative; padding: 0 0 18px 26px; }
+  ol.trace li::before { content: counter(hop); position: absolute; left: -12px; top: 0; width: 22px; height: 22px; border-radius: 50%;
+        background: var(--bg); border: 2px solid var(--accent); color: var(--accent); font: 600 11px/18px var(--mono); text-align: center; }
+  ol.trace .side { color: var(--dim); font-size: .8rem; text-transform: uppercase; letter-spacing: .06em; }
+
+  /* Lists of pressures, senior knowledge, reading order */
+  .rows { display: grid; gap: 10px; }
+  .row { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 12px 16px; }
+  .row b { display: block; }
+  .row p { margin: 4px 0 0; color: var(--dim); }
+  .row.trap { border-left: 3px solid var(--warn); }
+
+  /* Check yourself */
+  details { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 12px 16px; margin-bottom: 10px; }
+  details summary { cursor: pointer; font-weight: 600; list-style: none; }
+  details summary::before { content: "?"; display: inline-block; width: 22px; color: var(--accent); font-family: var(--mono); }
+  details[open] summary { margin-bottom: 8px; }
+  details[open] summary::before { content: "✓"; color: var(--ok); }
+  .hint { color: var(--dim); font-size: .85rem; margin: 0 0 12px; }
+  #score { color: var(--dim); font-size: .85rem; }
+
+  .task { background: linear-gradient(180deg, #16202c, var(--panel)); border: 1px solid #23405c; border-radius: 12px; padding: 16px 18px; }
+  .task ol { margin: 8px 0 0; padding-left: 20px; }
+  footer { margin-top: 56px; color: var(--dim); font-size: .8rem; border-top: 1px solid var(--line); padding-top: 16px; }
+  ul.known { margin: 0; padding-left: 20px; }
+  h3 { font-size: 1rem; margin: 20px 0 8px; color: var(--dim); }
+  details.explain { margin: 8px 0 0; padding: 8px 12px; }
+  details.explain summary { font-weight: 500; color: var(--dim); font-size: .9rem; }
+  .doit { margin-top: 14px; border-top: 1px dashed #23405c; padding-top: 12px; }
+  .doit p { margin: 4px 0 0; }
+</style>
+</head>
+<body>
+<main>
+<header>
+  <div class="kicker">Mental model</div>
+  <h1>{{AREA}}</h1>
+  <div class="meta">Built for: {{TASK}} · <code>{{REPO}}@{{COMMIT}}</code> · {{PACKAGE_VERSION}} · {{DATE}}</div>
+  <p class="breath">{{IN_ONE_BREATH: 2–3 sentences. What this area is for, and the one idea that makes the rest make sense.}}</p>
+</header>
+
+<nav>
+  <a href="#map">Map</a><a href="#concepts">Concepts</a><a href="#trace">Trace</a><a href="#why">Why</a>
+  <a href="#senior">Senior knowledge</a><a href="#ask">Ask a human</a><a href="#read">Read next</a><a href="#check">Check yourself</a><a href="#task">Your task</a>
+</nav>
+
+<section id="map">
+  <h2>The map</h2>
+  <p class="lede">{{How to read the layers, e.g. "Top calls down. Frontend never touches the file; it asks the backend over RPC."}}</p>
+  <div class="map">
+    <!-- repeat: one .layer per layer, top to bottom; put an .arrow between layers saying what crosses -->
+    <div class="layer"><b>{{LAYER_NAME}}</b><div class="chips">
+      <a class="chip" href="#c-{{CONCEPT_ID}}">{{CONCEPT_NAME}}</a>
+    </div></div>
+    <div class="arrow">↓ {{what crosses this boundary}}</div>
+    <!-- /repeat -->
+  </div>
+</section>
+
+<section id="concepts">
+  <h2>Core concepts</h2>
+  <p class="lede">5–7 pieces. Hold these and the rest is detail.</p>
+  <div class="cards">
+    <!-- repeat: one .card per concept; id matches the chip's href -->
+    <article class="card" id="c-{{CONCEPT_ID}}">
+      <h3>{{CONCEPT_NAME}}</h3>
+      <p class="what">{{One line: what it is, in plain words.}}</p>
+<pre>{{What you'd actually see in code: a short excerpt or typical call, under ~15 lines}}</pre>
+      <dl>
+        <dt>Where</dt><dd><span class="loc">{{path/file.ts:123}}</span></dd>
+        <dt>Talks to</dt><dd>{{other concepts, as <a class="chip" href="#c-id">Name</a> chips}}</dd>
+        <dt>Think of it as</dt><dd>{{analogy only if it fits; else delete this row}}</dd>
+        <dt>Easy to confuse with</dt><dd>{{the neighbor people mix it up with, and the difference; else delete}}</dd>
+      </dl>
+    </article>
+    <!-- /repeat -->
+  </div>
+</section>
+
+<section id="trace">
+  <h2>Trace: {{FLOW_NAME}}</h2>
+  <p class="lede">{{The flow your task runs through, start to end. One hop per step.}}</p>
+  <ol class="trace">
+    <!-- repeat: one li per hop -->
+    <li><span class="side">{{frontend / backend / native / …}}</span><br>
+      <b>{{What happens}}</b> <span class="loc">{{file.ts:42}}</span><br>
+      {{Why this hop exists, or what to notice. One or two sentences.}}</li>
+    <!-- for the 2 key hops, hide the why so the reader explains it first: -->
+    <li><span class="side">{{side}}</span><br>
+      <b>{{What happens}}</b> <span class="loc">{{file.ts:88}}</span>
+      <details class="explain"><summary>Why does this hop exist? Say it to yourself, then open.</summary>{{The why.}}</details></li>
+    <!-- /repeat -->
+  </ol>
+</section>
+
+<section id="why">
+  <h2>Why it's shaped this way</h2>
+  <p class="lede">The pressures behind the design. This is where intuition comes from.</p>
+  <div class="rows">
+    <!-- repeat -->
+    <div class="row"><b>{{Pressure, e.g. "The iModel can be gigabytes"}}</b><p>{{So the code does X. Evidence: <span class="loc">file:line</span> or the doc/commit.}}</p></div>
+    <!-- /repeat -->
+  </div>
+</section>
+
+<section id="senior">
+  <h2>What a senior here knows</h2>
+  <p class="lede">Conventions, traps, and the APIs to avoid. Traps have a yellow edge.</p>
+  <div class="rows">
+    <!-- repeat: add class "trap" for gotchas -->
+    <div class="row trap"><b>{{The trap or convention}}</b><p>{{What goes wrong, and what to do instead. <span class="loc">file:line</span>}}</p></div>
+    <!-- /repeat -->
+  </div>
+  <h3>Names that mislead</h3>
+  <div class="rows">
+    <!-- repeat: a name that points the wrong way, two names for one thing, or one name for two things -->
+    <div class="row trap"><b><code>{{Name}}</code> sounds like {{what people assume}}</b><p>It's actually {{what it is}}. <span class="loc">{{file:line}}</span></p></div>
+    <!-- /repeat -->
+  </div>
+</section>
+
+<section id="ask">
+  <h2>Ask a human</h2>
+  <p class="lede">The code can't tell you these. Owners: {{names or teams from CODEOWNERS / git shortlog}}.</p>
+  <ul class="known">
+    <!-- repeat: 2–3 questions about history, plans, or unwritten rules -->
+    <li>{{Question for a teammate}}</li>
+    <!-- /repeat -->
+  </ul>
+</section>
+
+<section id="read">
+  <h2>Read these, in this order</h2>
+  <p class="lede">Open them yourself. Reading is the step that builds the map in your head.</p>
+  <div class="rows">
+    <!-- repeat: 3–5 files -->
+    <div class="row"><b><span class="loc">{{path/file.ts}}</span></b><p>Notice: {{the one thing to look for in this file}}</p></div>
+    <!-- /repeat -->
+  </div>
+</section>
+
+<section id="check">
+  <h2>Check yourself</h2>
+  <p class="hint">Answer in your head before you open each one. <span id="score"></span></p>
+  <!-- repeat: 4–6 predict-style questions -->
+  <details><summary>{{Where would X live? / What breaks if Y? / Which piece handles Z?}}</summary>
+    {{Answer, with <span class="loc">file:line</span>.}}</details>
+  <!-- /repeat -->
+</section>
+
+<section id="task">
+  <h2>For your task</h2>
+  <div class="task">
+    <b>{{TASK}}</b>
+    <p>{{How the map applies: which concepts and hops you'll touch.}}</p>
+    <ol><li>{{First move, with file:line}}</li><li>{{Second move}}</li></ol>
+    <div class="doit">
+      <b>Learn by doing: you write this part</b>
+      <p><b>Context:</b> {{what's already in place}}</p>
+      <p><b>Your piece:</b> {{the small real decision to write, at <span class="loc">file:line</span>}}</p>
+      <p><b>Weigh:</b> {{the tradeoff that makes it a real decision}}</p>
+    </div>
+  </div>
+  <p class="lede">Step through the trace in VS Code: <i>CodeTour: Open Tour File</i> → <code>{{slug}}.tour</code></p>
+</section>
+
+<section id="next">
+  <h2>Known so far · next layer</h2>
+  <p class="lede">What this map covers, and what the next one should take on.</p>
+  <ul class="known"><li>Known: {{…}}</li><li>Next: {{…}}</li><li>Open question: {{…}}</li></ul>
+</section>
+
+<footer>Built by Koji from <code>{{REPO}}@{{COMMIT}}</code>. Line numbers are for that commit. Anything marked <span class="unsure"></span> is a guess.</footer>
+</main>
+<script>
+  // Hovering a map chip lights its card, and the reverse, so the map and the cards read as one picture.
+  const light = (id, on) => document.querySelectorAll(`[href="#${id}"], #${id}`).forEach(el => el.classList.toggle('on', on));
+  document.querySelectorAll('.chip[href^="#c-"]').forEach(chip => {
+    const id = chip.getAttribute('href').slice(1);
+    chip.addEventListener('mouseenter', () => light(id, true));
+    chip.addEventListener('mouseleave', () => light(id, false));
+  });
+  // Count opened answers.
+  const qs = document.querySelectorAll('#check details'), score = document.getElementById('score');
+  const tally = () => score.textContent = `${[...qs].filter(d => d.open).length} / ${qs.length} opened`;
+  qs.forEach(d => d.addEventListener('toggle', tally)); tally();
+</script>
+</body>
+</html>

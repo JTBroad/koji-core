@@ -1,0 +1,46 @@
+# dependencies & builds
+node_modules/
+dist/
+dist-next/
+dist-old/
+.astro/
+
+# secrets
+.env
+.env.*
+!.env.example
+
+# local tool state
+.claude/settings.local.json
+*.log
+
+# OS
+.DS_Store
+Thumbs.db
+desktop.ini
+
+# local downloads (music etc.)
+downloads/
+
+# local SearXNG settings (Docker volume; see memory/searxng-local-search.md)
+searxng/
+
+# memory search index: rebuilt from memory/*.md by .claude/skills/memory/index.mjs
+memory/.index.db
+
+# link to .claude/skills for Codex + pi (recreate with setup.ps1 / setup.sh)
+.agents/skills
+
+# app runtime state (instance data, not versioned)
+state/
+logs/
+archive/
+evals/out/
+evals/out/
+
+# optional: projects nested under Koji (see projects/_index.md)
+desk/
+
+# workpads: shared scratch files for a parent agent and its subagents (distill, then delete)
+work/
+.wrangler/

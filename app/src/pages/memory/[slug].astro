@@ -1,0 +1,213 @@
+---
+import Layout from '../../layouts/Layout.astro';
+import { listNotes, getNote, backlinks, linksIn, plainMd, readIndex, dailyDays, type Note } from '../../lib/memory';
+import { lastRunEnded } from '../../lib/runs';
+import { renderMarkdown } from '../../lib/markdown';
+import { agentName } from '../../lib/identity';
+import { NOTE, DAILY, ASK } from '../../scripts/memory-icons';
+
+// One note, read like a chat message: Inbox's item header (‹ section, ⋯), no card, ~70ch lines, links as rows at the
+// end, and a composer at the bottom that turns a question about the note into a new chat.
+const slug = Astro.params.slug ?? '';
+const notes = listNotes();
+const note = getNote(slug, notes);
+const bySlug = new Map(notes.map((n) => [n.slug, n]));
+const back = note ? backlinks(slug, notes) : [];
+const out = note ? [...linksIn(note.body)].map((s) => bySlug.get(s)).filter((n): n is Note => !!n && n.slug !== slug) : [];
+const cap = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
+// The body's leading "# Title" repeats the heading above it.
+const body = note ? note.body.replace(/^#\s+(.+)\n?/, (h, t) => (t.trim().toLowerCase() === note.title.trim().toLowerCase() ? '' : h)) : '';
+// [[links]] read as the linked note's title; links to notes that don't exist yet keep the slug, dashed.
+const esc = (t: string) => t.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+const md = (text: string) => renderMarkdown(text).replace(/<a class="wikilink" href="\/memory\/([a-z0-9-]+)">\1<\/a>/g, (a, s) => {
+  const n = bySlug.get(s);
+  return n ? `<a class="wikilink" href="/memory/${s}" title="${s}">${esc(n.title)}</a>` : `<a class="wikilink missing" href="/memory/${s}" title="No note with this name yet">${s}</a>`;
+});
+// daily.md reads as a log: days newest first under a quiet date header, each entry with its time.
+const isDaily = slug === 'daily';
+const days = note && isDaily ? dailyDays(note.body) : [];
+const dayHead = (d: string) => {
+  const t = new Date(d + 'T00:00'), k = Math.round((new Date().setHours(0, 0, 0, 0) - t.getTime()) / 86400000);
+  const label = t.toLocaleDateString('en-US', { weekday: 'short', month: 'short', day: 'numeric' });
+  return k === 0 ? `Today · ${label}` : k === 1 ? `Yesterday · ${label}` : label;
+};
+const dream = isDaily ? lastRunEnded('dream', true) : null;
+const dreamAgo = dream ? (() => { const m = Math.round((Date.now() - dream.getTime()) / 60000); return m < 60 ? `${m}m ago` : m < 1440 ? `${Math.round(m / 60)}h ago` : `${Math.round(m / 1440)}d ago`; })() : '';
+const html = note && !isDaily ? md(body) : '';
+const ago = (d: string) => {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(d)) return '';
+  const days = Math.round((new Date().setHours(0, 0, 0, 0) - new Date(d + 'T00:00').getTime()) / 86400000);
+  return days <= 0 ? 'today' : `${days}d`;
+};
+const rowMeta = (n: Note) => n.slug === 'daily' ? "Today's scratchpad" : [n.section ? cap(n.section) : '', plainMd(n.body.replace(/^#\s+.+$/m, '')).slice(0, 140)].filter(Boolean).join(' · ');
+// Two lists, each note once: "Links to" (what this note links, marked when it links back), then "Linked from" (the rest).
+const toList = [...new Map(out.map((n) => [n.slug, n])).values()];
+const fromList = back.filter((b) => !toList.some((n) => n.slug === b.slug));
+const linkGroups = [
+  { head: 'Links to', rows: toList.map((n) => ({ n, both: back.some((b) => b.slug === n.slug) })) },
+  { head: 'Linked from', rows: fromList.map((n) => ({ n, both: false })) },
+].filter((g) => g.rows.length);
+// Crumb: the note's section folder, else its _index.md heading, else Memory.
+let crumb = note?.section ? cap(note.section) : 'Memory';
+if (note && !note.section) {
+  let head = '';
+  for (const l of readIndex().split('\n')) {
+    const h = l.match(/^##\s+(.+)/);
+    if (h) head = h[1].trim();
+    else if (head && l.includes('[[' + slug + ']]')) { crumb = head; break; }
+  }
+}
+if (!note) Astro.response.status = 404;
+const name = agentName();
+---
+<Layout title={`Koji · ${note?.title ?? 'Not found'}`}>
+  <header class="subhead max-md:-mt-5 md:mx-0 md:px-0">
+    <a href="/memory" class="back" aria-label="Back to Memory">‹</a>
+    <div class="min-w-0 flex-1 truncate text-sm text-stone-500"><a href="/memory" class="hover:underline">{crumb}</a></div>
+    {note && (
+      <details class="menu relative" data-menu>
+        <summary class="quiet-act flex cursor-pointer list-none items-center gap-1 py-0.5" title="More"><span class="px-1 text-base leading-none">⋯</span></summary>
+        <div class="pop right-0">
+          <button class="pop-item" data-act="copy-path">Copy file path</button>
+          <div class="px-3 pb-1 text-[11px] text-stone-500"><code>{note.path}</code></div>
+          <button class="pop-item border-t border-stone-200 dark:border-stone-800" data-act="task">Make a task…</button>
+        </div>
+      </details>
+    )}
+  </header>
+
+  {note ? (
+    <article id="note" data-path={note.path} data-title={note.title} data-slug={note.slug} data-tag={note.section ? `[${cap(note.section)}] ` : ''}
+      class="flex min-h-[calc(100dvh-var(--nav)-1.25rem-var(--main-pb)-3.25rem)] max-w-[70ch] flex-col">
+      <h1 class="text-xl font-semibold leading-snug">{isDaily ? `What ${name} noticed` : note.title}</h1>
+      {isDaily && <p class="mt-1 text-xs text-stone-500">{name} jots these down during the day. The dream cycle files them into notes{dreamAgo ? `; it last ran ${dreamAgo}` : ''}.</p>}
+      {!isDaily && (note.tags.length > 0 || note.updated) && (
+        <div class="mt-1.5 flex flex-wrap items-center gap-1 text-xs text-stone-500">
+          {note.tags.map((t) => <a href={`/memory?q=${encodeURIComponent(t)}`} class="chip bg-stone-200 font-medium text-stone-600 hover:bg-stone-300 dark:bg-stone-800 dark:text-stone-300 dark:hover:bg-stone-700" title={`Search for “${t}”`}>{t}</a>)}
+          {note.updated && <span class="ml-0.5" title={note.updated}>updated {ago(note.updated) === 'today' ? 'today' : `${ago(note.updated)} ago`}</span>}
+        </div>
+      )}
+
+      {isDaily ? (
+        <div class="-mx-4 mt-3 md:-mx-3">
+          {days.map((d) => (
+            <section>
+              <div class="group-h">{d.date ? dayHead(d.date) : d.head}<span class="font-normal opacity-60">{d.entries.length}</span></div>
+              {d.entries.map((e) => (
+                <div class="flex gap-3 border-b border-stone-200/70 px-4 py-2.5 md:border-0 md:px-3 dark:border-stone-800/70">
+                  <span class="w-10 shrink-0 pt-0.5 text-xs tabular-nums text-stone-500">{e.time}</span>
+                  <div class="md min-w-0 flex-1 text-[15px] [&_p]:m-0" set:html={md(e.md)} />
+                </div>
+              ))}
+            </section>
+          ))}
+          {!days.length && <p class="px-4 py-8 text-center text-sm text-stone-500">Nothing new. The dream cycle filed the last batch into notes.</p>}
+        </div>
+      ) : <div class="md mt-4 text-[15px]" set:html={html} />}
+
+      {linkGroups.length > 0 && (
+        <section class="-mx-4 mt-6 md:-mx-3">
+          {linkGroups.map((g) => (
+            <div>
+              <div class="group-h"><span>{g.head}</span><span class="font-normal opacity-60">{g.rows.length}</span></div>
+              {g.rows.map(({ n, both }) => (
+                <a href={`/memory/${n.slug}`} class="row">
+                  <span class="mt-0.5 self-start text-stone-400 [&>svg]:size-4" set:html={n.slug === 'daily' ? DAILY : NOTE} />
+                  <span class="min-w-0 flex-1">
+                    <span class="flex items-baseline gap-2"><span class="min-w-0 flex-1 truncate">{n.slug === 'daily' ? 'Daily notes' : n.title}</span><span class="shrink-0 text-xs tabular-nums text-stone-500">{ago(n.updated)}</span></span>
+                    <span class="mt-0.5 block truncate text-xs text-stone-500">{both && <span>Links back · </span>}{rowMeta(n)}</span>
+                  </span>
+                </a>
+              ))}
+            </div>
+          ))}
+        </section>
+      )}
+
+      <div class="flex-1 pb-4"></div>
+      <!-- Pinned like chat's composer: a question here starts a new chat with this note as its reference -->
+      <div class="sticky bottom-0 bg-stone-50 pb-[max(0.75rem,env(safe-area-inset-bottom))] dark:bg-stone-950">
+        <form id="ask" class="composer">
+          <textarea id="q" rows="1" placeholder={isDaily ? "Ask about today's notes…" : "Ask about this note…"} aria-label={`Ask ${name} about this note`}></textarea>
+          <div class="flex items-center gap-1">
+            <span class="flex items-center gap-1 px-2 text-xs text-stone-500 [&>svg]:size-3.5"><Fragment set:html={ASK} />New chat with {name}</span>
+            <span class="flex-1"></span>
+            <button type="button" class="pick-pill shrink-0 font-medium" data-act="task" title="File an inbox item linked to this note (the box is its title)">Make a task</button>
+            <button type="submit" class="send" aria-label="Ask" title="Ask">↑</button>
+          </div>
+        </form>
+      </div>
+    </article>
+  ) : (
+    <div class="max-w-[70ch]">
+      <h1 class="font-semibold">No note named <code>{slug}</code></h1>
+      <p class="mt-1 text-sm text-stone-500">Something links to it, but it hasn't been written yet. <a class="underline" href={`/memory?q=${encodeURIComponent(slug.replace(/-/g, ' '))}`}>Search for it</a>.</p>
+    </div>
+  )}
+
+  <script>
+    import { $, toast } from '../../scripts/ui';
+    import { openPageViewer } from '../../scripts/page-viewer';
+
+    // Links to pages/ open in the viewer chat uses, not away from the app; a modifier click still gets a new tab.
+    document.addEventListener('click', (e) => {
+      const a = (e.target as HTMLElement).closest<HTMLAnchorElement>('a[href^="/pages/"]');
+      const slug = a?.getAttribute('href')!.match(/^\/pages\/([a-z0-9-]+)(?:\.html)?$/)?.[1];
+      if (!slug || e.ctrlKey || e.metaKey || e.shiftKey || e.button !== 0) return;
+      e.preventDefault();
+      openPageViewer(slug);
+    });
+
+    const art = document.getElementById('note');
+    if (art) {
+      const { path, title, slug, tag = '' } = art.dataset as { path: string; title: string; slug: string; tag?: string }; // tag: a section note files "[<Section>] …"
+      const q = $('q') as HTMLTextAreaElement;
+      const grow = () => { q.style.height = 'auto'; q.style.height = `${q.scrollHeight}px`; };
+      q.addEventListener('input', grow);
+      const post = async (url: string, body: object) => {
+        const r = await fetch(url, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) });
+        const j = await r.json().catch(() => ({}));
+        if (!r.ok) throw new Error(j.error ?? `Error ${r.status}`);
+        return j;
+      };
+      let busy = false;
+
+      // Ask: a new chat (default harness), first message = the question plus the note's path, then open it.
+      async function ask() {
+        const text = q.value.trim();
+        if (!text || busy) return q.focus();
+        busy = true;
+        try {
+          const { chat } = await post('/api/chats', { action: 'create' });
+          await post('/api/chats', { action: 'send', id: chat.id, message: `${text}\n\n(About the note ${path}: "${title}")` });
+          location.href = `/chat?id=${chat.id}`;
+        } catch (e) { toast((e as Error).message); busy = false; }
+      }
+      // Make a task: the box's text is the title; the body links back to the note.
+      async function task() {
+        const text = q.value.trim();
+        if (!text) { q.focus(); return toast('Type the task in the box first'); }
+        if (busy) return;
+        busy = true;
+        try {
+          const j = await post('/api/inbox', { action: 'create', title: (tag + text).slice(0, 200), for: 'koji', body: `About [[${slug}]] (\`${path}\`).${text.length > 200 ? `\n\n${text}` : ''}` });
+          q.value = ''; grow();
+          toast('Filed in the Inbox', { label: 'Open', run: () => { location.href = `/inbox?i=${j.slug}`; } });
+        } catch (e) { toast((e as Error).message); }
+        busy = false;
+      }
+
+      $('ask').addEventListener('submit', (e) => { e.preventDefault(); ask(); });
+      q.addEventListener('keydown', (k) => {
+        if (k.key === 'Enter' && !k.shiftKey && !k.isComposing && !matchMedia('(pointer: coarse)').matches) { k.preventDefault(); ask(); }
+      });
+      document.addEventListener('click', (e) => {
+        const el = e.target as HTMLElement;
+        document.querySelectorAll<HTMLDetailsElement>('details[data-menu][open]').forEach((d) => { if (!d.contains(el) || el.closest('.pop-item')) d.open = false; });
+        const act = el.closest<HTMLElement>('[data-act]')?.dataset.act;
+        if (act === 'copy-path') navigator.clipboard.writeText(path).then(() => toast('Path copied'), () => toast(path));
+        if (act === 'task') task();
+      });
+    }
+  </script>
+</Layout>

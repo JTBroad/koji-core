@@ -1,0 +1,88 @@
+---
+import '../styles/global.css';
+import { agentName } from '../lib/identity';
+interface Props { title?: string; nav?: boolean; wide?: boolean }
+// Pages pass titles like "Koji · Inbox"; show the agent's own name (brain/soul.md).
+const name = agentName();
+const { title: raw = 'Koji', nav = true, wide = false } = Astro.props;
+const title = raw.replace(/^Koji\b/, name);
+const here = Astro.url.pathname;
+const links = [
+  { href: '/', label: 'Status' },
+  { href: '/inbox', label: 'Inbox' },
+  { href: '/chat', label: 'Chat' },
+  { href: '/memory', label: 'Memory' },
+  { href: '/files', label: 'Files' },
+  { href: '/terminal', label: 'Terminal' },
+];
+const isHere = (href: string) => (href === '/' ? here === '/' : here.startsWith(href));
+const current = links.find((l) => isHere(l.href));
+---
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="color-scheme" content="light dark" />
+    <link rel="icon" href="/favicon.svg" />
+    <link rel="manifest" href="/manifest.webmanifest" />
+    <!-- Phone system bars match the canvas: true black in dark mode -->
+    <meta name="theme-color" media="(prefers-color-scheme: dark)" content="#000000" />
+    <meta name="theme-color" media="(prefers-color-scheme: light)" content="#fafaf9" />
+    <title>{title}</title>
+    <script is:inline define:vars={{ agent: name }}>window.AGENT_NAME = agent;
+      if ('serviceWorker' in navigator) navigator.serviceWorker.register('/sw.js');</script>
+  </head>
+  <body>
+    {nav && (
+      <nav class="sticky top-0 z-40 border-b border-stone-200 bg-stone-50/90 backdrop-blur dark:border-stone-800 dark:bg-stone-950/90">
+        <div class:list={['mx-auto flex h-14 items-center gap-1 px-4', wide ? 'max-w-6xl' : 'max-w-3xl']}>
+          <a href="/" class="mr-3 text-lg font-semibold">{name}</a>
+          <!-- Wide windows: every link inline. Narrow windows (under 640px, by width, not device): a menu. -->
+          {links.map((l) => (
+            <a href={l.href}
+              class:list={['hidden rounded-lg px-3 py-1.5 text-sm font-medium sm:block',
+                isHere(l.href) ? 'bg-stone-200 dark:bg-stone-800' : 'text-stone-500 hover:bg-stone-100 dark:hover:bg-stone-900']}>
+              {l.label}
+            </a>
+          ))}
+          <form method="post" action="/api/logout" class="ml-auto hidden sm:block"><button class="text-sm text-stone-500 hover:underline">Sign out</button></form>
+          {current && <span class="text-sm font-medium text-stone-500 sm:hidden">{current.label}</span>}
+          <details id="navmenu" class="relative ml-auto sm:hidden">
+            <summary aria-label="Menu" class="flex size-10 cursor-pointer list-none items-center justify-center rounded-lg hover:bg-stone-100 dark:hover:bg-stone-900 [&::-webkit-details-marker]:hidden">
+              <svg viewBox="0 0 24 24" class="size-6" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M4 7h16M4 12h16M4 17h16" /></svg>
+            </summary>
+            <div class="absolute right-0 top-full mt-2 w-48 rounded-xl border border-stone-200 bg-white p-1 shadow-lg dark:border-stone-800 dark:bg-stone-900">
+              {links.map((l) => (
+                <a href={l.href}
+                  class:list={['block rounded-lg px-3 py-2.5 text-sm font-medium',
+                    isHere(l.href) ? 'bg-stone-200 dark:bg-stone-800' : 'text-stone-600 hover:bg-stone-100 dark:text-stone-300 dark:hover:bg-stone-800']}>
+                  {l.label}
+                </a>
+              ))}
+              <form method="post" action="/api/logout" class="mt-1 border-t border-stone-200 pt-1 dark:border-stone-800">
+                <button class="block w-full rounded-lg px-3 py-2.5 text-left text-sm text-stone-500 hover:bg-stone-100 dark:hover:bg-stone-800">Sign out</button>
+              </form>
+            </div>
+          </details>
+        </div>
+        <script is:inline>
+          // Close the menu on a tap outside it, Escape, or when the window grows past the breakpoint.
+          (() => {
+            const m = document.getElementById('navmenu');
+            if (!m) return;
+            document.addEventListener('click', (e) => { if (m.open && !m.contains(e.target)) m.open = false; });
+            document.addEventListener('keydown', (e) => { if (e.key === 'Escape') m.open = false; });
+            matchMedia('(min-width: 640px)').addEventListener('change', (e) => { if (e.matches) m.open = false; });
+          })();
+        </script>
+      </nav>
+    )}
+    <main class:list={['mx-auto px-4 pt-5 pb-(--main-pb)', wide ? 'max-w-6xl' : 'max-w-3xl']}>
+      <p id="error" class="mb-3 hidden rounded-lg bg-red-100 p-3 text-sm text-red-800 dark:bg-red-950 dark:text-red-200"></p>
+      <slot />
+    </main>
+    <div id="toast" role="status" aria-live="polite"
+      class="pointer-events-none fixed inset-x-0 bottom-6 z-50 mx-auto w-fit translate-y-4 rounded-full bg-stone-900 px-4 py-2 text-sm font-medium text-white opacity-0 shadow-lg transition duration-200 dark:bg-stone-100 dark:text-stone-900"></div>
+  </body>
+</html>

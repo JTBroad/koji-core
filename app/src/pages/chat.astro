@@ -1,0 +1,964 @@
+---
+import Layout from '../layouts/Layout.astro';
+import { agentName } from '../lib/identity';
+const name = agentName();
+---
+<Layout title="Koji · Chat" wide>
+  <div class="md:grid md:grid-cols-[240px_1fr] md:gap-6">
+    <!-- Chat list: its own screen on phones, a sidebar on wide screens -->
+    <aside id="side" class="md:sticky md:top-16 md:-mt-3 md:block md:max-h-[calc(100dvh-5rem)] md:self-start md:overflow-y-auto">
+      <div class="mb-2 flex items-center gap-2">
+        <h1 class="mr-auto font-semibold md:hidden">Chats</h1>
+        <button id="new-btn" class="btn btn-soft md:flex-1">+ New chat</button>
+        <!-- Rare list actions (pick several, archived chats) live behind ⋯ so the list stays clean -->
+        <div id="list-menu" class="relative shrink-0">
+          <button type="button" id="list-menu-toggle" class="icon-btn" aria-label="List actions" aria-expanded="false" title="Select, archived chats"><svg viewBox="0 0 24 24" class="size-5" fill="currentColor" aria-hidden="true"><circle cx="5" cy="12" r="1.6" /><circle cx="12" cy="12" r="1.6" /><circle cx="19" cy="12" r="1.6" /></svg></button>
+          <div id="list-menu-panel" class="absolute right-0 top-full z-40 mt-1 hidden w-44 rounded-xl border border-stone-200 bg-white py-1 text-sm shadow-lg dark:border-stone-700 dark:bg-stone-900">
+            <button type="button" id="select-btn" class="menu-item" title="Pick several chats to archive or delete">Select</button>
+            <button type="button" id="archived-btn" class="menu-item hidden" title="Show or hide archived chats"></button>
+          </div>
+        </div>
+      </div>
+      <input id="search" type="search" placeholder="Search chats" aria-label="Search chats" autocomplete="off" class="mb-2 w-full rounded-lg border border-stone-200 bg-white px-3 py-2 text-sm placeholder:text-stone-500 focus:border-stone-400 focus:outline-none dark:border-stone-800 dark:bg-stone-900 dark:focus:border-stone-600" />
+      <div id="bulk" class="mb-2 hidden items-center gap-3 text-xs">
+        <span id="bulk-count" class="text-stone-500"></span>
+        <button type="button" id="bulk-archive" class="underline"></button>
+        <button type="button" id="bulk-delete" class="text-red-600 underline dark:text-red-400">Delete</button>
+        <button type="button" id="bulk-all" class="ml-auto text-stone-500 underline">All</button>
+        <button type="button" id="bulk-done" class="font-medium underline">Done</button>
+      </div>
+      <nav id="list" class="-mx-4 divide-y divide-stone-200 md:mx-0 md:space-y-0.5 md:divide-y-0 dark:divide-stone-800"></nav>
+    </aside>
+
+    <!-- One centered column: header, messages, composer -->
+    <section id="main" class="mx-auto hidden min-h-[calc(100dvh-var(--nav)-1.25rem-var(--main-pb))] w-full max-w-3xl flex-col md:flex">
+      <!-- Stays pinned under the nav so the back button and title are always in reach -->
+      <header class="subhead -mt-5 py-1 md:mx-0 md:px-0 md:py-2">
+        <button id="back" class="back md:hidden" aria-label="All chats">‹</button>
+        <div class="min-w-0">
+          <h1 id="title" class="cursor-pointer truncate font-semibold"></h1>
+          <p id="sub" class="text-xs text-stone-500 max-md:hidden"></p>
+        </div>
+        <!-- One "⋯" menu keeps the title's row free (the phone cut titles short); on phones it also holds the message count and cost -->
+        <div id="chat-menu" class="relative ml-auto hidden shrink-0">
+          <button type="button" id="menu-toggle" class="icon-btn" aria-label="Chat actions" aria-expanded="false" title="Rename, archive, delete"><svg viewBox="0 0 24 24" class="size-5" fill="currentColor" aria-hidden="true"><circle cx="5" cy="12" r="1.6" /><circle cx="12" cy="12" r="1.6" /><circle cx="19" cy="12" r="1.6" /></svg></button>
+          <div id="menu-panel" class="absolute right-0 top-full z-40 mt-1 hidden w-40 rounded-xl border border-stone-200 bg-white py-1 text-sm shadow-lg dark:border-stone-700 dark:bg-stone-900">
+            <p id="sub-menu" class="mb-1 border-b border-stone-200 px-3 pb-2 pt-1 text-xs text-stone-500 md:hidden dark:border-stone-800"></p>
+            <button type="button" id="side-chat" class="menu-item hidden" title="Ask a quick question that knows this chat, without adding to it">Side question</button>
+            <button type="button" id="fresh-chat" class="menu-item hidden" title="Keep this chat, but start a new session: the next reply gets a short catch-up instead of re-reading everything">Fresh start</button>
+            <button type="button" id="rename-chat" class="menu-item" title="Rename this chat (empty name = automatic name)">Rename</button>
+            <button type="button" id="archive-chat" class="menu-item" title="Hide this chat from the list (nothing is deleted)">Archive</button>
+            <button type="button" id="delete-chat" class="menu-item text-red-600 dark:text-red-400" title="Delete this chat and its uploads">Delete</button>
+          </div>
+        </div>
+      </header>
+
+      <!-- A new chat: the question, the composer right under it, then a few starters from open inbox items and recent chats -->
+      <div id="hello" class="hidden flex-col items-center pb-5 pt-[14vh] text-center md:pt-[22vh]">
+        <p class="text-lg font-medium">What are we working on?</p>
+      </div>
+
+      <div id="thread" class="flex-1 space-y-5 pb-4 pt-3"></div>
+
+      <!-- Side question: its own chat, forked from this one on its first turn, so it knows the context and this thread stays as it is.
+           A full sheet on phones, a drawer on the right on wide screens. -->
+      <div id="sidepanel" class="fixed inset-0 z-40 hidden flex-col bg-stone-50 md:left-auto md:w-[420px] md:border-l md:border-stone-200 md:shadow-xl dark:bg-stone-950 md:dark:border-stone-800">
+        <div class="flex items-center gap-3 border-b border-stone-200 px-3 py-2 text-sm dark:border-stone-800">
+          <span class="flex-1 font-medium">Side question</span>
+          <button type="button" id="side-detach" class="hidden text-xs text-stone-500 underline" title="Move this side chat into the list as a normal chat">Open as its own chat</button>
+          <button type="button" id="side-fresh" class="hidden text-xs text-stone-500 underline" title="Archive this side chat and start a new one">New</button>
+          <button type="button" id="side-close" class="icon-btn" aria-label="Close" title="Close (the side chat is kept; Side question opens it again)">✕</button>
+        </div>
+        <div id="side-thread" class="flex-1 space-y-4 overflow-y-auto px-3 py-3"></div>
+        <form id="side-form" class="border-t border-stone-200 p-3 dark:border-stone-800">
+          <p id="side-note" class="mb-2 text-xs text-stone-500"></p>
+          <div class="composer">
+            <textarea id="side-msg" rows="2" placeholder="Quick question…"></textarea>
+            <div class="flex items-center"><span class="flex-1"></span><button id="side-send" type="submit" class="send" aria-label="Send">↑</button></div>
+          </div>
+        </form>
+      </div>
+
+      <form id="composer" class="sticky bottom-0 bg-stone-50 pb-[max(0.75rem,env(safe-area-inset-bottom))] dark:bg-stone-950">
+        <!-- Scrolled up? One tap back to the bottom; it also says what waits there (working, queued) -->
+        <button type="button" id="jump" class="jump hidden"></button>
+        <div class="composer relative">
+          <div id="refs" class="absolute bottom-full left-0 right-0 z-10 mb-1 hidden max-h-64 overflow-y-auto rounded-lg border border-stone-200 bg-white text-sm shadow-lg dark:border-stone-700 dark:bg-stone-900"></div>
+          <textarea id="msg" name="message" rows="1" class="sm:min-h-15" placeholder={`Message ${name}…`}></textarea>
+          <div class="flex items-center gap-1">
+            <input id="file" type="file" multiple class="hidden" />
+            <button id="attach" type="button" class="icon-btn" aria-label="Attach files" title="Attach files"><svg viewBox="0 0 24 24" class="size-4.5" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 11.5l-8.6 8.6a5.5 5.5 0 0 1-7.8-7.8l8.6-8.6a3.7 3.7 0 0 1 5.2 5.2l-8.6 8.6a1.8 1.8 0 0 1-2.6-2.6l8-8" /></svg></button>
+            <button id="mic" type="button" class="icon-btn hidden" aria-label="Voice typing" title="Voice typing: tap to start, tap again to stop"></button>
+            <button id="mic-cancel" type="button" class="hidden px-2 text-xs text-stone-500 underline" title="Discard the recording">Cancel</button>
+            <!-- One pill shows harness · model and the effort word; tapping it opens the pickers -->
+            <span class="flex-1"></span>
+            <span id="meter" class="hidden shrink-0 max-sm:hidden items-center gap-1.5 px-1 text-[11px] tabular-nums text-stone-400 dark:text-stone-600" title="Context: how much of the model's memory this chat uses"><span class="h-1 w-8 overflow-hidden rounded-full max-sm:hidden bg-stone-200 dark:bg-stone-800"><span id="meter-fill" class="block h-full rounded-full bg-stone-400 dark:bg-stone-500"></span></span><span id="meter-text"></span></span>
+            <div id="pickers" class="relative min-w-0">
+              <button type="button" id="pick-toggle" class="pick-pill max-w-full truncate" aria-expanded="false" title="Harness, model, effort"></button>
+              <div id="pick-panel" class="absolute bottom-full right-0 z-10 mb-2 hidden w-64 max-w-[calc(100vw-3rem)] space-y-2 rounded-2xl border border-stone-200 bg-white p-3 text-xs text-stone-500 shadow-lg dark:border-stone-700 dark:bg-stone-900">
+                <p id="ctx-line" class="hidden tabular-nums sm:hidden"></p>
+                <label class="block">Harness<select name="harness" class="pick mt-1 block w-full"></select></label>
+                <label class="block">Model<select name="model" class="pick mt-1 block w-full"></select></label>
+                <label id="effort-row" class="block">Effort<select name="effort" class="pick mt-1 block w-full"></select></label>
+                <p id="harness-note" class="empty:hidden"></p>
+                <label id="folder-row" class="block" title="A folder (like a repo) for this chat to work in. Its skills and instructions load, with Koji's identity added. Empty = Koji's own folder. Fixed once the chat has a message.">Folder<span class="mt-1 flex gap-1"><input name="folder" type="text" placeholder="Koji's own folder" class="pick block w-full" autocomplete="off" spellcheck="false" /><button type="button" id="folder-clear" class="px-1" aria-label="Clear folder" title="Back to Koji's own folder">✕</button></span></label>
+              </div>
+            </div>
+            <button id="send" type="submit" class="send" aria-label="Send">↑</button>
+          </div>
+        </div>
+      </form>
+      <nav id="starters" class="mt-3 hidden space-y-1" aria-label="Starters"></nav>
+    </section>
+  </div>
+
+  <script>
+    import { $, esc, ago, toast, postJson, onChange, AGENT, type Caps } from '../scripts/ui';
+    import { effortOptions, modelLabel, modelOptions, pickModel } from '../scripts/picker';
+    import { line, mountAttach, mountMic } from '../scripts/composer';
+    import { fallbackFor } from '../lib/fallback';
+    import { openPageViewer } from '../scripts/page-viewer';
+
+    type Chat = { id: string; title: string; preview?: string; harness: string; model: string; effort: string | null; updated: string; turns: number; costUsd: number; folder?: string; branch?: string | null; archived?: boolean; openedFrom?: string; sideOf?: string };
+    type Msg = { time: string; role: 'user' | 'assistant' | 'error' | 'note'; text: string; html?: string; steps?: string[]; stepCount?: number; harness?: string; model?: string; effort?: string | null; costUsd?: number | null; ctx?: number; limited?: boolean; limitResetAt?: string | null; restart?: boolean };
+
+    let chats: Chat[] = [];
+    let harnesses: { id: string; label: string; enabled: boolean; available: boolean; limited?: boolean; why: string; note: string; caps: Caps; models: string[] }[] = [];
+    let modelEffort: Record<string, string | null> = {};
+    let busy: { solo: string | null; replying: string[]; full: boolean } = { solo: null, replying: [], full: false };
+    let queue: { id: string; chatId: string; message: string; at: string }[] = [];
+    let current: string | null = new URLSearchParams(location.search).get('id');
+    let composingNew = false; // phones: the New chat screen is open
+    let messages: Msg[] = [];
+    let shown = 0; // messages already on screen; newer ones animate in
+    let streamText = '';
+    let streamLines: string[] = [];
+    let stepsOpen = false;
+    const form = $('composer') as HTMLFormElement;
+    const field = (n: string) => form.elements.namedItem(n) as HTMLSelectElement;
+    const label = (h?: string) => harnesses.find((x) => x.id === h)?.label ?? h ?? '';
+    const money = (n?: number | null) => (n == null ? '' : `$${n.toFixed(2)}`);
+    const working = () => !!current && busy.replying.includes(current);
+    const nearBottom = () => innerHeight + scrollY > document.body.scrollHeight - 160;
+    const toBottom = () => window.scrollTo(0, document.body.scrollHeight);
+
+    /** "42s", "1m 12s" */
+    function span(ms: number) {
+      const s = Math.max(0, Math.round(ms / 1000));
+      return s < 60 ? `${s}s` : `${Math.floor(s / 60)}m${s % 60 ? ` ${s % 60}s` : ''}`;
+    }
+    const lastUserTime = () => [...messages].reverse().find((m) => m.role === 'user')?.time;
+
+    // Unread: a reply landed in a chat after you last looked at it (never-opened counts as read).
+    const seen: Record<string, string> = JSON.parse(localStorage.getItem('chatSeen') ?? '{}');
+    function markSeen() {
+      const c = chats.find((x) => x.id === current);
+      if (c && seen[c.id] !== c.updated) { seen[c.id] = c.updated; localStorage.setItem('chatSeen', JSON.stringify(seen)); }
+    }
+
+    let showArchived = false;
+    let selecting = false;
+    const picked = new Set<string>();
+    // Side chats live in their main chat's panel, not the list (unless the main chat is gone)
+    const isSide = (c: Chat) => !!c.sideOf && chats.some((m) => m.id === c.sideOf);
+    // Search: title and last-reply preview match at once; the server adds chats whose older messages match.
+    let query = '';
+    let deepHits: { q: string; ids: Set<string> } | null = null;
+    const matches = (c: Chat) => {
+      if (!query) return true;
+      const words = query.toLowerCase().split(/\s+/).filter(Boolean);
+      const hay = `${c.title}\n${c.preview ?? ''}`.toLowerCase();
+      return words.every((w) => hay.includes(w)) || (deepHits?.q === query && deepHits.ids.has(c.id));
+    };
+    const shownChats = () => chats.filter((c) => !!c.archived === showArchived && !isSide(c) && matches(c));
+
+    function renderList() {
+      const nArch = chats.filter((c) => c.archived).length;
+      if (!nArch) showArchived = false;
+      $('archived-btn').classList.toggle('hidden', !nArch);
+      $('archived-btn').textContent = showArchived ? '‹ Back to chats' : `Archived (${nArch})`;
+      $('select-btn').textContent = selecting ? 'Stop selecting' : 'Select';
+      for (const id of [...picked]) if (!shownChats().some((c) => c.id === id)) picked.delete(id);
+      $('bulk').classList.toggle('hidden', !selecting); $('bulk').classList.toggle('flex', selecting);
+      $('bulk-count').textContent = `${picked.size} selected`;
+      $('bulk-archive').textContent = showArchived ? 'Restore' : 'Archive';
+      ($('bulk-archive') as HTMLButtonElement).disabled = ($('bulk-delete') as HTMLButtonElement).disabled = !picked.size;
+      $('list').innerHTML = shownChats().map((c) => {
+        const run = busy.replying.includes(c.id);
+        const unread = !run && c.id !== current && seen[c.id] && c.updated > seen[c.id];
+        // A dot, not a pill: pulsing blue while working, solid blue for an unread reply
+        const dot = run ? '<span class="size-2 shrink-0 animate-pulse rounded-full bg-sky-500" title="Working" aria-label="Working"></span>'
+          : unread ? '<span class="size-2 shrink-0 rounded-full bg-sky-500" title="New reply" aria-label="New reply"></span>' : '';
+        const box = selecting ? `<input type="checkbox" tabindex="-1" class="pointer-events-none shrink-0 self-center" ${picked.has(c.id) ? 'checked' : ''} />` : '';
+        const folder = c.folder ? `<span class="block truncate text-xs text-stone-500" title="${esc(c.folder)}">📁 ${esc(c.folder.split(/[\\/]/).filter(Boolean).pop() ?? c.folder)}${c.branch ? ` · ⎇ ${esc(c.branch)}` : ''}</span>` : '';
+        const preview = c.preview ? `<span class="block truncate text-xs text-stone-500 md:hidden">${esc(c.preview)}</span>` : '';
+        return `<a href="?id=${c.id}" data-chat="${c.id}" class="flex items-center gap-2 px-4 py-3 md:rounded-lg md:px-2 md:py-1.5 ${c.id === current && !selecting ? 'bg-stone-200 dark:bg-stone-800' : 'hover:bg-stone-100 dark:hover:bg-stone-900'} ${!run && !unread && c.id !== current ? 'md:text-stone-600 md:dark:text-stone-400' : ''}">
+          ${box}<span class="min-w-0 flex-1"><span class="flex items-baseline gap-2"><span class="min-w-0 flex-1 truncate text-sm ${unread ? 'font-semibold' : ''}">${esc(c.title)}</span><span class="shrink-0 text-xs text-stone-500 tabular-nums">${ago(c.updated)}</span></span>${preview}${folder}</span>
+          ${dot}</a>`;
+      }).join('') || `<p class="px-4 text-sm text-stone-500 md:px-2">${query ? 'No chats match.' : showArchived ? 'Nothing archived.' : 'No chats yet.'}</p>`;
+    }
+
+    function renderView() {
+      // Phones show one screen at a time; wide screens show both (md: classes win).
+      const inThread = !!current || composingNew;
+      $('side').classList.toggle('hidden', inThread);
+      $('main').classList.toggle('hidden', !inThread);
+      $('main').classList.toggle('flex', inThread);
+      // On phones an open chat drops the app nav, so its own bar (back, title, ⋯) is the only one. Back brings the nav back.
+      document.documentElement.classList.toggle('in-thread', inThread);
+    }
+
+    // The first page a reply links to shows inline under it. The frame is `sandbox="allow-scripts"` only: an opaque
+    // origin with no cookies, no /api, no popups, no top navigation (proved by app/frame-escape-test.mjs).
+    // Pages answer back with koji.send (see draft() below); popups stay blocked, so the /send flow needs Open full. Minimize drops the frame; Show loads it again.
+    // The frame is capped near 40% of the screen so the chat around it stays in view; the bar under it opens the full-screen viewer (the header icon only shows when minimized).
+    // Minimized cards are remembered in this browser only (localStorage), per chat and message.
+    const MIN_KEY = 'koji.minimized';
+    const minimized = new Set<string>((() => { try { return JSON.parse(localStorage.getItem(MIN_KEY) ?? '[]'); } catch { return []; } })());
+    // Older replies show their meta line only after a tap (chat id:index keys). The last reply always shows it.
+    const metaOpen = new Set<string>();
+    // A reply's tool steps fold behind one "Worked for 45s · 12 steps" row above the answer, so the answer reads first.
+    const foldOpen = new Set<string>();
+    function foldHtml(m: Msg, i: number, took: string) {
+      if (!m.steps?.length) return '';
+      const k = `${current}:${i}`, open = foldOpen.has(k), n = m.stepCount ?? m.steps.length;
+      const more = n > m.steps.length ? `<div>… ${n - m.steps.length} earlier step${n - m.steps.length === 1 ? '' : 's'}</div>` : '';
+      return `<button type="button" data-fold="${k}" aria-expanded="${open}" class="trow mb-1.5 hover:text-stone-800 dark:hover:text-stone-200">${small(ICON.term)}<span class="font-medium">Worked${took ? ` for ${took.slice(3)}` : ''}</span><span>· ${n} step${n === 1 ? '' : 's'}</span><span class="inline-block transition-transform ${open ? 'rotate-90' : ''}">›</span></button>
+        ${open ? `<div class="mb-2 space-y-0.5 border-l border-stone-200 pl-3 text-xs text-stone-400 dark:border-stone-800 dark:text-stone-500">${more}${m.steps.map((l) => `<div class="truncate">${esc(l)}</div>`).join('')}</div>` : ''}`;
+    }
+    // Code blocks get a copy button in their corner.
+    const withCodeCopy = (html: string) => html.replace(/<pre>/g, '<div class="relative"><button type="button" data-copy-code class="code-copy" title="Copy code" aria-label="Copy code"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="9" width="12" height="12" rx="2" /><path d="M5 15H4a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1h10a1 1 0 0 1 1 1v1" /></svg></button><pre>').replace(/<\/pre>/g, '</pre></div>');
+    function pageCard(html: string, key: string) {
+      const slug = /href="\/pages\/([a-z0-9-]+)"/.exec(html)?.[1];
+      if (!slug) return '';
+      const min = minimized.has(key);
+      // Header actions are icons (title and aria-label carry the words), so the file name gets the row
+      const ib = (attrs: string, title: string, icon: string, tag = 'button') => `<${tag} ${tag === 'button' ? 'type="button" ' : ''}${attrs} class="icon-act" title="${title}" aria-label="${title}">${icon}</${tag}>`;
+      return `<div class="mt-3 overflow-hidden rounded-2xl border border-stone-200 dark:border-stone-800">
+        <div class="flex items-center gap-0.5 py-0.5 pl-3 pr-1 text-xs text-stone-500"><span class="mr-auto truncate">pages/${slug}.html</span>
+          ${ib(`data-card="${key}"`, min ? 'Show' : 'Minimize', min ? ICON.show : ICON.hide)}
+          ${min ? ib(`data-zoom="${slug}"`, 'Full screen', ICON.full) : ''}
+          ${ib(`href="/pages/${slug}" target="_blank" rel="noopener"`, 'Open full', ICON.open, 'a')}</div>
+        ${min ? '' : `<iframe src="/pages/${slug}" sandbox="allow-scripts" loading="lazy" referrerpolicy="no-referrer" title="pages/${slug}.html" class="block h-[40vh] max-h-80 min-h-48 w-full border-0 border-t border-stone-200 dark:border-stone-800"></iframe>
+        <button type="button" data-zoom="${slug}" class="flex w-full items-center justify-center gap-1.5 border-t [&>svg]:size-3.5 border-stone-200 py-2 text-xs text-stone-500 hover:bg-stone-100 hover:text-stone-800 dark:border-stone-800 dark:hover:bg-stone-900 dark:hover:text-stone-200">${ICON.full}Tap to expand</button>`}</div>`;
+    }
+
+    // Full screen: a second copy of the page in the shared viewer (scripts/page-viewer.ts).
+
+    // A frame can take keyboard focus by script, and the sandbox can't stop it. Take it back unless the user clicked in.
+    let lastFocus = document.activeElement as HTMLElement | null;
+    addEventListener('focusin', (e) => { if ((e.target as Element).tagName !== 'IFRAME') lastFocus = e.target as HTMLElement; });
+    addEventListener('blur', () => setTimeout(() => {
+      const f = document.activeElement;
+      if (f?.tagName !== 'IFRAME' || navigator.userActivation?.isActive) return;
+      if (lastFocus && lastFocus !== document.body && lastFocus.isConnected) lastFocus.focus(); else (f as HTMLElement).blur();
+    }));
+
+    // Redraw only the parts that changed, so an inline page doesn't reload every time the chat refreshes.
+    const drawn = new WeakMap<Element, string>();
+    function patchThread(parts: string[]) {
+      const t = $('thread');
+      const kids = [...t.children];
+      parts.forEach((h, i) => {
+        if (kids[i] && drawn.get(kids[i]) === h) return;
+        const tpl = document.createElement('template');
+        tpl.innerHTML = h.trim();
+        const n = tpl.content.firstElementChild!;
+        drawn.set(n, h);
+        if (shown && i >= shown && i < messages.length) n.classList.add('rise'); // newer messages animate in
+        if (kids[i]) kids[i].replaceWith(n); else t.append(n);
+      });
+      kids.slice(parts.length).forEach((k) => k.remove());
+    }
+
+    // Uploads ride in the text as archive/uploads/<chat>/<name>. Images show above the bubble, other files as chips inside it.
+    const UPLOAD = /(^|\s)archive\/uploads\/([\w-]+)\/([^\s/]+)(?=\s|$)/g;
+    const fileIcon = '<svg viewBox="0 0 24 24" class="size-4 shrink-0" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z" /><path d="M14 3v5h5" /></svg>';
+    function userHtml(text: string) {
+      const files: { url: string; name: string; ext: string }[] = [];
+      const rest = text.replace(UPLOAD, (_, pre, chat, name) => {
+        files.push({ url: `/api/files/uploads/${encodeURIComponent(chat)}/${encodeURIComponent(name)}`, name, ext: (name.match(/\.(\w+)$/)?.[1] ?? '').toLowerCase() });
+        return pre;
+      }).trim();
+      const imgs = files.filter((f) => /^(jpe?g|png|gif|webp)$/.test(f.ext));
+      const docs = files.filter((f) => !imgs.includes(f));
+      const media = imgs.length ? `<div class="flex max-w-full gap-px overflow-hidden rounded-2xl">${imgs.map((f) =>
+        `<a href="${f.url}" target="_blank" rel="noopener" class="min-w-0"><img src="${f.url}" alt="${esc(f.name)}" class="h-48 w-auto max-w-full object-cover"></a>`).join('')}</div>` : '';
+      const chips = docs.map((f) => `<a href="${f.url}" target="_blank" rel="noopener" class="flex min-w-0 items-center gap-2 rounded-lg bg-stone-300/60 px-2.5 py-1.5 text-xs no-underline hover:bg-stone-300 dark:bg-stone-900/70 dark:hover:bg-stone-900">
+        ${fileIcon}<span class="min-w-0 truncate">${esc(f.name)}</span>${f.ext ? `<span class="shrink-0 uppercase text-stone-500">${esc(f.ext)}</span>` : ''}</a>`).join('');
+      const bubble = rest || chips ? `<div class="max-w-full whitespace-pre-wrap rounded-2xl ${media ? 'rounded-tr-md' : ''} bg-stone-200 px-3.5 py-2.5 text-sm dark:bg-stone-800">${esc(rest)}${chips ? `<div class="${rest ? 'mt-2 ' : ''}flex flex-col gap-1.5 whitespace-normal">${chips}</div>` : ''}</div>` : '';
+      return `<div class="flex justify-end"><div class="flex max-w-[80%] flex-col items-end gap-1">${media}${bubble}</div></div>`;
+    }
+
+    function messageHtml(m: Msg, i: number) {
+      if (m.role === 'user') return userHtml(m.text);
+      if (m.role === 'note')
+        return `<div class="text-center text-xs text-stone-500">${esc(m.text)}</div>`;
+      if (m.role === 'error') {
+        // A usage-limit stop is the last thing in the chat: offer to wait for the reset, or move to another harness.
+        const pending = m.limited && i === messages.length - 1 && !working() && !queue.some((q) => q.chatId === current);
+        const chat = chats.find((c) => c.id === current);
+        const to = pending && chat ? fallbackFor(chat.harness, chat.model, harnesses) : null;
+        const choices = pending ? `<div class="mt-2 flex flex-wrap gap-3 text-xs">
+          ${m.limitResetAt ? '<button type="button" data-resume="1" class="rounded-full bg-red-200 px-3 py-1 font-medium dark:bg-red-900">Resume at reset</button>' : ''}
+          ${to ? `<button type="button" data-fallback="1" class="rounded-full bg-red-200 px-3 py-1 font-medium dark:bg-red-900">Continue on ${esc(to.label)} · ${esc(modelLabel(to.model))}</button>` : ''}
+          <button type="button" data-switch-harness="1" class="rounded-full bg-red-200 px-3 py-1 font-medium dark:bg-red-900">Switch harness</button></div>` : '';
+        return `<div class="rounded-lg bg-red-100 px-3 py-2 text-sm text-red-800 dark:bg-red-950 dark:text-red-200">${m.limited ? '<b>Limited.</b> ' : ''}${esc(m.text)}${choices}</div>`;
+      }
+      const asked = [...messages.slice(0, i)].reverse().find((x) => x.role === 'user');
+      const took = asked ? ` · ${span(new Date(m.time).getTime() - new Date(asked.time).getTime())}` : '';
+      // One quiet line: copy icon, then model, time and cost. The harness and exact model id sit in the tooltip.
+      const last = m === [...messages].reverse().find((x) => x.role === 'assistant');
+      const open = last || metaOpen.has(`${current}:${i}`);
+      const effort = m.effort ? ` ${m.effort === 'xhigh' ? 'XHigh' : m.effort[0].toUpperCase() + m.effort.slice(1)}` : '';
+      return `<div class="px-1" ${last ? '' : `data-reply="${i}"`}>${foldHtml(m, i, took)}<div class="md">${m.html ? withCodeCopy(m.html) : esc(m.text)}</div>${pageCard(m.html ?? '', `${current}:${i}`)}
+        ${open ? `<div class="-ml-1.5 mt-0.5 flex items-center gap-1 text-[11px] text-stone-400 tabular-nums dark:text-stone-500">
+          <button type="button" data-copy="${i}" class="grid size-7 shrink-0 place-items-center rounded-md hover:bg-stone-200 hover:text-stone-800 dark:hover:bg-stone-800 dark:hover:text-stone-200" title="Copy" aria-label="Copy"><svg viewBox="0 0 24 24" class="size-3.5" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="9" width="12" height="12" rx="2" /><path d="M5 15H4a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1h10a1 1 0 0 1 1 1v1" /></svg></button>
+          <span class="min-w-0 truncate" title="${esc(label(m.harness))} · ${esc(m.model)}">${esc(modelLabel(m.model))}${esc(effort)}${took}${m.costUsd != null ? ` · ${money(m.costUsd)}` : ''}</span></div>` : ''}</div>`;
+    }
+
+    function liveHtml() {
+      const start = lastUserTime();
+      const last = streamLines[streamLines.length - 1] ?? '';
+      return `<div id="live" class="px-1">
+        <div id="stream" class="whitespace-pre-wrap text-sm leading-relaxed">${esc(streamText)}</div>
+        <div class="trow mt-2">
+          <button type="button" id="steps" aria-expanded="${stepsOpen}" title="${stepsOpen ? 'Hide steps' : 'Show steps'}" class="flex min-w-0 items-center gap-1 hover:text-stone-800 dark:hover:text-stone-200">
+            ${small(ICON.term, 'animate-pulse')}<span class="font-medium">Working</span>
+            <span id="elapsed" class="tabular-nums" data-start="${start ?? ''}">${start ? `· ${span(Date.now() - new Date(start).getTime())}` : ''}</span>
+            <span id="step-count" class="empty:hidden">${streamLines.length ? `· ${streamLines.length} step${streamLines.length === 1 ? '' : 's'}` : ''}</span>
+</button>
+          <span>·</span><button type="button" data-stop-chat class="shrink-0 quiet-act">Stop</button></div>
+        <div id="step-list" class="mt-1 space-y-0.5 border-l border-stone-200 pl-3 text-xs text-stone-400 dark:border-stone-800 dark:text-stone-500 ${stepsOpen ? '' : 'hidden'}">${streamLines.map((l) => `<div class="truncate">${esc(l)}</div>`).join('')}</div>
+        <div id="last-step" class="mt-0.5 truncate text-xs text-stone-400 dark:text-stone-500 ${stepsOpen ? 'hidden' : ''}">${esc(last)}</div></div>`;
+    }
+
+    // Messages waiting for room (a cycle, this chat still replying, or too many chats): Edit puts one back in the composer.
+    // Send now only applies while this chat is replying: it stops the reply, and the queue starts this message next.
+    function queuedHtml() {
+      const mine = queue.filter((q) => q.chatId === current);
+      if (!mine.length) return [];
+      const act = (attrs: string, title: string, icon: string) => `<button type="button" ${attrs} class="icon-act" title="${title}" aria-label="${title}">${icon}</button>`;
+      const head = `<div data-srow class="trow px-1">${small(ICON.list)}<span class="font-medium">Up next</span><span>· ${mine.length} queued</span></div>`;
+      return [head, ...mine.map((q, i) => `<div data-qrow class="flex justify-end"><div class="max-w-[80%]">
+        <div class="whitespace-pre-wrap rounded-[18px] border border-dashed border-stone-300 px-3 py-2 text-sm text-stone-600 dark:border-stone-700 dark:text-stone-400">${esc(q.message)}</div>
+        <div class="-mr-1 mt-0.5 flex items-center justify-end gap-0.5 text-xs text-stone-400 dark:text-stone-500" title="Queued ${ago(q.at)}">
+          ${i === 0 && working() ? `<button type="button" data-stop-chat data-send-now class="quiet-act mr-1 flex items-center gap-1 [&_svg]:size-3.5" title="Stop the reply and send this next">${ICON.up}Send now</button>` : ''}
+          ${act(`data-unqueue="${q.id}" data-edit="1"`, 'Edit', ICON.edit)}
+          ${act(`data-unqueue="${q.id}"`, 'Remove', ICON.x)}</div></div></div>`)];
+    }
+
+    // Status rows sit at the end of the timeline (past, now, next); the composer only shows what blocks sending.
+    const row = (title: string, detail: string, action = '', icon = ICON.dash) => `<div data-srow class="trow px-1">
+      ${small(icon)}<span class="shrink-0 font-medium">${title}</span>${detail ? `<span class="min-w-0 truncate">· ${detail}</span>` : ''}${action ? `<span>·</span>${action.replace('class="quiet-act', 'class="shrink-0 quiet-act')}` : ''}</div>`;
+    // A background job is happening now, so it sits before Up next (past, now, next).
+    const jobHtml = () => busy.solo ? [row(`${esc(busy.solo)} running`, '', '<button type="button" data-stop-job class="quiet-act">Stop</button>')] : [];
+    function statusHtml(chat: Chat) {
+      const out: string[] = [];
+      if (!busy.solo && !working() && busy.full) out.push(row('Waiting for room', `${AGENT} is replying in ${busy.replying.length} other chats, so new messages queue`, '', ICON.clock));
+      const ctx = lastCtx();
+      if (isCold(chat)) out.push(row('Cache expired', `${ctx! >= 1000 ? `${Math.round(ctx! / 1000)}K` : ctx} re-read`, '<button type="button" data-fresh-chat class="quiet-act">Fresh start</button>', ICON.clock));
+      return out;
+    }
+
+    function renderThread(scroll = false) {
+      const chat = chats.find((c) => c.id === current);
+      const stick = scroll || nearBottom();
+      $('hello').classList.toggle('hidden', !!chat);
+      $('hello').classList.toggle('flex', !chat);
+      $('thread').classList.toggle('hidden', !chat);
+      $('starters').classList.toggle('hidden', !!chat);
+      if (!chat) {
+        renderStarters();
+        $('title').textContent = 'New chat'; $('chat-menu').classList.add('hidden');
+        $('sub').textContent = '';
+        field('folder').disabled = false;
+        $('thread').innerHTML = ''; $('meter').classList.add('hidden'); $('meter').classList.remove('flex');
+        return;
+      }
+      $('title').textContent = chat.title; $('chat-menu').classList.remove('hidden'); $('archive-chat').textContent = chat.archived ? 'Restore' : 'Archive';
+      $('sub').textContent = $('sub-menu').textContent = `${chat.turns} message${chat.turns === 1 ? '' : 's'} · ${money(chat.costUsd)} total${chat.folder ? ` · 📁 ${chat.folder}` : ''}`;
+      $('side-chat').classList.toggle('hidden', !harnesses.find((h) => h.id === chat.harness)?.caps.fork || !chat.turns || !!chat.sideOf);
+      $('fresh-chat').classList.toggle('hidden', !chat.turns || !!messages.at(-1)?.restart);
+      syncPickers(chat);
+      patchThread([...messages.map(messageHtml), ...(working() ? [liveHtml()] : []), ...jobHtml(), ...queuedHtml(), ...statusHtml(chat)]);
+      shown = messages.length;
+      renderCold(chat);
+      if (stick) toBottom();
+      syncJump();
+    }
+
+    // Starters on a new chat: the two newest open inbox items (tap: a draft that points at the item) and the two latest
+    // chats (tap: open it). Inbox titles load once per page; chats come from the list already in memory.
+    let inboxOpen: { slug: string; title: string; for: string }[] | null = null;
+    function renderStarters() {
+      if (!inboxOpen) {
+        inboxOpen = [];
+        fetch('/api/inbox?brief=1').then((r) => (r.ok ? r.json() : { items: [] })).then((j) => { inboxOpen = j.items; if (!current) renderStarters(); }).catch(() => {});
+      }
+      const tile = (attrs: string, icon: string, title: string, hint: string) => `<button type="button" ${attrs} class="starter">${small(icon)}<span class="min-w-0 flex-1 truncate">${esc(title)}</span><span class="shrink-0 text-xs text-stone-500">${hint}</span></button>`;
+      const items = inboxOpen.slice(0, 2).map((i) => tile(`data-starter="inbox/${esc(i.slug)}.md" data-title="${esc(i.title)}"`, ICON.list, i.title, i.for === 'user' ? 'Your call' : 'Inbox'));
+      const recent = chats.filter((c) => !c.archived && !isSide(c)).slice(0, 4 - items.length).map((c) => tile(`data-chat="${c.id}"`, ICON.chat, c.title, ago(c.updated)));
+      $('starters').innerHTML = [...items, ...recent].join('');
+    }
+
+    function syncJump() {
+      const away = !!current && !nearBottom();
+      const q = queue.filter((x) => x.chatId === current).length;
+      $('jump').classList.toggle('hidden', !away); $('jump').classList.toggle('flex', away);
+      $('jump').innerHTML = `${ICON.show}Jump to latest${working() ? ' · working' : ''}${q ? ` · ${q} queued` : ''}`;
+    }
+    addEventListener('scroll', () => syncJump(), { passive: true });
+    $('jump').addEventListener('click', () => window.scrollTo({ top: document.body.scrollHeight, behavior: 'smooth' }));
+
+    // Claude's prompt cache lasts an hour. After a longer gap the next reply re-reads the whole chat at write price.
+    // A restart note (move or fresh start) means the session's context starts over, so older replies don't count.
+    const lastCtx = () => [...messages].reverse().find((m) => m.role === 'assistant' || m.restart)?.ctx;
+    function isCold(chat: Chat | undefined) {
+      const last = messages[messages.length - 1];
+      return !!chat && chat.harness === 'claude' && !!lastCtx() && !!last && !working() && Date.now() - new Date(last.time).getTime() > 3_600_000;
+    }
+    function renderCold(chat: Chat | undefined) {
+      const ctx = lastCtx();
+      // Context meter: the last reply's context against the model's limit (200K; 1M for a "[1m]" model). Color only near the limit (the text too, since phones hide the bar).
+      const show = !!chat && chat.harness === 'claude' && !!ctx;
+      $('meter').classList.toggle('hidden', !show); $('meter').classList.toggle('flex', show); $('ctx-line').classList.toggle('hidden', !show);
+      if (!show) return;
+      const limit = /\[1m\]/i.test(chat!.model ?? '') ? 1_000_000 : 200_000;
+      const pct = Math.min(1, ctx! / limit);
+      const k = (n: number) => (n >= 1_000_000 ? `${+(n / 1_000_000).toFixed(1)}M` : `${Math.round(n / 1000)}K`);
+      $('meter-text').textContent = `${k(ctx!)} / ${k(limit)}`;
+      // Phones keep the button row clear: the meter shows there only near the limit; otherwise it's a line in the picker panel.
+      $('meter').classList.toggle('max-sm:hidden', pct < 0.7);
+      $('ctx-line').textContent = `Context ${k(ctx!)} / ${k(limit)}`;
+      const fill = $('meter-fill');
+      fill.style.width = `${Math.max(4, pct * 100)}%`;
+      fill.classList.toggle('bg-amber-500', pct >= 0.7 && pct < 0.9);
+      fill.classList.toggle('bg-red-500', pct >= 0.9);
+      fill.classList.toggle('bg-stone-400', pct < 0.7);
+      fill.classList.toggle('dark:bg-stone-500', pct < 0.7);
+      $('meter-text').classList.toggle('text-amber-500', pct >= 0.7 && pct < 0.9); $('meter-text').classList.toggle('text-red-500', pct >= 0.9);
+    }
+
+    function renderBusy() {
+      // Chats reply side by side and beside a cycle; only a full set of chats makes this one wait.
+      const other = !working() && busy.full ? `${busy.replying.length} other chats` : '';
+      // While this chat is replying, an empty composer's button is Stop; with text, it queues the message.
+      const send = $('send') as HTMLButtonElement;
+      const stop = working() && !($('msg') as HTMLTextAreaElement).value.trim();
+      send.textContent = stop ? '■' : '↑';
+      send.setAttribute('aria-label', stop ? 'Stop' : 'Send');
+      send.title = stop ? 'Stop' : working() || other ? 'Queue' : 'Send';
+    }
+
+    async function loadList() {
+      const r = await fetch('/api/chats');
+      if (r.status === 401) return (location.href = '/login');
+      const j = await r.json();
+      chats = j.chats; harnesses = j.harnesses; modelEffort = j.modelEffort; busy = j.busy; queue = j.queue ?? [];
+      if (!field('harness').options.length) fillPickers();
+      announce();
+      markSeen(); renderList(); renderBusy();
+    }
+
+    // The agent can open a chat or move this one with app/new-chat.mjs: say so, and jump to a chat it opened from here.
+    let known: Map<string, string | undefined> | null = null;
+    function announce() {
+      const before = known;
+      known = new Map(chats.map((c) => [c.id, c.folder]));
+      if (!before) return;
+      const opened = chats.find((c) => c.openedFrom === current && current && !before.has(c.id));
+      if (opened) {
+        toast(`Now working in ${opened.folder ?? 'Koji’s folder'}`);
+        return open(opened.id);
+      }
+      const here = chats.find((c) => c.id === current);
+      if (here && before.has(here.id) && before.get(here.id) !== here.folder) toast(`Now working in ${here.folder ?? 'Koji’s folder'}`);
+    }
+
+    async function loadChat(scroll = false) {
+      if (!current) { messages = []; renderThread(); return; }
+      const r = await fetch(`/api/chats/${current}`);
+      if (!r.ok) { current = null; messages = []; renderView(); renderThread(); return; }
+      messages = (await r.json()).messages;
+      renderThread(scroll);
+    }
+
+    function open(id: string | null, isNew = false) {
+      if (id !== current) closeSide();
+      current = id; pending = null; attacher.reset();
+      composingNew = isNew;
+      history.replaceState(null, '', id ? `?id=${id}` : '/chat');
+      streamText = ''; streamLines = []; stepsOpen = false; shown = 0; pickerKey = '';
+      markSeen(); renderView(); renderList(); renderBusy();
+      if (!id && !isNew) window.scrollTo(0, 0); // back to the list starts at the top, not wherever the thread was
+      loadChat(true);
+      if (!id) fillPickers();
+    }
+
+    // Harness, model, and effort pickers. On an existing chat they show its settings, and changing one switches the chat
+    // (the next message hands the new harness whatever it missed). They wait while the chat is replying.
+    let pickerKey = '';
+    function syncPickers(chat: Chat) {
+      for (const n of ['harness', 'model', 'effort']) field(n).disabled = working();
+      const f = field('folder'); // fixed once the chat has a message
+      f.disabled = chat.turns > 0 || working();
+      f.value = chat.folder ?? '';
+      $('folder-clear').classList.toggle('hidden', chat.turns > 0);
+      const key = [chat.id, chat.harness, chat.model, chat.effort].join('|');
+      if (key === pickerKey) return;
+      pickerKey = key;
+      fillPickers();
+      field('harness').value = chat.harness;
+      syncModels();
+      field('model').value = chat.model;
+      syncEffort();
+      if (chat.effort) field('effort').value = chat.effort;
+      syncPill();
+    }
+    async function switchNow() {
+      const r = await fetch('/api/chats', { method: 'POST', headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ action: 'switch', id: current, harness: field('harness').value, model: field('model').value, effort: field('effort').value }) });
+      if (!r.ok) toast((await r.json().catch(() => ({}))).error ?? 'Could not switch');
+      pickerKey = ''; // redraw the pickers from the chat's real settings
+      await loadList(); renderThread();
+    }
+    // A new chat sends the folder with 'create'; one made by an attachment (not yet started) is pointed at it here.
+    async function setFolderNow(folder: string) {
+      const r = await fetch('/api/chats', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ action: 'folder', id: current ?? pending, folder }) });
+      if (!r.ok) toast((await r.json().catch(() => ({}))).error ?? 'Could not set the folder');
+      await loadList(); renderThread();
+    }
+    $('folder-clear').addEventListener('click', () => { field('folder').value = ''; field('folder').dispatchEvent(new Event('change', { bubbles: true })); });
+    function fillPickers() {
+      // Only harnesses switched on in Settings (Status page → Harnesses).
+      field('harness').innerHTML = harnesses.filter((x) => x.enabled).map((x) => `<option value="${x.id}" ${x.available ? '' : 'disabled'}>${esc(x.label)}${x.available ? '' : ' (not installed)'}</option>`).join('');
+      syncModels(); syncNote(); syncPill();
+    }
+    function syncModels() {
+      const models = harnesses.find((x) => x.id === field('harness').value)?.models ?? [];
+      const m = field('model');
+      m.innerHTML = modelOptions(models, pickModel(models, m.value));
+      syncEffort();
+    }
+    function syncEffort() {
+      const def = modelEffort[field('model').value];
+      const e = field('effort');
+      $('effort-row').classList.toggle('hidden', def === null);
+      e.innerHTML = effortOptions(def, def ?? '');
+    }
+    // The pill: "Claude Code · Sonnet 5.5 Medium" ("Sonnet 5.5 Medium" on phones; the rest is in the picker), effort muted. It reads the pickers, so call it after any of them change.
+    function syncPill() {
+      const m = field('model').value;
+      const effort = modelEffort[m] === null ? '' : field('effort').value;
+      const folder = field('folder').value.trim().split(/[\\/]/).filter(Boolean).pop();
+      const cap = (w: string) => w === 'xhigh' ? 'Extra High' : w[0].toUpperCase() + w.slice(1);
+      const where = [folder && '📁 ' + folder, label(field('harness').value)].filter(Boolean).join(' · ');
+      $('pick-toggle').innerHTML = (where ? `<span class="max-sm:hidden">${esc(where)} · </span>` : '') + esc(modelLabel(m)) + (effort ? ` <span class="text-stone-400 dark:text-stone-500">${esc(cap(effort))}</span>` : '') + ' <svg viewBox="0 0 24 24" class="inline size-3.5 align-[-2px] opacity-60" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6" /></svg>';
+    }
+    function togglePanel(open = $('pick-panel').classList.contains('hidden')) {
+      $('pick-panel').classList.toggle('hidden', !open);
+      $('pick-toggle').setAttribute('aria-expanded', String(open));
+    }
+    $('pick-toggle').addEventListener('click', () => togglePanel());
+    document.addEventListener('click', (e) => { if (!(e.target as Element).closest('#pickers')) togglePanel(false); });
+    function toggleMenu(open = $('menu-panel').classList.contains('hidden')) {
+      $('menu-panel').classList.toggle('hidden', !open);
+      $('menu-toggle').setAttribute('aria-expanded', String(open));
+    }
+    $('menu-toggle').addEventListener('click', () => toggleMenu());
+    // Any pick inside the menu (or a click elsewhere) closes it
+    document.addEventListener('click', (e) => { const t = e.target as Element; if (!t.closest('#chat-menu') || t.closest('.menu-item')) toggleMenu(false); });
+    document.addEventListener('keydown', (e) => { if (e.key === 'Escape') { togglePanel(false); toggleMenu(false); } });
+    function syncNote() {
+      const h = harnesses.find((x) => x.id === field('harness').value);
+      $('harness-note').textContent = h?.note ?? '';
+    }
+    form.addEventListener('change', (e) => {
+      const n = (e.target as HTMLSelectElement).name;
+      if (n === 'model') syncEffort();
+      if (n === 'harness') { syncModels(); syncNote(); }
+      syncPill();
+      if (current && ['harness', 'model', 'effort'].includes(n)) switchNow();
+      if ((current || pending) && n === 'folder') setFolderNow(field('folder').value);
+    });
+
+    // A new chat is created on its first message (or its first attachment).
+    let pending: string | null = null; // chat made by an attachment, before its first message
+    async function ensureChat(): Promise<string | null> {
+      if (current) return current;
+      if (pending) return pending;
+      const r = await fetch('/api/chats', { method: 'POST', headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ action: 'create', harness: field('harness').value, model: field('model').value, effort: field('effort').value, folder: field('folder').value }) });
+      const j = await r.json();
+      if (!r.ok) { toast(j.error ?? 'Could not start a chat'); return null; }
+      return (pending = j.chat.id as string);
+    }
+    // Attach, paste and drop (files go to archive/uploads/<chat-id>/) and voice typing: shared with the inbox (scripts/composer.ts).
+    const attacher = mountAttach({ button: $('attach'), input: $('file') as HTMLInputElement, drop: form, text: () => $('msg') as HTMLTextAreaElement,
+      target: async () => { const id = await ensureChat(); return id ? `chat=${id}` : null; }, grow: () => grow() });
+    mountMic({ mic: $('mic'), cancel: $('mic-cancel'), text: () => $('msg') as HTMLTextAreaElement, grow: () => grow() });
+    const ICON = { stop: line('<rect x="6" y="6" width="12" height="12" rx="2" />'),
+      edit: line('<path d="M4 20h4L19 9l-4-4L4 16z" />'), up: line('<path d="M12 19V5M6 11l6-6 6 6" />'), x: line('<path d="M6 6l12 12M18 6L6 18" />'),
+      term: line('<path d="M4 7l5 5-5 5M12 18h8" />'), list: line('<path d="M9 6h11M9 12h11M9 18h11M4 6h.01M4 12h.01M4 18h.01" />'),
+      dash: line('<circle cx="12" cy="12" r="8" stroke-dasharray="3 3" />'), clock: line('<circle cx="12" cy="12" r="8" /><path d="M12 8v4l3 2" />'),
+      hide: line('<path d="M6 15l6-6 6 6" />'), show: line('<path d="M6 9l6 6 6-6" />'), full: line('<path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5" />'),
+      open: line('<path d="M14 4h6v6M20 4l-9 9M18 14v5H5V6h5" />'), chat: line('<path d="M5 5h14v10H9l-4 4z" />') };
+    // Status-row icon: the same line icon at text size, quiet gray.
+    const small = (svg: string, cls = '') => `<span class="grid size-3.5 shrink-0 place-items-center text-stone-500 ${cls} [&>svg]:size-3.5">${svg}</span>`;
+
+    // Sending.
+    async function send() {
+      const t = $('msg') as HTMLTextAreaElement;
+      const text = t.value.trim();
+      if (!text) {
+        if (working() && await postJson('/api/control', { action: 'stop', chatId: current })) toast('Stopped');
+        return;
+      }
+      const id = await ensureChat();
+      if (!id) return;
+      streamText = ''; streamLines = []; stepsOpen = false;
+      const r = await fetch('/api/chats', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ action: 'send', id, message: text }) });
+      const j = await r.json().catch(() => ({}));
+      if (!r.ok) toast(j.error ?? `Error ${r.status}`);
+      else {
+        if (j.queued) toast('Queued: it runs as soon as there’s room');
+        t.value = ''; attacher.reset(); pending = null; grow();
+        if (id !== current) { await loadList(); open(id); } else { await loadList(); await loadChat(true); }
+      }
+    }
+    form.onsubmit = (e) => { e.preventDefault(); send(); };
+    const grow = () => { const t = $('msg'); t.style.height = 'auto'; t.style.height = `${t.scrollHeight}px`; };
+    $('msg').addEventListener('input', () => { grow(); renderBusy(); });
+    // "@word" in the composer: pick a chat, note or page and its path goes in as plain text.
+    const refsEl = $('refs');
+    let refHits: { kind: string; label: string; path: string }[] = [], refSel = 0, refSeq = 0;
+    const refQuery = () => { const t = $('msg') as HTMLTextAreaElement; return t.value.slice(0, t.selectionStart).match(/(?:^|\s)@([^\s@]*)$/); };
+    const refClose = () => { refHits = []; refsEl.classList.add('hidden'); };
+    const refDraw = () => {
+      refsEl.innerHTML = refHits.map((r, i) => `<button type="button" data-i="${i}" class="flex w-full items-baseline gap-2 px-3 py-2 text-left ${i === refSel ? 'bg-stone-100 dark:bg-stone-800' : ''}"><span class="text-xs text-stone-500">${r.kind}</span><span class="truncate">${esc(r.label)}</span><span class="ml-auto truncate text-xs text-stone-500">${esc(r.path)}</span></button>`).join('');
+      refsEl.classList.toggle('hidden', !refHits.length);
+    };
+    const refPick = (i: number) => {
+      const t = $('msg') as HTMLTextAreaElement, m = refQuery(), r = refHits[i];
+      if (!m || !r) return refClose();
+      const start = t.selectionStart - m[1].length - 1;
+      t.value = t.value.slice(0, start) + r.path + ' ' + t.value.slice(t.selectionStart);
+      t.selectionStart = t.selectionEnd = start + r.path.length + 1;
+      refClose(); grow(); t.focus();
+    };
+    refsEl.addEventListener('mousedown', (e) => { e.preventDefault(); const b = (e.target as HTMLElement).closest('button'); if (b) refPick(Number(b.dataset.i)); });
+    const refUpdate = async () => {
+      const m = refQuery();
+      if (!m) return refClose();
+      const seq = ++refSeq;
+      const j = await fetch(`/api/refs?q=${encodeURIComponent(m[1])}`).then((r) => r.json()).catch(() => null);
+      if (seq !== refSeq || !j) return;
+      refHits = j.refs; refSel = 0; refDraw();
+    };
+    $('msg').addEventListener('input', refUpdate);
+    $('msg').addEventListener('keydown', (e) => {
+      const k = e as KeyboardEvent;
+      if (refHits.length) {
+        if (k.key === 'ArrowDown' || k.key === 'ArrowUp') { k.preventDefault(); refSel = (refSel + (k.key === 'ArrowDown' ? 1 : refHits.length - 1)) % refHits.length; refDraw(); return; }
+        if (k.key === 'Enter' || k.key === 'Tab') { k.preventDefault(); k.stopImmediatePropagation(); refPick(refSel); return; }
+        if (k.key === 'Escape') { k.preventDefault(); refClose(); return; }
+      }
+      // Enter sends on a keyboard; on touch screens Enter is a new line and the button sends.
+      if (k.key === 'Enter' && !k.shiftKey && !k.isComposing && !matchMedia('(pointer: coarse)').matches) { k.preventDefault(); send(); }
+    });
+    $('new-btn').onclick = () => { open(null, true); ($('msg') as HTMLTextAreaElement).focus(); };
+    $('back').onclick = () => open(null);
+    $('delete-chat').onclick = async () => {
+      if (!current || !confirm('Delete this chat and its uploads? This cannot be undone.')) return;
+      const r = await fetch(`/api/chats/${current}`, { method: 'DELETE' });
+      if (!r.ok) return toast((await r.json().catch(() => ({}))).error ?? 'Could not delete');
+      open(null); await loadList();
+    };
+    async function renameChat(id: string) {
+      const c = chats.find((x) => x.id === id);
+      if (!c) return;
+      const name = prompt('Rename this chat. Leave empty for the automatic name.', c.title);
+      if (name === null) return;
+      const r = await fetch('/api/chats', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ action: 'rename', id, name }) });
+      if (!r.ok) return toast((await r.json().catch(() => ({}))).error ?? 'Could not rename');
+      await loadList(); renderThread();
+    }
+    $('rename-chat').onclick = () => { if (current) renameChat(current); };
+    // Fresh start (like t3code's /clear): same chat, new session; the next reply catches up from a short handoff.
+    async function freshChat() {
+      if (!current) return;
+      const r = await fetch('/api/chats', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ action: 'fresh', id: current }) });
+      if (!r.ok) return toast((await r.json().catch(() => ({}))).error ?? 'Could not start fresh');
+      toast('Fresh start: the next reply begins a new session');
+      await loadList(); await loadChat(true);
+    }
+    $('fresh-chat').onclick = freshChat;
+    async function archiveChats(ids: string[], archived: boolean) {
+      const r = await fetch('/api/chats', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ action: 'archive', ids, archived }) });
+      if (!r.ok) return toast((await r.json().catch(() => ({}))).error ?? 'Could not archive');
+      toast(archived ? `Archived ${ids.length}` : `Restored ${ids.length}`);
+      await loadList();
+    }
+    $('archive-chat').onclick = async () => {
+      const c = chats.find((x) => x.id === current);
+      if (!c) return;
+      await archiveChats([c.id], !c.archived);
+      if (!c.archived) open(null); else renderThread();
+    };
+    $('select-btn').onclick = () => { selecting = !selecting; picked.clear(); renderList(); };
+    $('bulk-done').onclick = () => { selecting = false; picked.clear(); renderList(); };
+    function toggleListMenu(open = $('list-menu-panel').classList.contains('hidden')) {
+      $('list-menu-panel').classList.toggle('hidden', !open);
+      $('list-menu-toggle').setAttribute('aria-expanded', String(open));
+    }
+    $('list-menu-toggle').addEventListener('click', () => toggleListMenu());
+    document.addEventListener('click', (e) => { const t = e.target as Element; if (!t.closest('#list-menu') || t.closest('.menu-item')) toggleListMenu(false); });
+    let searchTimer: ReturnType<typeof setTimeout> | undefined;
+    $('search').addEventListener('input', (e) => {
+      query = (e.target as HTMLInputElement).value.trim();
+      renderList();
+      clearTimeout(searchTimer);
+      if (!query) return;
+      searchTimer = setTimeout(async () => {
+        const q = query;
+        const r = await fetch(`/api/chats?q=${encodeURIComponent(q)}`);
+        if (!r.ok || q !== query) return;
+        deepHits = { q, ids: new Set((await r.json()).ids) };
+        renderList();
+      }, 250);
+    });
+    $('archived-btn').onclick = () => { showArchived = !showArchived; picked.clear(); renderList(); };
+    $('bulk-all').onclick = () => {
+      const all = shownChats();
+      if (picked.size === all.length) picked.clear(); else all.forEach((c) => picked.add(c.id));
+      renderList();
+    };
+    $('bulk-archive').onclick = async () => {
+      const ids = [...picked]; picked.clear();
+      await archiveChats(ids, !showArchived);
+      if (current && ids.includes(current) && !showArchived) open(null);
+    };
+    $('bulk-delete').onclick = async () => {
+      const ids = [...picked].filter((id) => !busy.replying.includes(id));
+      if (!ids.length) return toast('Those chats are still replying');
+      if (!confirm(`Delete ${ids.length} chat${ids.length === 1 ? '' : 's'} and their uploads? This cannot be undone.`)) return;
+      let failed = 0;
+      for (const id of ids) if (!(await fetch(`/api/chats/${id}`, { method: 'DELETE' })).ok) failed++;
+      picked.clear();
+      if (current && ids.includes(current)) open(null);
+      await loadList();
+      toast(failed ? `Deleted ${ids.length - failed}, ${failed} failed` : `Deleted ${ids.length}`);
+    };
+    // Right-click a chat in the list to rename it.
+    $('list').addEventListener('contextmenu', (e) => {
+      const a = (e.target as HTMLElement).closest('[data-chat]') as HTMLElement | null;
+      if (a) { e.preventDefault(); renameChat(a.dataset.chat!); }
+    });
+    // Tap the title to go back to the list, like the ‹ button. Wide screens have no back (the list is always shown), so it jumps to the start there.
+    $('title').onclick = () => $('back').offsetParent ? open(null) : window.scrollTo({ top: 0, behavior: 'smooth' });
+
+    document.addEventListener('click', async (e) => {
+      const el = e.target as HTMLElement;
+      const a = el.closest('[data-chat]') as HTMLElement | null;
+      if (a && selecting && a.parentElement?.id === 'list') {
+        e.preventDefault();
+        const id = a.dataset.chat!;
+        if (!picked.delete(id)) picked.add(id);
+        renderList();
+        return;
+      }
+      if (a) { e.preventDefault(); open(a.dataset.chat!); return; }
+      if (el.closest('[data-resume]')) {
+        const r = await fetch('/api/chats', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ action: 'resume', id: current }) });
+        const j = await r.json().catch(() => ({}));
+        if (!r.ok) return toast(j.error ?? 'Could not queue it');
+        toast('Queued: it continues after the reset');
+        await loadList(); renderThread();
+        return;
+      }
+      if (el.closest('[data-fallback]')) {
+        const r = await fetch('/api/chats', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ action: 'fallback', id: current }) });
+        const j = await r.json().catch(() => ({}));
+        if (!r.ok) return toast(j.error ?? 'Could not switch');
+        toast(j.queued ? 'Switched: it continues when there is room' : 'Switched: continuing there');
+        await loadList(); renderThread();
+        return;
+      }
+      if (el.closest('[data-switch-harness]')) { // the harness picker is the switch: change it and the chat moves
+        togglePanel(true); field('harness').focus();
+        toast('Pick another harness');
+        return;
+      }
+      if (el.closest('[data-stop-job]')) { if (await postJson('/api/control', { action: 'stop' })) toast('Stopped'); return; }
+      if (el.closest('[data-stop-chat]')) {
+        if (current && await postJson('/api/control', { action: 'stop', chatId: current })) toast(el.closest('[data-send-now]') ? 'Stopped: your next message starts now' : 'Stopped');
+        return;
+      }
+      if (el.closest('[data-new-chat]')) { $('new-btn').click(); return; }
+      if (el.closest('[data-fresh-chat]')) { freshChat(); return; }
+      const st = el.closest('[data-starter]') as HTMLElement | null;
+      if (st) { const t = $('msg') as HTMLTextAreaElement; t.value = `Let's look at ${st.dataset.starter} (${st.dataset.title}). `; grow(); renderBusy(); t.focus(); t.selectionStart = t.selectionEnd = t.value.length; return; }
+      const u = el.closest('[data-unqueue]') as HTMLElement | null;
+      if (u) {
+        const r = await fetch('/api/chats', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ action: 'unqueue', qid: u.dataset.unqueue }) });
+        const j = await r.json().catch(() => ({}));
+        if (!r.ok) return toast(j.error ?? 'Could not change it');
+        if (u.dataset.edit) { const t = $('msg') as HTMLTextAreaElement; t.value = j.message + (t.value ? '\n\n' + t.value : ''); grow(); t.focus(); }
+        else toast('Removed from the queue');
+        await loadList(); renderThread();
+        return;
+      }
+      const card = el.closest('[data-card]') as HTMLElement | null;
+      if (card) {
+        const k = card.dataset.card!;
+        if (!minimized.delete(k)) minimized.add(k);
+        try { localStorage.setItem(MIN_KEY, JSON.stringify([...minimized])); } catch {}
+        renderThread();
+        return;
+      }
+      const zoomBtn = el.closest('[data-zoom]') as HTMLElement | null;
+      if (zoomBtn) { openPageViewer(zoomBtn.dataset.zoom!); return; }
+      const fold = el.closest('[data-fold]') as HTMLElement | null;
+      if (fold) { const k = fold.dataset.fold!; if (!foldOpen.delete(k)) foldOpen.add(k); renderThread(); return; }
+      const c = el.closest('[data-copy], [data-copy-code]') as HTMLElement | null;
+      if (c) {
+        const text = c.dataset.copy != null ? messages[Number(c.dataset.copy)]?.text ?? '' : c.nextElementSibling?.textContent ?? '';
+        try { await navigator.clipboard.writeText(text); }
+        catch { // no clipboard API over plain http (e.g. a phone on Tailscale)
+          const ta = Object.assign(document.createElement('textarea'), { value: text });
+          document.body.append(ta); ta.select(); document.execCommand('copy'); ta.remove();
+        }
+        toast('Copied');
+        return;
+      }
+      // A tap on an older reply shows or hides its meta line. Links, buttons and text selections keep their own behaviour.
+      const reply = el.closest('[data-reply]') as HTMLElement | null;
+      if (reply && !el.closest('a, button, summary') && !getSelection()?.toString()) {
+        const k = `${current}:${reply.dataset.reply}`;
+        if (!metaOpen.delete(k)) metaOpen.add(k);
+        renderThread();
+        return;
+      }
+      if (el.closest('#steps')) {
+        stepsOpen = !stepsOpen;
+        $('step-list').classList.toggle('hidden', !stepsOpen);
+        $('last-step').classList.toggle('hidden', stepsOpen);
+        $('steps').setAttribute('aria-expanded', String(stepsOpen));
+      }
+    });
+
+    // Side question panel. The side chat is made on the first send (opening and closing leaves nothing behind),
+    // reused while it's open in the list of this chat's side chats, and archived by New.
+    let sideId: string | null = null, sideMsgs: Msg[] = [], sideStream = '';
+    const sideOpen = () => !$('sidepanel').classList.contains('hidden');
+    function renderSide() {
+      const run = !!sideId && busy.replying.includes(sideId);
+      const parts = sideMsgs.map((m) => m.role === 'user'
+        ? `<div class="flex justify-end"><div class="max-w-[85%] whitespace-pre-wrap rounded-[20px] bg-amber-100 px-3.5 py-2.5 text-sm dark:bg-amber-950">${esc(m.text)}</div></div>`
+        : m.role === 'error' ? `<div class="rounded-lg bg-red-100 px-3 py-2 text-sm text-red-800 dark:bg-red-950 dark:text-red-200">${esc(m.text)}</div>`
+        : m.role === 'note' ? `<div class="text-center text-xs text-stone-500">${esc(m.text)}</div>`
+        : `<div class="md px-1 text-sm">${m.html ?? esc(m.text)}</div>`);
+      if (run) parts.push(`<div class="px-1 text-sm"><div class="whitespace-pre-wrap">${esc(sideStream)}</div><span class="animate-pulse text-stone-500">${sideStream ? 'Working' : `${AGENT} is thinking`}</span></div>`);
+      $('side-thread').innerHTML = parts.join('') || `<p class="text-sm text-stone-500">Ask anything about this chat. The answer stays here; the main chat doesn't change.</p>`;
+      $('side-thread').scrollTop = $('side-thread').scrollHeight;
+      const main = chats.find((c) => c.id === current);
+      // A fork re-reads the main chat's whole history: say what that costs when its cache has gone cold.
+      $('side-note').textContent = !sideId && isCold(main) ? `The main chat's cache expired, so the first answer re-reads about ${Math.round((lastCtx() ?? 0) / 1000)}K tokens at full price.` : '';
+      $('side-detach').classList.toggle('hidden', !sideId); $('side-fresh').classList.toggle('hidden', !sideId);
+      ($('side-send') as HTMLButtonElement).disabled = run;
+    }
+    async function loadSide() {
+      sideMsgs = sideId ? ((await fetch(`/api/chats/${sideId}`).then((r) => (r.ok ? r.json() : { messages: [] })))).messages : [];
+      renderSide();
+    }
+    function openSide() {
+      sideId = chats.find((c) => c.sideOf === current && !c.archived)?.id ?? null; sideStream = '';
+      $('sidepanel').classList.replace('hidden', 'flex');
+      loadSide(); ($('side-msg') as HTMLTextAreaElement).focus();
+    }
+    function closeSide() { $('sidepanel').classList.replace('flex', 'hidden'); sideId = null; sideMsgs = []; }
+    $('side-chat').onclick = openSide;
+    $('side-close').onclick = closeSide;
+    $('side-fresh').onclick = async () => { if (sideId) await archiveChats([sideId], true); sideId = null; sideMsgs = []; renderSide(); };
+    $('side-detach').onclick = async () => {
+      const id = sideId;
+      if (!id || !(await postJson('/api/chats', { action: 'detach', id }))) return;
+      await loadList(); open(id);
+    };
+    async function sendSide() {
+      const t = $('side-msg') as HTMLTextAreaElement, text = t.value.trim();
+      if (!text || !current) return;
+      if (!sideId) {
+        const r = await fetch('/api/chats', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ action: 'side', id: current }) });
+        const j = await r.json().catch(() => ({}));
+        if (!r.ok) return toast(j.error ?? 'Could not start a side chat');
+        sideId = j.chat.id as string;
+      }
+      sideStream = '';
+      const r = await fetch('/api/chats', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ action: 'send', id: sideId, message: text }) });
+      const j = await r.json().catch(() => ({}));
+      if (!r.ok) return toast(j.error ?? `Error ${r.status}`);
+      if (j.queued) toast('Queued: it runs as soon as there’s room');
+      t.value = '';
+      await loadList(); await loadSide();
+    }
+    ($('side-form') as HTMLFormElement).onsubmit = (e) => { e.preventDefault(); sendSide(); };
+    $('side-msg').addEventListener('keydown', (e) => {
+      const k = e as KeyboardEvent;
+      if (k.key === 'Enter' && !k.shiftKey && !k.isComposing && !matchMedia('(pointer: coarse)').matches) { k.preventDefault(); sendSide(); }
+      if (k.key === 'Escape') closeSide();
+    });
+
+    // Live: streamed text for this chat, and a reload when a run starts or ends.
+    // Don't redraw while a dropdown is open: on phones that closes the picker (and scrolls the page).
+    const es = onChange(async () => {
+      if (document.activeElement instanceof HTMLSelectElement) return;
+      await loadList(); await loadChat();
+      if (sideOpen()) await loadSide();
+    });
+    es.addEventListener('chat', (e) => {
+      const d = JSON.parse((e as MessageEvent).data);
+      if (sideId && d.chatId === sideId) { if (d.delta) { sideStream += d.delta; renderSide(); } return; }
+      if (d.chatId !== current) return;
+      const stick = nearBottom();
+      if (d.delta) streamText += d.delta;
+      if (d.line) streamLines.push(d.line);
+      if (!document.getElementById('live')) return renderThread();
+      $('stream').textContent = streamText;
+      $('step-count').textContent = `· ${streamLines.length} step${streamLines.length === 1 ? '' : 's'}`;
+      $('last-step').textContent = streamLines[streamLines.length - 1] ?? '';
+      if (d.line) $('step-list').insertAdjacentHTML('beforeend', `<div class="truncate">${esc(d.line)}</div>`);
+      if (stick) toBottom();
+    });
+    setInterval(() => {
+      const el = document.getElementById('elapsed');
+      if (el?.dataset.start) el.textContent = '· ' + span(Date.now() - new Date(el.dataset.start).getTime());
+    }, 1000);
+
+    // A page's `koji.send(text)` (helper added by app/src/pages/pages/[slug].ts) puts the answer in the composer; you
+    // press Send. Inline, only a card's own frame counts. Opened full, it arrives here as #draft= on a new chat.
+    function draft(text: string) {
+      const t = $('msg') as HTMLTextAreaElement;
+      t.value = text.slice(0, 4000); grow(); renderBusy(); t.focus();
+      toast('Answer is in the box: press Send');
+    }
+    // Inline cards grow to fit their page (up to most of the screen), so a poll's button isn't cut off.
+    addEventListener('message', (e) => {
+      const f = [...$('thread').querySelectorAll('iframe')].find((x) => x.contentWindow === e.source);
+      if (!f) return;
+      if (e.data?.koji === 'height' && typeof e.data.h === 'number') f.style.height = Math.min(Math.max(e.data.h, 160), innerHeight * 0.8) + 'px';
+      if (e.data?.koji === 'send' && typeof e.data.text === 'string') draft(e.data.text);
+    });
+    const hash = location.hash.length > 1 ? location.hash : sessionStorage.getItem('koji-hash') ?? '';
+    if (hash.startsWith('#draft=')) {
+      sessionStorage.removeItem('koji-hash');
+      history.replaceState(null, '', location.pathname + location.search);
+      if (!current) composingNew = true;
+      setTimeout(() => draft(decodeURIComponent(hash.slice(7))));
+    }
+
+    renderView();
+    loadList().then(() => loadChat(true));
+  </script>
+</Layout>

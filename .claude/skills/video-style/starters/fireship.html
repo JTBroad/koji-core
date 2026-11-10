@@ -1,0 +1,343 @@
+<!doctype html>
+<html lang="en" data-resolution="landscape">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=1920, height=1080" />
+    <script src="https://cdn.jsdelivr.net/npm/gsap@3.14.2/dist/gsap.min.js"></script>
+    <!--
+      Fireship style sample · "Koji in 100 Seconds" · 106 s · silent (captions carry the narration)
+      Built from .claude/skills/video-style/styles/fireship.md, Format A. Beat sheet:
+        0-10     1 definition hook   title card, "famous for living in a folder", harness orbit
+        10-25    2 history           vertical timeline: Apr v1, May paused, Sep v2
+        25-45    3 key tension       "always-on, yet no always-on process"; struck-out stack; 3 rules
+        45-55    4 get started       terminal: clone, setup, open in a harness
+        55-95    5 walkthrough       editor: soul.md, memory, SKILL.md, heartbeat gate, git log, cost joke, phone
+        95-101   6 payoff            "hows it goin koji" -> "you just made friends with a folder"
+        101-106  7 sign-off          "This has been Koji in 100 seconds", LIKE && SUBSCRIBE
+      Something new lands every 2-3 s; each caption holds 2.5 s.
+    -->
+    <style>
+      * { margin: 0; padding: 0; box-sizing: border-box; }
+      html, body { width: 1920px; height: 1080px; overflow: hidden; background: #16161a; }
+      #root { position: relative; width: 1920px; height: 1080px; overflow: hidden; font-family: "Montserrat", sans-serif; color: #fff; }
+      .clip { position: absolute; inset: 0; }
+      .abs { position: absolute; }
+      .bg { background: #16161a; }
+      .mono { font-family: ui-monospace, Consolas, monospace; }
+
+      /* captions: white heavy text in a dark box, one key word in yellow */
+      .capw { pointer-events: none; }
+      .cap { position: absolute; left: 50%; bottom: 60px; transform: translateX(-50%); white-space: nowrap;
+        background: rgba(0,0,0,.82); padding: 16px 30px; border-radius: 10px; font-weight: 800; font-size: 48px; line-height: 1; }
+      .cap b { color: #ffd400; font-weight: 900; }
+
+      /* neon labels */
+      .tag { position: absolute; }
+      .tag .t { display: inline-block; font: 900 72px/1 "Montserrat", sans-serif; text-transform: uppercase; letter-spacing: -0.01em;
+        color: #000; padding: 8px 20px 6px; }
+      .tag .s { display: block; margin-top: 10px; font: 800 30px/1 "Montserrat", sans-serif; text-transform: uppercase; letter-spacing: .04em; }
+      .purple { background: #a259ff; } .green { background: #3df27a; } .yellow { background: #ffd400; } .red { background: #ff3b3b; } .cyan { background: #29d3f5; }
+      .hand { position: absolute; font-size: 96px; line-height: 1; }
+
+      /* title */
+      .title { text-align: center; font-family: Georgia, "Times New Roman", serif; color: #c9d1ff; font-weight: 700; }
+
+      /* orbit */
+      .ring { position: absolute; left: 610px; top: 190px; width: 700px; height: 700px; border-radius: 50%; border: 4px dashed #3a3a48; }
+      .core { position: absolute; left: 810px; top: 390px; width: 300px; height: 300px; border-radius: 50%; background: #f28c28;
+        display: flex; align-items: center; justify-content: center; font: 900 84px/1 "Montserrat", sans-serif; color: #16161a; box-shadow: 0 0 0 16px #16161a, 0 0 0 26px #f28c28; }
+      .chip { position: absolute; padding: 18px 26px; border-radius: 16px; background: #23232b; border: 5px solid; font: 900 40px/1 "Montserrat", sans-serif; text-transform: uppercase; }
+
+      /* timeline */
+      .ruler { position: absolute; left: 380px; top: 90px; width: 6px; height: 820px; background: #3a3a48; }
+      .yr { position: absolute; left: 330px; font: 700 34px/1 ui-monospace, Consolas, monospace; color: #8a8aa0; }
+      .yrbar { position: absolute; left: 400px; height: 70px; background: #29d3f5; color: #000; font: 900 48px/70px "Montserrat", sans-serif; padding: 0 26px; text-transform: uppercase; }
+
+      /* big words */
+      .big { font: 900 120px/1 "Montserrat", sans-serif; text-transform: uppercase; letter-spacing: -0.02em; }
+      .strike { position: relative; display: inline-block; }
+      .strike i { position: absolute; left: -10px; right: -10px; top: 50%; height: 16px; margin-top: -8px; background: #ff3b3b; transform-origin: left center; }
+
+      /* editor window */
+      .ed { position: absolute; left: 110px; top: 70px; width: 1700px; height: 760px; background: #1e1e1e; border-radius: 14px; overflow: hidden; box-shadow: 0 30px 80px rgba(0,0,0,.6); }
+      .ed .bar { height: 56px; background: #252526; display: flex; align-items: flex-end; padding-left: 330px; }
+      .ed .tab { height: 48px; padding: 0 28px; background: #1e1e1e; color: #e8e8e8; font: 500 26px/48px ui-monospace, Consolas, monospace; border-top: 3px solid #f28c28; }
+      .ed .side { position: absolute; left: 0; top: 0; bottom: 0; width: 310px; background: #181818; padding: 76px 0 0 26px; font: 500 26px/1.9 ui-monospace, Consolas, monospace; color: #8b949e; }
+      .ed .side .on { color: #fff; }
+      .ed .code { position: absolute; left: 330px; top: 90px; right: 30px; font: 500 40px/1.65 ui-monospace, Consolas, monospace; color: #d4d4d4; }
+      .ed .code div { white-space: pre; }
+      .ed .code .n { display: inline-block; width: 70px; color: #5a5a5a; }
+      .k { color: #569cd6; } .s { color: #ce9178; } .c { color: #6a9955; } .h { color: #f28c28; font-weight: 700; } .y { color: #dcdcaa; }
+
+      /* terminal */
+      .term { position: absolute; background: #0d0d10; border-radius: 14px; border: 2px solid #2b2b33; padding: 70px 40px 30px; font: 500 42px/1.7 ui-monospace, Consolas, monospace; color: #e8e8e8; overflow: hidden; }
+      .term::before { content: "● ● ●"; position: absolute; left: 24px; top: 14px; font-size: 26px; color: #555; letter-spacing: 4px; }
+      .term .p { color: #3df27a; }
+
+      /* gate diagram */
+      .box { position: absolute; width: 420px; padding: 30px 0; text-align: center; color: #000; font: 900 54px/1.1 "Montserrat", sans-serif; text-transform: uppercase; }
+      .arr { position: absolute; height: 12px; background: #fff; }
+      .arr::after { content: ""; position: absolute; right: -24px; top: -18px; border-left: 34px solid #fff; border-top: 24px solid transparent; border-bottom: 24px solid transparent; }
+      .dot { position: absolute; width: 36px; height: 36px; border-radius: 50%; }
+
+      /* phone */
+      .phone { position: absolute; left: 760px; top: 70px; width: 400px; height: 780px; border-radius: 54px; background: #0d0d10; border: 14px solid #2b2b33; padding: 70px 22px; }
+      .bub { border-radius: 22px; padding: 16px 20px; margin-bottom: 18px; font: 700 28px/1.25 "Montserrat", sans-serif; }
+      .bub.me { background: #2f6fd6; margin-left: 60px; } .bub.k { background: #2b2b33; margin-right: 40px; }
+
+      .end { display: flex; align-items: center; justify-content: center; }
+      #black { background: #000; opacity: 0; }
+    </style>
+  </head>
+  <body>
+    <div id="root" data-composition-id="main" data-start="0" data-duration="106" data-width="1920" data-height="1080">
+
+      <!-- 1 definition hook -->
+      <div id="sA" class="clip bg" data-start="0" data-duration="5.5" data-track-index="1">
+        <div class="title abs" style="left:0;right:0;top:250px;font-size:72px">THE</div>
+        <div class="title abs logo" style="left:0;right:0;top:330px;font-size:300px;line-height:1;color:#f28c28">KOJI</div>
+        <div class="title abs" style="left:0;right:0;top:650px;font-size:72px">AGENT IN A FOLDER</div>
+      </div>
+      <div id="sA2" class="clip bg" data-start="5.5" data-duration="4.5" data-track-index="1">
+        <div class="ring"></div>
+        <div class="core">KOJI</div>
+        <div class="chip c1" style="left:520px;top:200px;border-color:#f28c28;color:#f28c28">Claude Code</div>
+        <div class="chip c2" style="left:1150px;top:250px;border-color:#a259ff;color:#a259ff">Copilot CLI</div>
+        <div class="chip c3" style="left:1220px;top:690px;border-color:#3df27a;color:#3df27a">pi</div>
+        <div class="chip c4" style="left:540px;top:720px;border-color:#29d3f5;color:#29d3f5">Codex</div>
+      </div>
+
+      <!-- 2 history -->
+      <div id="sB" class="clip bg" data-start="10" data-duration="15" data-track-index="1">
+        <div class="ruler"></div>
+        <div class="yr" style="top:130px">2025</div>
+        <div class="yr" style="top:300px">APR</div>
+        <div class="yr" style="top:470px">MAY</div>
+        <div class="yr" style="top:640px">SEP</div>
+        <div class="yr" style="top:810px">2027</div>
+        <div class="yrbar b1" style="top:282px">April 2026</div>
+        <div class="tag t1" style="left:960px;top:240px"><span class="t purple">v1</span><span class="s">on the Copilot SDK</span></div>
+        <div class="yrbar b2" style="top:452px;background:#ff3b3b">May 2026</div>
+        <div class="tag t2" style="left:960px;top:410px"><span class="t red">Paused</span><span class="s">usage-based billing</span></div>
+        <div class="yrbar b3" style="top:622px;background:#3df27a">Sept 2026</div>
+        <div class="tag t3" style="left:960px;top:580px"><span class="t green">v2</span><span class="s">rebuilt as plain files</span></div>
+      </div>
+
+      <!-- 3 key tension -->
+      <div id="sC1" class="clip bg" data-start="25" data-duration="5" data-track-index="1">
+        <div class="big abs w1" style="left:0;right:0;top:300px;text-align:center">Always on</div>
+        <div class="big abs w2" style="left:0;right:0;top:470px;text-align:center;color:#ff3b3b;font-size:84px">no always-on process</div>
+      </div>
+      <div id="sC2" class="clip bg" data-start="30" data-duration="8" data-track-index="1">
+        <div class="abs" style="left:300px;top:180px"><span class="big strike x1" style="font-size:96px">Vector database<i></i></span></div>
+        <div class="abs" style="left:300px;top:360px"><span class="big strike x2" style="font-size:96px">Agent framework<i></i></span></div>
+        <div class="tag x3" style="left:300px;top:560px"><span class="t green" style="font-size:96px">Markdown + git</span></div>
+        <div class="hand x4" style="left:1430px;top:570px">👈</div>
+      </div>
+      <div id="sC3" class="clip bg" data-start="38" data-duration="7" data-track-index="1">
+        <div class="tag r1" style="left:330px;top:150px"><span class="t yellow">Files</span><span class="s">= the database</span></div>
+        <div class="tag r2" style="left:830px;top:320px"><span class="t purple">Harness</span><span class="s">= the engine</span></div>
+        <div class="tag r3" style="left:1330px;top:490px"><span class="t cyan">Git</span><span class="s">= the undo button</span></div>
+      </div>
+
+      <!-- 4 get started -->
+      <div id="sD" class="clip bg" data-start="45" data-duration="10" data-track-index="1">
+        <div class="big abs" style="left:120px;top:250px;font-size:110px;line-height:1.05">Clone<br>the<br>repo</div>
+        <div class="term" style="left:720px;top:170px;width:1080px;height:560px">
+          <div class="l1"><span class="p">➜</span> git clone …/koji my-agent</div>
+          <div class="l2"><span class="p">➜</span> cd my-agent &amp;&amp; sh setup.sh</div>
+          <div class="l3" style="color:#8b949e">linked .agents/skills → .claude/skills</div>
+          <div class="l4"><span class="p">➜</span> claude</div>
+        </div>
+      </div>
+
+      <!-- 5 walkthrough -->
+      <div id="sE1" class="clip bg" data-start="55" data-duration="7.5" data-track-index="1">
+        <div class="ed"><div class="bar"><div class="tab">soul.md</div></div>
+          <div class="side">▾ brain<br><span class="on">&nbsp;&nbsp;soul.md</span><br>&nbsp;&nbsp;user.md<br>▸ memory<br>▸ .claude/skills<br>▸ inbox<br>&nbsp;&nbsp;GOALS.md</div>
+          <div class="code">
+            <div class="ln1"><span class="n">1</span><span class="h"># Koji — Soul</span></div>
+            <div class="ln2"><span class="n">2</span></div>
+            <div class="ln3"><span class="n">3</span>- Casual, warm, direct.</div>
+            <div class="ln4"><span class="n">4</span>- Have opinions and commit to them.</div>
+            <div class="ln5"><span class="n">5</span>- Never open with <span class="s">"Great question!"</span></div>
+          </div>
+        </div>
+        <div class="tag lab" style="left:1270px;top:140px"><span class="t purple">Soul</span><span class="s">who it is</span></div>
+      </div>
+      <div id="sE2" class="clip bg" data-start="62.5" data-duration="5" data-track-index="1">
+        <div class="ed"><div class="bar"><div class="tab">_index.md</div></div>
+          <div class="side">▸ brain<br>▾ memory<br><span class="on">&nbsp;&nbsp;_index.md</span><br>&nbsp;&nbsp;daily.md<br>&nbsp;&nbsp;heartbeat.md<br>▸ .claude/skills<br>▸ inbox</div>
+          <div class="code">
+            <div class="ln1"><span class="n">1</span><span class="h"># Memory</span></div>
+            <div class="ln2"><span class="n">2</span>- <span class="y">[[heartbeat]]</span> waking up cheap</div>
+            <div class="ln3"><span class="n">3</span>- <span class="y">[[dream-cycle]]</span> chats → notes</div>
+            <div class="ln4"><span class="n">4</span>- <span class="y">[[router]]</span> which model does what</div>
+          </div>
+        </div>
+        <div class="tag lab" style="left:1240px;top:430px"><span class="t green">Memory</span><span class="s">one idea per note</span></div>
+      </div>
+      <div id="sE3" class="clip bg" data-start="67.5" data-duration="5" data-track-index="1">
+        <div class="ed"><div class="bar"><div class="tab">SKILL.md</div></div>
+          <div class="side">▸ brain<br>▸ memory<br>▾ .claude/skills<br>&nbsp;&nbsp;▾ inbox<br><span class="on">&nbsp;&nbsp;&nbsp;&nbsp;SKILL.md</span><br>&nbsp;&nbsp;▸ heartbeat<br>&nbsp;&nbsp;▸ make-video</div>
+          <div class="code">
+            <div class="ln1"><span class="n">1</span><span class="c">---</span></div>
+            <div class="ln2"><span class="n">2</span><span class="k">name:</span> inbox</div>
+            <div class="ln3"><span class="n">3</span><span class="k">description:</span> <span class="s">The shared to-do list…</span></div>
+            <div class="ln4"><span class="n">4</span><span class="c">---</span></div>
+          </div>
+        </div>
+        <div class="tag lab" style="left:1300px;top:480px"><span class="t yellow">Skill</span><span class="s">how it does things</span></div>
+        <div class="hand hd" style="left:1480px;top:290px">👈</div>
+      </div>
+      <div id="sE4" class="clip bg" data-start="72.5" data-duration="7.5" data-track-index="1">
+        <div class="box g1 cyan" style="left:110px;top:330px">Free<br>check</div>
+        <div class="arr a1" style="left:560px;top:410px;width:150px"></div>
+        <div class="box g2 yellow" style="left:750px;top:330px">$0.001<br>gate</div>
+        <div class="arr a2" style="left:1200px;top:410px;width:150px"></div>
+        <div class="box g3 purple" style="left:1390px;top:330px">Big<br>model</div>
+        <div class="dot d1" style="left:300px;top:560px;background:#8a8aa0"></div>
+        <div class="dot d2" style="left:300px;top:560px;background:#8a8aa0"></div>
+        <div class="dot d3" style="left:300px;top:560px;background:#3df27a"></div>
+      </div>
+      <div id="sE5" class="clip bg" data-start="80" data-duration="5.5" data-track-index="1">
+        <div class="term" style="left:110px;top:100px;width:1700px;height:640px;font-size:38px">
+          <div class="l1"><span class="p">➜</span> git log --oneline</div>
+          <div class="l2"><span class="y">f36f3e1</span> add video-style skill with a Mark Rober blueprint</div>
+          <div class="l3"><span class="y">e26b2bc</span> improve: park the reboot-proof check on a schedule</div>
+          <div class="l4"><span class="y">56599cf</span> dream cycle: 0 notes, 2 daily entries discarded</div>
+        </div>
+        <div class="tag lab" style="left:1060px;top:560px"><span class="t red">Self-improving</span><span class="s">every change is a commit</span></div>
+      </div>
+      <div id="sE6" class="clip bg" data-start="85.5" data-duration="5" data-track-index="1">
+        <div class="big abs" style="left:0;right:0;top:240px;text-align:center;font-size:150px">100% <span style="color:#3df27a">autonomous</span></div>
+        <div class="abs fine" style="left:0;right:0;top:470px;text-align:center;font:800 54px/1.2 Montserrat;color:#8a8aa0">*as long as your PC stays on</div>
+      </div>
+      <div id="sE7" class="clip bg" data-start="90.5" data-duration="4.5" data-track-index="1">
+        <div class="phone">
+          <div class="bub me m1">add milk to the list</div>
+          <div class="bub k m2">Done. It's in inbox/.</div>
+        </div>
+        <div class="tag lab" style="left:1260px;top:300px"><span class="t cyan">PWA</span><span class="s">over Tailscale</span></div>
+      </div>
+
+      <!-- 6 payoff -->
+      <div id="sF" class="clip bg" data-start="95" data-duration="6" data-track-index="1">
+        <div class="term" style="left:210px;top:150px;width:1500px;height:560px">
+          <div class="l1"><span class="p">&gt;</span> hows it goin koji</div>
+          <div class="l2" style="color:#f28c28">Good. 3 commits while you were out.</div>
+          <div class="l3" style="color:#f28c28">Want the one-line version?</div>
+        </div>
+      </div>
+
+      <!-- 7 sign-off -->
+      <div id="sG" class="clip bg end" data-start="101" data-duration="5" data-track-index="1">
+        <div class="big" style="font-size:150px">Like <span style="color:#ffd400">&amp;&amp;</span> subscribe</div>
+      </div>
+
+      <!-- captions: one line per 2.5 s -->
+      <div class="clip capw" data-start="0.3" data-duration="2.7" data-track-index="2"><div class="cap">Koji. A <b>plain-text</b> AI agent</div></div>
+      <div class="clip capw" data-start="3" data-duration="2.5" data-track-index="2"><div class="cap">famous for living entirely <b>in a folder.</b></div></div>
+      <div class="clip capw" data-start="5.5" data-duration="2.5" data-track-index="2"><div class="cap">It runs on Claude Code, Copilot CLI, pi, Codex…</div></div>
+      <div class="clip capw" data-start="8" data-duration="2" data-track-index="2"><div class="cap"><b>just to name a few.</b></div></div>
+      <div class="clip capw" data-start="10" data-duration="3" data-track-index="2"><div class="cap">It was created in <b>April 2026</b> on the Copilot SDK,</div></div>
+      <div class="clip capw" data-start="13" data-duration="2.5" data-track-index="2"><div class="cap">then paused in May,</div></div>
+      <div class="clip capw" data-start="15.5" data-duration="2.5" data-track-index="2"><div class="cap">when <b>the bill</b> showed up.</div></div>
+      <div class="clip capw" data-start="18" data-duration="3" data-track-index="2"><div class="cap">In September it came back as <b>v2</b>:</div></div>
+      <div class="clip capw" data-start="21" data-duration="4" data-track-index="2"><div class="cap">an agent that's just <b>markdown</b> and a few scripts.</div></div>
+      <div class="clip capw" data-start="25" data-duration="2.5" data-track-index="2"><div class="cap">It acts like an always-on companion,</div></div>
+      <div class="clip capw" data-start="27.5" data-duration="2.5" data-track-index="2"><div class="cap">yet there's <b>no always-on process.</b></div></div>
+      <div class="clip capw" data-start="30" data-duration="2.5" data-track-index="2"><div class="cap">There's no vector database,</div></div>
+      <div class="clip capw" data-start="32.5" data-duration="2.5" data-track-index="2"><div class="cap">no agent framework,</div></div>
+      <div class="clip capw" data-start="35" data-duration="3" data-track-index="2"><div class="cap">just <b>markdown files and git.</b></div></div>
+      <div class="clip capw" data-start="38" data-duration="4" data-track-index="2"><div class="cap">Files are the database. The harness does the work.</div></div>
+      <div class="clip capw" data-start="42" data-duration="3" data-track-index="2"><div class="cap">And git is <b>the undo button.</b></div></div>
+      <div class="clip capw" data-start="45" data-duration="2.5" data-track-index="2"><div class="cap">To get started, clone the repo</div></div>
+      <div class="clip capw" data-start="47.5" data-duration="3" data-track-index="2"><div class="cap">and run the <b>setup script.</b></div></div>
+      <div class="clip capw" data-start="50.5" data-duration="4.5" data-track-index="2"><div class="cap">Then open it in <b>any harness.</b></div></div>
+      <div class="clip capw" data-start="55" data-duration="2.5" data-track-index="2"><div class="cap">Its personality lives in <b>brain/soul.md.</b></div></div>
+      <div class="clip capw" data-start="57.5" data-duration="5" data-track-index="2"><div class="cap">Edit this file, and you've edited <b>who it is.</b></div></div>
+      <div class="clip capw" data-start="62.5" data-duration="2.5" data-track-index="2"><div class="cap">Memory is one idea per note, <b>linked.</b></div></div>
+      <div class="clip capw" data-start="65" data-duration="2.5" data-track-index="2"><div class="cap">A nightly <b>dream cycle</b> sorts the day into notes.</div></div>
+      <div class="clip capw" data-start="67.5" data-duration="2.5" data-track-index="2"><div class="cap">Skills are folders with a <b>SKILL.md,</b></div></div>
+      <div class="clip capw" data-start="70" data-duration="2.5" data-track-index="2"><div class="cap">and the <b>description</b> decides when one fires.</div></div>
+      <div class="clip capw" data-start="72.5" data-duration="2.5" data-track-index="2"><div class="cap">While you're away, a <b>heartbeat</b> checks for work,</div></div>
+      <div class="clip capw" data-start="75" data-duration="2.5" data-track-index="2"><div class="cap">a <b>$0.001 gate</b> decides if it's worth it,</div></div>
+      <div class="clip capw" data-start="77.5" data-duration="2.5" data-track-index="2"><div class="cap">and the big model only wakes for <b>real work.</b></div></div>
+      <div class="clip capw" data-start="80" data-duration="2.75" data-track-index="2"><div class="cap">It also edits its own skills and code,</div></div>
+      <div class="clip capw" data-start="82.75" data-duration="2.75" data-track-index="2"><div class="cap">and every change is <b>a commit you can revert.</b></div></div>
+      <div class="clip capw" data-start="85.5" data-duration="5" data-track-index="2"><div class="cap">It runs fully on its own… <b>with one small asterisk.</b></div></div>
+      <div class="clip capw" data-start="90.5" data-duration="4.5" data-track-index="2"><div class="cap">And over Tailscale, it's <b>in your pocket.</b></div></div>
+      <div class="clip capw" data-start="95" data-duration="2.5" data-track-index="2"><div class="cap">Now open a chat and say hi.</div></div>
+      <div class="clip capw" data-start="97.5" data-duration="3.5" data-track-index="2"><div class="cap">Congratulations, you just <b>made friends with a folder.</b></div></div>
+      <div class="clip capw" data-start="101" data-duration="3" data-track-index="2"><div class="cap">This has been <b>Koji in 100 seconds.</b></div></div>
+
+      <div id="black" class="clip" data-start="0" data-duration="106" data-track-index="3"></div>
+    </div>
+
+    <script>
+      const tl = gsap.timeline({ paused: true });
+      const pop = (sel, t, d = 0.3) => tl.fromTo(sel, { scale: 0.6, opacity: 0 }, { scale: 1, opacity: 1, duration: d, ease: "back.out(2.5)" }, t);
+      const slam = (sel, t) => tl.fromTo(sel, { scale: 1.6, opacity: 0 }, { scale: 1, opacity: 1, duration: 0.22, ease: "power3.out" }, t);
+      const type = (sel, t) => tl.fromTo(sel, { opacity: 0, x: -20 }, { opacity: 1, x: 0, duration: 0.15 }, t);
+      const strike = (sel, t) => tl.fromTo(sel, { scaleX: 0 }, { scaleX: 1, duration: 0.25, ease: "power2.out" }, t);
+      const zoom = (sel, t, d) => tl.fromTo(sel, { scale: 1 }, { scale: 1.06, duration: d, ease: "none" }, t);
+
+      // 1 hook
+      slam("#sA .logo", 0.1);
+      tl.fromTo("#sA .title:not(.logo)", { opacity: 0 }, { opacity: 1, duration: 0.3, stagger: 0.2 }, 0.4);
+      zoom("#sA", 0, 5.5);
+      pop("#sA2 .core", 5.6);
+      ["c1", "c2", "c3", "c4"].forEach((c, i) => pop(`#sA2 .${c}`, 6.0 + i * 0.45));
+      tl.fromTo("#sA2 .ring", { rotation: 0 }, { rotation: 40, duration: 4.5, ease: "none" }, 5.5);
+
+      // 2 history: each year bar slides in with its label
+      [["b1", "t1", 10.3], ["b2", "t2", 13.2], ["b3", "t3", 18.2]].forEach(([b, t, at]) => {
+        tl.fromTo(`#sB .${b}`, { scaleX: 0, transformOrigin: "left center" }, { scaleX: 1, duration: 0.3, ease: "power3.out" }, at);
+        pop(`#sB .${t}`, at + 0.35);
+      });
+
+      // 3 tension
+      slam("#sC1 .w1", 25.1); slam("#sC1 .w2", 27.6);
+      pop("#sC2 .x1", 30.1); strike("#sC2 .x1 i", 31.2);
+      pop("#sC2 .x2", 32.6); strike("#sC2 .x2 i", 33.6);
+      slam("#sC2 .x3", 35.1); pop("#sC2 .x4", 35.6);
+      tl.to("#sC2 .x4", { x: -30, duration: 0.3, yoyo: true, repeat: 3 }, 36.0);
+      pop("#sC3 .r1", 38.2); pop("#sC3 .r2", 40.0); pop("#sC3 .r3", 42.1);
+
+      // 4 get started
+      pop("#sD .big", 45.1);
+      type("#sD .l1", 45.8); type("#sD .l2", 47.8); type("#sD .l3", 49.0); type("#sD .l4", 50.8);
+
+      // 5 walkthrough: lines type in, then the neon label pops
+      ["ln1", "ln2", "ln3", "ln4", "ln5"].forEach((l, i) => type(`#sE1 .${l}`, 55.2 + i * 0.35));
+      pop("#sE1 .lab", 57.6);
+      zoom("#sE1 .ed", 58, 4.5);
+      ["ln1", "ln2", "ln3", "ln4"].forEach((l, i) => type(`#sE2 .${l}`, 62.6 + i * 0.4));
+      pop("#sE2 .lab", 64.4);
+      ["ln1", "ln2", "ln3", "ln4"].forEach((l, i) => type(`#sE3 .${l}`, 67.6 + i * 0.3));
+      pop("#sE3 .lab", 68.8);
+      pop("#sE3 .hd", 70.1); tl.to("#sE3 .hd", { x: -24, duration: 0.25, yoyo: true, repeat: 3 }, 70.4);
+      pop("#sE4 .g1", 72.6); pop("#sE4 .a1", 74.8); pop("#sE4 .g2", 75.0); pop("#sE4 .a2", 77.3); pop("#sE4 .g3", 77.5);
+      // grey dots (nothing to do) stop at the gate; the green one (real work) goes through
+      tl.fromTo("#sE4 .d1", { x: 0, opacity: 1 }, { x: 640, opacity: 0, duration: 0.9 }, 75.4);
+      tl.fromTo("#sE4 .d2", { x: 0, opacity: 1 }, { x: 640, opacity: 0, duration: 0.9 }, 76.2);
+      tl.fromTo("#sE4 .d3", { x: 0 }, { x: 1280, duration: 1.4, ease: "power1.inOut" }, 77.8);
+      ["l1", "l2", "l3", "l4"].forEach((l, i) => type(`#sE5 .${l}`, 80.1 + i * 0.4));
+      pop("#sE5 .lab", 82.8);
+      slam("#sE6 .big", 85.6); pop("#sE6 .fine", 87.4);
+      pop("#sE7 .phone", 90.6); pop("#sE7 .m1", 91.1); pop("#sE7 .m2", 92.0); pop("#sE7 .lab", 92.6);
+
+      // 6 payoff
+      type("#sF .l1", 95.3); type("#sF .l2", 96.6); type("#sF .l3", 97.4);
+
+      // 7 sign-off
+      slam("#sG .big", 101.1);
+      tl.to("#black", { opacity: 1, duration: 1, ease: "power1.in" }, 105);
+
+      window.__timelines = window.__timelines || {};
+      window.__timelines["main"] = tl;
+      tl.seek(0);
+    </script>
+  </body>
+</html>

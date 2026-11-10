@@ -1,0 +1,569 @@
+import { EventEmitter } from 'node:events';
+import fs from 'node:fs';
+import path from 'node:path';
+import { spawn as crossSpawn } from 'cross-spawn';
+import { spawn, type ChildProcess } from 'node:child_process';
+import { KOJI_HOME, LOGS_DIR, ensureDir } from './paths';
+import { getControl, effortFor, type CycleJob } from './control';
+import { appendRun, lastRunEnded, monthSpendUsd, readRuns, type Job, type Run } from './runs';
+import { lastCommitTime, headHash, commitSubject, commitPaths } from './git';
+import { transcriptDirs } from './harnesses/claude';
+import { saveUsage, refreshUsage, limitResetFor, overBudget } from './usage';
+import { loadScanState, saveScanState, inboxHashes, scanCandidates, type ScanItem } from './scan';
+import os from 'node:os';
+import { named } from './identity';
+import { getChat, folderPreamble, sessionIdFor, clearPendingMove, appendMessage, archiveBytes, markSeen, sessionOf, withHandoff, forkSource } from './chats';
+import { listInbox, createItem, deleteItem, markedForDelete, sweepRepeats, sweepChatReports, stampChat, getItem, itemRunner } from './inbox';
+import { listQueue, unqueue } from './queue';
+import { sendDueReminders, dueScheduled, scheduledStarted } from './reminders';
+import { cleanWorkpads } from './workpads';
+import { autoUpdate } from './engineupdate';
+import { ADAPTERS, LIMIT_TEXT, unusable, spawnTarget, type HarnessId, type RunSpec } from './harnesses';
+import { loadHeartbeat, saveHeartbeat, scheduleNext, chainNext, MAX_PARALLEL, readyItems, buildDigest, gatePrompt, beatPrompt, parseGate, parseNext, isQuiet, GATE_SYSTEM } from './heartbeat';
+
+// The loop engine: runs one job at a time and a clock that starts cycles when they're due.
+// It lives in a single Node process; state that matters is written to files.
+
+const TICK_MS = 60 * 1000; // cheap: file and git checks only; models run only when something is due
+const RETRY_AFTER_FAIL_MS = 2 * 3600 * 1000; // a failed/stopped run waits this long before the clock retries
+const LIMIT_RETRY_AFTER_MS = 60_000; // a run stopped on a usage limit retries this long after the reset
+const COMMIT_PREFIX: Record<CycleJob, string> = { dream: 'dream cycle', improve: 'improve' };
+
+const PROMPTS: Record<Job, string> = {
+  dream:
+    'Run your dream cycle now, using the dream-cycle skill. This is an unattended run started by the Koji app: ' +
+    'do not ask questions; if something needs the user, add an inbox item. Commit as the skill describes.',
+  improve:
+    'Run your improvement cycle now, using the improvement-cycle skill. This is an unattended run started by the ' +
+    'Koji app: do not ask questions; if something needs the user, add an inbox item. Commit any change as the skill describes.',
+  scan: '', // built per run from the items to look at (see scanPrompt)
+  gate: '', // built per run from the app's digest (see heartbeat.ts)
+  beat: '',
+  chat: '', // the user's message
+  check: 'Reply with exactly: OK',
+};
+
+function scanPrompt(items: ScanItem[]): string {
+  const head = 'Run an inbox scan now, using the inbox-scan skill. This is an unattended run started by the Koji app: ' +
+    'do not ask questions in the chat; questions go in the item. Tag your update lines (koji). ' +
+    'Commit once at the end with a message starting "inbox scan:". ';
+  if (!items.length) return head + 'No specific changes were flagged: briefly review open items assigned to you and any recent (user) updates.';
+  return head + 'Look only at these items:\n' + items.map((i) => `- inbox/${i.slug}.md: ${i.reason}`).join('\n');
+}
+
+const short = (s: unknown, n: number) => {
+  const t = String(s ?? '').replace(/\s+/g, ' ').trim();
+  return t.length > n ? t.slice(0, n - 1) + '…' : t;
+};
+
+export interface Current {
+  run: Run;
+  log: string[];
+  child?: ChildProcess;
+  stopReason?: Run['result'] | null;
+}
+
+class Engine extends EventEmitter {
+  /** Every job running now, by run id. Chats may overlap each other and one cycle (up to `maxChats` chats); cycles run one at a time. */
+  active = new Map<string, Current>();
+  private timer: NodeJS.Timeout | null = null;
+  private pending = new Map<string, string>(); // path -> commit message, held while a job runs
+  private scanItems: ScanItem[] = []; // items the running scan was given
+  private scanDirty = new Set<string>(); // items the user changed while that scan ran
+  private lastArchiveCheck = 0;
+  private beatNexts: { nextHours: number | null; reason: string }[] = []; // NEXT notes from side-by-side beats that already finished
+  draining = false; // the supervisor asked for a restart: finish the current job, start nothing new
+
+  /** The job to show as "Now": the solo job if one runs, else the newest chat. */
+  get current(): Current | null {
+    const all = [...this.active.values()];
+    return all.find((a) => a.run.job !== 'chat') ?? all[all.length - 1] ?? null;
+  }
+
+  /** Chat ids replying right now. */
+  get chatsReplying(): string[] {
+    return [...this.active.values()].filter((a) => a.run.job === 'chat').map((a) => a.run.items?.[0] ?? '');
+  }
+
+  /** The non-chat job running now (it holds the repo alone), if any. */
+  get soloJob(): Run['job'] | null {
+    return [...this.active.values()].find((a) => a.run.job !== 'chat')?.run.job ?? null;
+  }
+
+  /** Why `job` can't start right now, or null. A chat can start beside a running cycle or other chats (up to `maxChats`
+   *  chats; commits are by path, see AGENTS.md). Every other job runs alone: it waits for the cycle and the chats. */
+  blockedFor(job: Job, chatId?: string): string | null {
+    const all = [...this.active.values()];
+    if (!all.length) return null;
+    // Beats the gate fanned out run side by side (it only does that for independent work).
+    if (job === 'beat' && all.every((a) => a.run.job === 'beat') && all.length < MAX_PARALLEL) return null;
+    if (job !== 'chat') {
+      const solo = this.soloJob;
+      return solo ? named(`Busy: Koji is running the ${solo} job.`) : named(`Busy: Koji is replying in ${all.length} chat${all.length === 1 ? '' : 's'}.`);
+    }
+    if (chatId && this.chatsReplying.includes(chatId)) return 'This chat is still replying.';
+    const max = getControl().maxChats;
+    const replying = this.chatsReplying.length;
+    if (replying >= max) return named(`Busy: Koji is already replying in ${replying} chats (the limit is ${max}: maxChats in state/control.json).`);
+    return null;
+  }
+
+  /** Start queued chat messages, oldest first, while there's room. A message that can't run for another
+   *  reason (chat deleted, harness off, monthly cap) leaves the queue with an error line in its chat. */
+  drainQueue() {
+    if (this.draining) return;
+    const started = new Set<string>();
+    for (const q of listQueue()) {
+      if (q.notBefore && new Date(q.notBefore).getTime() > Date.now()) { started.add(q.chatId); continue; } // waiting for a reset time; later messages in this chat wait behind it
+      if (started.has(q.chatId) || this.blockedFor('chat', q.chatId)) continue; // keep order within a chat
+      unqueue(q.id);
+      const err = this.run('chat', 'queue', { chatId: q.chatId, message: q.message });
+      if (err && getChat(q.chatId)) appendMessage(q.chatId, { time: new Date().toISOString(), role: 'error', text: `Your queued message couldn't run: ${err}` });
+      started.add(q.chatId);
+    }
+  }
+
+  /** The run id of the reply in progress in this chat, if any. */
+  runForChat(chatId: string): string | null {
+    for (const [id, a] of this.active) if (a.run.job === 'chat' && a.run.items?.[0] === chatId) return id;
+    return null;
+  }
+
+  /** Hourly: if the chat archive passed its size limit, file one inbox item with options (nothing is deleted). */
+  private checkArchiveSize() {
+    if (Date.now() - this.lastArchiveCheck < 3600_000) return;
+    this.lastArchiveCheck = Date.now();
+    const mb = archiveBytes() / 1048576, limit = getControl().archiveWarnMB;
+    if (mb < limit || listInbox().some((i) => i.status === 'open' && i.extra?.about === 'chat-archive-size')) return;
+    const body = [
+      'The app keeps a copy of every chat in `archive/chats/<month>/`. It has grown past the limit (`archiveWarnMB` in `state/control.json`).',
+      '',
+      'Options, reply with one:',
+      '1. **Compress** months older than 6 months (gzip, still readable).',
+      '2. **Move** old months to another folder or drive.',
+      '3. **Delete** months older than N months.',
+      '4. **Raise the limit** and keep everything.',
+      '',
+      'Nothing is removed until you choose.',
+    ].join('\n');
+    const { path: p } = createItem(`Chat archive is ${mb.toFixed(0)} MB (limit ${limit} MB)`, 'user', body, {
+      from: 'app', extra: { about: 'chat-archive-size' }, by: 'koji', note: "filed by the app's archive size watch.",
+    });
+    this.commitOrQueue([p], 'inbox: +1 for user (chat archive size) via app');
+    this.emit('change');
+  }
+
+  /** The inbox API calls this so a mid-scan edit by the user still gets picked up next time. */
+  markInboxChanged(slug: string) {
+    if (this.current?.run.job === 'scan') this.scanDirty.add(slug);
+  }
+
+  /** Next free inbox check: every `everyMinutes`, doubling after each failed scan run (max 24 h). */
+  scanDueAt(): Date {
+    const st = loadScanState();
+    const times = [st.lastCheck ? new Date(st.lastCheck) : null, lastRunEnded('scan')].filter(Boolean) as Date[];
+    if (!times.length) return new Date(0);
+    const base = Math.max(...times.map((t) => t.getTime()));
+    const scans = readRuns().filter((r) => r.job === 'scan');
+    let fails = 0;
+    for (let i = scans.length - 1; i >= 0 && scans[i].result !== 'success'; i--) fails++;
+    const every = Math.min(getControl().scan.everyMinutes * 2 ** fails, 24 * 60);
+    return new Date(base + every * 60_000);
+  }
+
+  scanPending(): ScanItem[] {
+    return scanCandidates(loadScanState().hashes);
+  }
+
+  /** Commit app-made file changes now, or after the current job if one is running (never fight the agent for git). */
+  commitOrQueue(paths: string[], message: string) {
+    if (this.active.size) {
+      for (const p of paths) this.pending.set(p, message);
+      return;
+    }
+    commitPaths(paths, message);
+  }
+
+  /** Remove inbox items a cycle marked `delete: yes`. Done in code because the harness's safety check blocks a model's `git rm`. */
+  sweepDeletes() {
+    for (const i of markedForDelete()) {
+      const p = deleteItem(i.slug);
+      if (p) this.commitOrQueue([p], `inbox: -1 (${i.title.slice(0, 60)}), as the user asked`);
+    }
+  }
+
+  private flushPending() {
+    if (!this.pending.size) return;
+    const msgs = [...new Set(this.pending.values())];
+    const ok = commitPaths([...this.pending.keys()], msgs.length === 1 ? msgs[0] : named(`inbox: ${msgs.length} changes made in the app while Koji was busy`));
+    if (ok) this.pending.clear();
+  }
+
+  start() {
+    if (this.timer) return;
+    this.sweepDeletes(); // items marked while the app was down
+    setTimeout(() => this.tick(), 30_000); // catch up shortly after boot
+    this.timer = setInterval(() => this.tick(), TICK_MS);
+  }
+
+  /** When a cycle last *succeeded*: newest of its last commit and its last successful run. */
+  lastDone(job: CycleJob): Date | null {
+    const times = [lastCommitTime(COMMIT_PREFIX[job]), lastRunEnded(job, true)].filter(Boolean) as Date[];
+    return times.length ? new Date(Math.max(...times.map((t) => t.getTime()))) : null;
+  }
+
+  /**
+   * Due after `everyHours` since the last success; a newer failed/stopped run pushes it back 2 h.
+   * A run that stopped on a usage limit (with a reset time) re-runs once, a minute after that reset.
+   * If that retry hits the same reset again, it falls back to the 2 h wait (one retry per reset).
+   */
+  dueAt(job: CycleJob): Date {
+    const last = this.lastDone(job);
+    let due = last ? last.getTime() + getControl()[job].everyHours * 3600_000 : 0;
+    const attempt = lastRunEnded(job);
+    if (attempt && (!last || attempt > last)) {
+      const runs = readRuns().filter((r) => r.job === job);
+      const [tail, before] = [runs[runs.length - 1], runs[runs.length - 2]];
+      const reset = tail?.result === 'limited' && tail.limitResetAt ? new Date(tail.limitResetAt).getTime() : NaN;
+      const retried = before?.result === 'limited' && before.limitResetAt === tail?.limitResetAt;
+      due = Number.isFinite(reset) && !retried ? reset + LIMIT_RETRY_AFTER_MS : Math.max(due, attempt.getTime() + RETRY_AFTER_FAIL_MS);
+    }
+    return new Date(due);
+  }
+
+  /** One tick: if not paused or busy and under the monthly cap, run what's due: inbox scan first, then dream, then improve. */
+  tick() {
+    const c = getControl();
+    this.checkArchiveSize(); // free; runs even when paused
+    try {
+      const made = sweepRepeats(); // free; a repeating item closed by editing its file still leaves the next one
+      if (made.length) {
+        this.commitOrQueue(made, `inbox: next repeat made (${made.length / 2})`);
+        this.emit('change');
+      }
+    } catch { /* retried next tick */ }
+    try {
+      const r = sweepChatReports(); // free; a finished item posts its result into the chat that made it. Off switch: remove this call
+      if (r.paths.length) {
+        this.commitOrQueue(r.paths, `inbox: result posted to chat (${r.paths.length})`);
+        this.emit('change');
+      }
+    } catch { /* retried next tick */ }
+    sendDueReminders().catch(() => {}); // free; push for inbox items whose remind: time has passed
+    try { cleanWorkpads(); } catch { /* free; clears finished or stale workpads in work/ */ }
+    if (!this.active.size && !this.draining) autoUpdate().catch(() => {}); // free; a copy checks for engine updates hourly and applies them (lib/engineupdate.ts). Off switch: the Engine card
+    this.drainQueue(); // your waiting messages go before cycles (and run even when paused, like any chat)
+    if (c.paused || this.active.size || this.draining) return; // cycles wait until no chat is replying
+    if (c.monthlyCapUsd != null && monthSpendUsd() >= c.monthlyCapUsd) return;
+    // Scheduled tasks for Koji go first: the user picked the time. One per tick; a task that can't start (its harness
+    // is off) doesn't hold up the rest.
+    for (const i of dueScheduled()) {
+      const repeat = i.extra?.repeat;
+      const err = this.run('beat', 'clock', {
+        slug: i.slug,
+        scheduled: true, // the user picked the time, so the usage line doesn't hold it
+        intent: named(`inbox/${i.slug}.md ("${i.title}") was scheduled for ${i.extra!.remind.replace('T', ' ')}: do it now, as far as it can go in one beat` +
+          (repeat ? `. It repeats every ${repeat}: do this run, add an update with the result, and leave it open (the app moves the time forward)` : '')),
+      });
+      if (err) continue;
+      const path = scheduledStarted(i);
+      if (path) this.commitOrQueue([path], `inbox: ${i.slug} ran on schedule, next run set`);
+      this.emit('change');
+      return;
+    }
+    if (this.scanDueAt().getTime() <= Date.now()) {
+      const items = this.scanPending(); // free: file hashes only
+      saveScanState({ ...loadScanState(), lastCheck: new Date().toISOString() });
+      if (items.length) {
+        this.run('scan', 'clock', { items });
+        return;
+      }
+      this.emit('change');
+    }
+    for (const job of ['dream', 'improve'] as CycleJob[]) {
+      if (this.dueAt(job).getTime() <= Date.now()) {
+        this.run(job, 'clock');
+        return;
+      }
+    }
+    // Heartbeat: when Koji's chosen time arrives (missed beats collapse into one), ready items start right away,
+    // side by side; only when nothing is ready does the gate decide. Off switch: the heartbeat toggle.
+    const next = loadHeartbeat().nextAt;
+    if (c.heartbeat.enabled && (!next || new Date(next).getTime() <= Date.now())) {
+      const ready = readyItems();
+      const intents = ready.map((i) => named(`inbox/${i.slug}.md ("${i.title}") is ready: take its next step, as far as it can go in one beat`));
+      for (const [n, i] of ready.entries()) this.run('beat', 'clock', { slug: i.slug, intent: intents[n], siblings: intents.filter((_, k) => k !== n) });
+      if (!ready.length) this.run('gate', 'clock');
+      this.emit('change');
+    }
+  }
+
+  /** Start a job. Returns an error message if it can't start. */
+  run(job: Job, trigger: Run['trigger'], opts: { items?: ScanItem[]; intent?: string; siblings?: string[]; chatId?: string; message?: string; harness?: HarnessId; slug?: string; scheduled?: boolean } = {}): string | null {
+    if (this.draining) return named('Koji is restarting the app. Try again in a minute.');
+    const blocked = this.blockedFor(job, opts.chatId);
+    if (blocked) return blocked;
+    // Chat: the harness, model, and effort come from the conversation itself.
+    const chat = job === 'chat' ? getChat(opts.chatId ?? '') : null;
+    if (job === 'chat' && !chat) return 'That chat is not available.';
+    if (job === 'chat' && !opts.message?.trim()) return 'Empty message.';
+    const c = getControl();
+    if (job !== 'check' && c.monthlyCapUsd != null && monthSpendUsd() >= c.monthlyCapUsd) return 'Monthly cap reached.';
+
+    // A beat on one inbox item ("Run now", or the gate naming inbox/<slug>.md) uses that item's harness/model/effort if set.
+    const beatSlug = job === 'beat' ? opts.slug ?? opts.intent?.match(/inbox\/([a-z0-9-]+)\.md/)?.[1] : undefined;
+    const beatItem = beatSlug ? getItem(beatSlug) : null;
+    const s0 =
+      job === 'check'
+        ? { harness: opts.harness ?? 'claude', model: ADAPTERS[opts.harness ?? 'claude']?.models.includes('claude-haiku-5-5') ? 'claude-haiku-5-5' : ADAPTERS[opts.harness ?? 'claude']?.models[0] ?? '', effort: 'high', maxUsd: 0.1, maxMinutes: 2 }
+        : job === 'scan' ? c.scan
+        : job === 'gate' ? { harness: c.heartbeat.harness, model: c.heartbeat.gateModel, effort: c.heartbeat.gateEffort, maxUsd: 0.1, maxMinutes: 3 }
+        : job === 'beat' ? c.heartbeat
+        : job === 'chat' ? { harness: chat!.harness, model: chat!.model, effort: chat!.effort as any, maxUsd: null, maxMinutes: 30 }
+        : c[job];
+    const s = beatItem ? { ...s0, ...itemRunner(beatItem, s0) } : s0;
+    // Every job runs on its chosen harness, if that harness is switched on and installed (the check may test one that's off).
+    const harness = s.harness as HarnessId;
+    const why = unusable(harness, job === 'check' ? { ...c.harnesses, [harness]: true } : c.harnesses);
+    if (why) return why;
+    // Background work leaves the top of each plan window for the user's own chats. Run now and scheduled tasks still run.
+    if (job !== 'chat' && job !== 'check' && trigger === 'clock' && !opts.scheduled) {
+      const base = c.usageCeilingPct ?? 90;
+      const b = c.usageBoost && new Date(c.usageBoost.until).getTime() > Date.now() ? c.usageBoost : null;
+      const over = overBudget(harness, b?.pct ?? base, b?.skipWeek ? Infinity : base);
+      if (over) return named(`Waiting: ${over}. Background work leaves the rest for you.`);
+    }
+    const adapter = ADAPTERS[harness];
+    if (!adapter.models.includes(s.model)) return `${adapter.label} can't run ${s.model}. Pick one of its models in Settings.`;
+    const effort = effortFor(s.model, s.effort);
+    const intent = opts.intent ?? 'the user asked for a heartbeat now';
+    const prompt =
+      job === 'scan' ? scanPrompt(opts.items ?? [])
+      : job === 'gate' ? gatePrompt(buildDigest())
+      : job === 'beat' ? beatPrompt(intent, buildDigest(), isQuiet(c.heartbeat), opts.siblings)
+      : PROMPTS[job];
+    const seenBefore = chat ? sessionOf(chat, s.harness as HarnessId) : null; // null: this harness hasn't run the chat yet
+    const handoff = chat ? withHandoff(chat, s.harness as HarnessId, opts.message!) : null; // what this harness missed, before the new message
+    // A workspace-folder chat runs inside that folder; Koji's own folder is added so its identity and memory stay reachable.
+    const folder = chat?.folder ?? null;
+    if (folder && !fs.existsSync(folder)) return `This chat's folder is gone: ${folder}. Start a new chat.`;
+    const spec: RunSpec = {
+      prompt: chat ? (folder && !seenBefore ? `${folderPreamble(folder)}
+
+${handoff!.prompt}` : handoff!.prompt) : named(prompt), // prompts and digests say "Koji"
+      model: s.model,
+      effort,
+      maxUsd: s.maxUsd,
+      tools: job === 'check' || job === 'gate' ? 'none' : job === 'dream' || job === 'improve' ? 'cycle' : 'scan',
+      systemPrompt: job === 'gate' ? named(GATE_SYSTEM) : undefined,
+      addDirs: job === 'dream' ? transcriptDirs() : folder ? [KOJI_HOME] : [],
+      cwd: folder ?? undefined,
+      session: chat ? { id: seenBefore?.id ?? sessionIdFor(chat), first: !seenBefore, ...(!seenBefore && adapter.caps.fork ? { forkFrom: forkSource(chat, harness) } : {}) } : undefined,
+    };
+    const { cmd, args } = spawnTarget(adapter.cmd, adapter.command(spec));
+
+    const started = new Date();
+    let id = started.toISOString().replace(/[:.]/g, '-');
+    while (this.active.has(id)) id += 'x'; // two chats sent in the same millisecond
+    ensureDir(LOGS_DIR);
+    const logFile = path.join(LOGS_DIR, `${id}-${job}.jsonl`);
+    const out = fs.createWriteStream(logFile);
+    const before = headHash();
+    const run: Run = { id, job, trigger, harness: s.harness, model: s.model, effort, started: started.toISOString(), logFile: path.relative(KOJI_HOME, logFile) };
+    const cur: Current = { run, log: [], stopReason: null };
+    this.active.set(id, cur);
+    this.scanItems = job === 'scan' ? opts.items ?? [] : [];
+    this.scanDirty.clear();
+    if (job === 'scan') {
+      run.items = this.scanItems.map((i) => i.slug);
+      saveScanState({ ...loadScanState(), lastCheck: started.toISOString() }); // a run looks at the inbox too
+    }
+    let done: { ok: boolean; costUsd: number | null; summary: string; text: string; sessionId?: string; ctx?: number } | null = null;
+    // The gate runs outside the repo so none of Koji's files load: a few hundred tokens instead of ~37k.
+    const cwd = job === 'gate' ? path.join(os.tmpdir(), 'koji-gate') : folder ?? KOJI_HOME;
+    if (job === 'gate') ensureDir(cwd);
+    if (job === 'beat') run.summary = `intent: ${intent}`;
+    if (beatItem) run.items = [beatItem.slug];
+    let inboxBefore: Set<string> | null = null;
+    if (chat) {
+      if (handoff!.sent) {
+        const from = seenBefore ? 'what it missed' : `the last ${handoff!.sent} of ${handoff!.total} messages`;
+        appendMessage(chat.id, { time: started.toISOString(), role: 'note', text: `Continuing on ${adapter.label}. It was given ${from}, not the old tool state.` });
+      }
+      appendMessage(chat.id, { time: started.toISOString(), role: 'user', text: opts.message!.trim() });
+      run.items = [chat.id];
+      if (this.active.size === 1) inboxBefore = new Set(listInbox().map((i) => i.slug)); // alone, so any new item is this chat's
+    }
+    let hitLimit: { resetsAt: string | null } | null = null; // set when the harness reports it is out of usage
+    const adapterState: Record<string, any> = { chat: !!chat }; // per-run memory for the adapter (e.g. Copilot's last message)
+    const parse = (raw: string) => adapter.parse(raw, adapterState);
+    const child = crossSpawn(cmd, args, {
+      cwd,
+      env: { ...process.env, KOJI_JOB: job, ...(chat ? { KOJI_CHAT: chat.id } : {}) }, // KOJI_JOB: app/up.mjs knows it's inside a job (don't wait on our own restart). KOJI_CHAT: app/new-chat.mjs starts from this chat.
+      stdio: ['ignore', 'pipe', 'pipe'],
+      windowsHide: true,
+      detached: process.platform !== 'win32', // own process group, so Stop can end the whole tree
+    });
+    cur.child = child;
+
+    const addLine = (line: string) => {
+      const stamped = `${new Date().toLocaleTimeString()}  ${line}`;
+      cur.log.push(stamped);
+      if (cur.log.length > 300) cur.log.shift();
+      this.emit('log', stamped);
+    };
+
+    let buf = '';
+    const steps: string[] = []; let stepCount = 0; // a chat reply keeps its last 40 steps, folded under the answer
+    let lastStderr = ''; // the reason to show when a run fails without ever reporting a result
+    child.stdout!.on('data', (chunk: Buffer) => {
+      out.write(chunk);
+      buf += chunk.toString('utf8');
+      let i;
+      while ((i = buf.indexOf('\n')) >= 0) {
+        const raw = buf.slice(0, i);
+        buf = buf.slice(i + 1);
+        const p: any = parse(raw);
+        if (p.delta && chat) this.emit('chat', { chatId: chat.id, delta: p.delta });
+        if (p.line) {
+          addLine(p.line);
+          if (chat) { this.emit('chat', { chatId: chat.id, line: p.line }); steps.push(p.line.slice(0, 160)); if (steps.length > 40) steps.shift(); stepCount++; }
+        }
+        if (p.done) done = { summary: short(p.done.text, 300), ...p.done };
+        if (p.usage) saveUsage(harness, p.usage);
+        if (p.limit) hitLimit = p.limit;
+      }
+    });
+    child.stderr!.on('data', (chunk: Buffer) => {
+      const t = chunk.toString('utf8').trim();
+      if (t && adapter.quietStderr?.test(t)) return;
+      if (t) { addLine(`stderr: ${t.slice(0, 300)}`); lastStderr = t; }
+      if (t && LIMIT_TEXT.test(t)) hitLimit ??= { resetsAt: null };
+    });
+
+    const limit = s.maxMinutes != null ? setTimeout(() => this.stop('timeout', id), s.maxMinutes * 60_000) : undefined;
+
+    const finish = (codeOrErr: number | Error | null) => {
+      clearTimeout(limit);
+      out.end();
+      if (codeOrErr instanceof Error) addLine(`could not start ${adapter.cmd}: ${codeOrErr.message}`);
+      const after = headHash();
+      run.ended = new Date().toISOString();
+      run.result = cur.stopReason ?? (done?.ok ? 'success' : 'error');
+      // A usage-limit stop is its own result (not a plain failure), with the reset time when we can find it.
+      if (run.result === 'error' && (hitLimit || (done && LIMIT_TEXT.test(done.text)))) {
+        run.result = 'limited';
+        run.limitResetAt = hitLimit?.resetsAt ?? limitResetFor(harness);
+      }
+      run.costUsd = done?.costUsd ?? null;
+      // With chats in parallel, a newer HEAD may be another chat's commit; good enough for the run list.
+      run.commit = after && after !== before ? after : null;
+      run.summary = run.commit ? commitSubject(run.commit) : done?.summary ?? '';
+      if (chat) {
+        const ok = run.result === 'success' && done;
+        appendMessage(chat.id, ok
+          ? { time: run.ended, role: 'assistant', text: done!.text, harness: chat.harness, model: chat.model, effort, costUsd: done!.costUsd, ...(done!.ctx ? { ctx: done!.ctx } : {}), ...(stepCount ? { steps, stepCount } : {}) }
+          : { time: run.ended, role: 'error', text: run.result === 'stopped' ? 'Stopped.' : run.result === 'timeout' ? `This reply hit the ${s.maxMinutes}-minute limit and stopped. Work already saved is kept. "Continue" can hit the same limit, so for a long job ask Koji to run it as an inbox task instead.` : run.result === 'limited' ? `${adapter.label} hit its usage limit${run.limitResetAt ? `; it resets ${new Date(run.limitResetAt).toLocaleString()}` : ''}.` : `The ${adapter.label} run failed. ${done?.text ?? (lastStderr ? short(lastStderr, 200) : 'See the log on the Status page.')}`.trim(),
+              ...(run.result === 'limited' ? { limited: true, limitResetAt: run.limitResetAt ?? null } : {}) });
+        if (!(run.result === 'error' && !done) && run.result !== 'limited') markSeen(chat.id, harness, done?.sessionId); // after the reply is saved: the harness has now seen all of it
+        clearPendingMove(chat.id);
+        run.summary = `chat: ${getChat(chat.id)?.title ?? ''}`;
+        if (inboxBefore && this.active.size === 1) {
+          const stamped = stampChat(inboxBefore, chat.id); // items made in this chat remember it, so their result comes back here
+          if (stamped.length) this.commitOrQueue(stamped, `inbox: ${stamped.length} item(s) tied to their chat`);
+        }
+      }
+      let chainBeats: string[] = [];
+      if (job === 'gate') {
+        if (run.result === 'success' && done) {
+          const g = parseGate(done.text);
+          saveHeartbeat({ lastGate: { at: run.ended, decision: g.decision, intent: g.intent } });
+          if (g.decision === 'do') {
+            chainBeats = g.intents;
+            run.summary = `DO: ${g.intents.join(' | ')}`;
+            scheduleNext(c.heartbeat.minHours, 'beat in progress'); // placeholder until the beat names its own NEXT
+          } else {
+            saveHeartbeat({ streak: 0 });
+            scheduleNext(g.nextHours, g.reason || 'nothing worth doing');
+            run.summary = `BEAT_OK · next in ${g.nextHours ?? '?'} h${g.reason ? ': ' + g.reason : ''}`;
+          }
+        } else {
+          saveHeartbeat({ lastGate: { at: run.ended, decision: 'error' } });
+          scheduleNext(2, 'gate failed; trying again later');
+        }
+      }
+      if (job === 'beat') {
+        const n = run.result === 'success' && done ? parseNext(done.text) : { nextHours: 2, reason: 'beat did not finish; trying again later' };
+        // Side-by-side beats: the last one to finish decides, and the soonest NEXT wins.
+        const others = [...this.active.values()].some((a) => a.run.job === 'beat' && a.run.id !== id);
+        if (others) this.beatNexts.push(n);
+        else {
+          const soonest = [...this.beatNexts, n].reduce((a, b) => ((b.nextHours ?? Infinity) < (a.nextHours ?? Infinity) ? b : a));
+          this.beatNexts = [];
+          if (soonest.nextHours === 0) chainNext(soonest.reason);
+          else scheduleNext(soonest.nextHours, soonest.reason || 'no note left');
+        }
+      }
+      appendRun(run);
+      if (adapter.caps.limits === 'poll') void refreshUsage([harness], true); // 'run' harnesses brought their reading with the run
+      if (job === 'scan' && run.result === 'success') {
+        // Mark only the items Koji was given as seen, except ones the user changed mid-run.
+        const st = loadScanState();
+        const now = inboxHashes();
+        for (const i of this.scanItems) if (!this.scanDirty.has(i.slug) && now[i.slug]) st.hashes[i.slug] = now[i.slug];
+        saveScanState(st);
+      }
+      this.active.delete(id);
+      this.sweepDeletes();
+      if (!this.active.size) this.flushPending();
+      if (this.draining && !this.active.size) process.exit(0);
+      this.emit('change');
+      setImmediate(() => {
+        // The gate's beats first (side by side if it named several); queued chats wait for them.
+        for (const intent of chainBeats) this.run('beat', trigger, { intent, siblings: chainBeats.filter((x) => x !== intent) });
+        this.drainQueue();
+      });
+    };
+    let finished = false;
+    child.on('error', (e) => { if (!finished) { finished = true; finish(e); } });
+    child.on('close', (code) => { if (!finished) { finished = true; finish(code); } });
+
+    if (job === 'scan') addLine(this.scanItems.length ? `items: ${this.scanItems.map((i) => i.slug).join(', ')}` : 'no flagged items: reviewing open items');
+    addLine(`${job} started by ${trigger} (${adapter.label}, ${s.model}${effort ? ', effort ' + effort : ''})`);
+    this.emit('change');
+    return null;
+  }
+
+  /** Restart requested by the supervisor (app/start.mjs): exit now if idle, otherwise after the current job. */
+  drain() {
+    this.draining = true;
+    if (this.timer) clearInterval(this.timer);
+    this.timer = null;
+    if (!this.active.size) process.exit(0);
+    this.emit('change');
+  }
+
+  /** Stop one run (by id), or every running job, including any processes they started. */
+  stop(reason: Run['result'] = 'stopped', id?: string): boolean {
+    let any = false;
+    for (const [k, a] of this.active) {
+      const child = a.child;
+      if ((id && k !== id) || !child?.pid) continue;
+      a.stopReason = reason;
+      any = true;
+      if (process.platform === 'win32') {
+        spawn('taskkill', ['/pid', String(child.pid), '/T', '/F'], { windowsHide: true });
+      } else {
+        try { process.kill(-child.pid, 'SIGTERM'); } catch { child.kill('SIGTERM'); }
+      }
+    }
+    return any;
+  }
+}
+
+// One engine per process, even across dev-server reloads.
+const g = globalThis as unknown as { __kojiEngine?: Engine };
+if (!g.__kojiEngine) process.on('message', (m) => m === 'drain' && g.__kojiEngine?.drain());
+export const engine = (g.__kojiEngine ??= new Engine());
+engine.setMaxListeners(50);
+engine.start();

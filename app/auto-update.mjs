@@ -1,0 +1,37 @@
+// When does a copy bring in an engine update on its own? Pure decisions, no I/O, so they can be tested (auto-update-test.mjs).
+// The app (src/lib/engineupdate.ts) checks every CHECK_EVERY_MS. An update marked core or important (the bundle's
+// `priority`, set by a `core:` or `important:` commit subject at publish time) is tried at once. A normal one is tried
+// too, but at most once a day. An update that failed (conflict-free but unwritable, or reverted for a broken build) is
+// not retried for a day, so a bad release can't loop.
+export const CHECK_EVERY_MS = 3600_000;
+export const NORMAL_EVERY_MS = 24 * 3600_000;
+export const RETRY_FAILED_MS = 24 * 3600_000;
+
+/** Where a copy looks for engine updates when nothing else is set: the base repo. Its releases are tags like v0.1.0. */
+export const CORE_URL = 'https://github.com/JTBroad/koji-core';
+/** A git URL (https://, ssh://, git://, file://, or git@host:path), as opposed to a folder on this machine. */
+export const isGitUrl = (s) => /^(https?|ssh|git|file):\/\//i.test(s) || /^[\w.-]+@[\w.-]+:/.test(s);
+/** The newest release tag in `git ls-remote --tags --refs` output (vMAJOR.MINOR.PATCH only), or null. */
+export function newestTag(lsRemote) {
+  const tags = [...String(lsRemote).matchAll(/refs\/tags\/(v(\d+)\.(\d+)\.(\d+))$/gm)].map((m) => ({ tag: m[1], n: [m[2], m[3], m[4]].map(Number) }));
+  tags.sort((a, b) => b.n[0] - a.n[0] || b.n[1] - a.n[1] || b.n[2] - a.n[2]);
+  return tags[0]?.tag ?? null;
+}
+
+export const isHot = (priority) => priority === 'core' || priority === 'important';
+
+const since = (iso, now) => (iso ? now - Date.parse(iso) : Infinity);
+
+/** Time to look at the source again? `st` is the saved status ({lastCheck}). */
+export const dueForCheck = (st, now = Date.now()) => since(st.lastCheck, now) >= CHECK_EVERY_MS;
+
+/**
+ * `j` is sync-engine's dry run ({behind, rev, priority}); `st` the saved status ({lastTried, failedRev, failedAt}).
+ * Returns {apply: boolean, why}.
+ */
+export function decide(j, st, now = Date.now()) {
+  if (!j.behind) return { apply: false, why: 'up to date' };
+  if (st.failedRev === j.rev && since(st.failedAt, now) < RETRY_FAILED_MS) return { apply: false, why: `${j.rev} failed earlier, waiting a day before trying again` };
+  if (!isHot(j.priority) && since(st.lastTried, now) < NORMAL_EVERY_MS) return { apply: false, why: 'one normal update a day; this one waits' };
+  return { apply: true, why: isHot(j.priority) ? `${j.priority} update, trying now` : 'normal update, trying now' };
+}

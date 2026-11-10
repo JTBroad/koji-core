@@ -1,0 +1,22 @@
+---
+import Layout from '../layouts/Layout.astro';
+import { agentName } from '../lib/identity';
+const error = Astro.url.searchParams.get('error');
+const wait = Astro.url.searchParams.get('wait');
+---
+<Layout title="Koji · Sign in" nav={false}>
+  <div class="login-wrap">
+    <form method="post" action="/api/login" class="mx-auto w-full max-w-[380px]">
+      <h1 class="text-center text-xl font-semibold">{agentName()}</h1>
+      <input type="hidden" name="next" value={Astro.url.searchParams.get('next') ?? ''} />
+      {/* Above the field: the gap is reserved, nothing jumps, and a password manager's popup can't cover it */}
+      <p role="alert" class="mb-1 mt-2 min-h-5 text-center text-[13px] leading-5 tabular-nums text-red-800 dark:text-red-300">{wait ? `Too many tries. Wait ${wait}s.` : error ? 'Wrong password.' : ''}</p>
+      <input class="login-field" type="password" name="password" placeholder="Password" aria-label="Password" aria-invalid={error ? 'true' : undefined} data-wait={wait ? '' : undefined} autocomplete="current-password" required autofocus />
+      <button class:list={['btn login-submit mt-3', wait && 'opacity-60']} type="submit">Sign in</button>
+    </form>
+  </div>
+  <script>
+    // A redirect keeps the #hash but the login POST drops it, so hold onto it (the /send page reads it back).
+    if (location.hash.length > 1) sessionStorage.setItem('koji-hash', location.hash);
+  </script>
+</Layout>

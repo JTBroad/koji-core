@@ -1,0 +1,778 @@
+---
+import Layout from '../layouts/Layout.astro';
+import { agentName } from '../lib/identity';
+import { COMMIT, CHEV } from '../scripts/status-icons';
+const name = agentName();
+---
+<Layout title="Koji · Status" wide>
+  <h1 class="sr-only">Status</h1>
+  <div class="mb-4 flex items-center justify-between gap-3 md:px-3">
+    <div id="views" class="inline-flex shrink-0 rounded-lg border border-stone-200 p-0.5 text-sm dark:border-stone-800" role="tablist">
+      <button class="tab" type="button" role="tab" data-view="overview">Overview</button>
+      <button class="tab" type="button" role="tab" data-view="setup">Setup</button>
+    </div>
+  </div>
+
+  <div id="view-overview">
+    <div class="-mx-4 md:mx-0 md:grid md:grid-cols-[minmax(0,1fr)_20rem] md:items-start md:gap-x-8 lg:grid-cols-[minmax(0,1fr)_24rem]">
+      <div class="min-w-0">
+        <div class="mb-2 flex items-start gap-3 px-4 md:px-3">
+          <section id="now" class="min-w-0 flex-1"></section>
+          <span class="flex h-7 shrink-0 items-center"><button id="toggle" class="quiet-btn text-sm" type="button">…</button></span>
+        </div>
+        <div id="attention"></div>
+        <details id="receipt" class="rowfold hidden"></details>
+        <div id="waiting"></div>
+        <div id="recent-head" class="group-h pt-5!"></div>
+        <div id="recent"></div>
+        <details id="changes" class="rowfold mt-3">
+          <summary class="row">
+            <span class="row-icon" set:html={COMMIT} />
+            <span class="min-w-0 flex-1">What changed <span id="changes-note" class="text-xs text-stone-500"></span></span>
+            <span class="chev" set:html={CHEV} />
+          </summary>
+          <div class="fold-body">
+            <p>{name}'s commits, last 7 days. Copy undo copies the git line; nothing runs here.</p>
+            <div id="changes-list" class="mt-1 max-h-96 divide-y divide-stone-200 overflow-auto text-sm dark:divide-stone-800"></div>
+          </div>
+        </details>
+      </div>
+      <div class="min-w-0">
+        <div class="group-h pt-5! md:pt-1.5!"><span>Usage</span></div>
+        <div id="spend"></div>
+        <div id="usage"></div>
+        <div class="group-h pt-5!"><span>Schedule</span></div>
+        <div id="cycle-scan"></div>
+        <div id="heartbeat"></div>
+        <div id="cycle-dream"></div>
+        <div id="cycle-improve"></div>
+      </div>
+    </div>
+  </div>
+
+  <div id="view-setup" class="hidden">
+    <div class="md:px-3 lg:grid lg:grid-cols-2 lg:items-start lg:gap-x-8">
+    <div class="min-w-0">
+    <h2 class="sect-h pt-1!" title={`The CLIs ${name} can run on. Switched-on ones show up as options everywhere.`}>Harnesses</h2>
+    <p id="harness-alert" role="alert" class="mb-2 hidden rounded-lg bg-amber-100 p-3 text-sm text-amber-900 dark:bg-amber-950 dark:text-amber-200"></p>
+    <div id="harnesses" class="surface"></div>
+
+    <form id="settings"></form>
+    </div>
+
+    <div class="min-w-0">
+    <h2 class="sect-h lg:pt-1!">This device</h2>
+    <div class="surface">
+      <div class="set-row">
+        <div class="min-w-0 flex-1">Phone notifications<div id="push-note" class="set-help"></div></div>
+        <div class="flex shrink-0 items-center gap-3"><button id="push-test" class="quiet-btn hidden" type="button">Send test</button><button id="push-toggle" class="quiet-btn" type="button" disabled>…</button></div>
+      </div>
+      <div class="set-row">
+        <div class="min-w-0 flex-1">Sign-in<div class="set-help">Devices stay signed in for 30 days.</div></div>
+        <button id="signout-all" class="quiet-btn" type="button">Sign out everywhere</button>
+      </div>
+      <details class="rowfold">
+        <summary class="set-row"><span class="min-w-0 flex-1">Change password</span><span class="chev" set:html={CHEV} /></summary>
+        <form id="pw-form" class="space-y-2 px-4 pb-4">
+          <input class="input" type="password" name="current" placeholder="Current password" autocomplete="current-password" required />
+          <input class="input" type="password" name="password" placeholder="New password (10+ characters)" minlength="10" autocomplete="new-password" required />
+          <input class="input" type="password" name="confirm" placeholder="Confirm new password" minlength="10" autocomplete="new-password" required />
+          <p class="text-xs text-stone-500">Every other device will need the new password. Unlocked terminals lock too.</p>
+          <button class="btn btn-primary" type="submit">Change password</button>
+        </form>
+      </details>
+    </div>
+
+    <h2 class="sect-h">System</h2>
+    <div class="surface">
+      <div class="set-row">
+        <div class="min-w-0 flex-1">App<div id="app" class="set-help"></div></div>
+        <button id="rebuild" class="quiet-btn" type="button" title={`Build the app from the current code, then restart it once ${name}'s current job is done`}>Rebuild app</button>
+      </div>
+      <section id="engine" class="hidden px-4 py-3 text-sm">
+        <div class="flex flex-wrap items-center justify-between gap-3">
+          <div class="min-w-0 flex-1 basis-48">Engine<div id="engine-note" class="set-help"></div></div>
+          <div class="flex shrink-0 gap-2"><button id="engine-check" class="btn" type="button">Check</button><button id="engine-apply" class="btn btn-primary hidden" type="button">Apply update</button></div>
+        </div>
+        <label class="mt-2 flex items-center gap-2 text-xs text-stone-500"><input id="engine-auto" type="checkbox"> Update on its own (checks hourly; core and important updates go in at once, others once a day)</label>
+        <div id="engine-auto-note" class="text-xs text-stone-400"></div>
+        <div id="engine-files" class="mt-2 hidden max-h-56 overflow-auto text-xs"></div>
+        <div id="engine-conflicts" class="mt-2 hidden space-y-2 text-sm"></div>
+        <div id="engine-src" class="mt-2 hidden flex gap-2"><input id="engine-path" class="input flex-1" spellcheck="false" placeholder="a git URL, the main Koji's folder, or an exported bundle" aria-label="Where updates come from"><button id="engine-save" class="btn" type="button">Save</button></div>
+      </section>
+      <details id="library" class="rowfold hidden">
+        <summary class="set-row"><span class="min-w-0 flex-1">Library<span id="library-note" class="set-help block"></span></span><span class="chev" set:html={CHEV} /></summary>
+        <div class="space-y-2 px-4 pb-4 text-sm">
+          <div id="library-files" class="hidden max-h-40 overflow-auto text-xs"></div>
+          <div class="flex items-center gap-4"><button id="library-publish" class="btn btn-primary hidden" type="button">Publish</button><button id="library-undo" class="quiet-btn" type="button" title="Roll the published library back one version">Undo last publish</button></div>
+          <pre id="library-out" class="hidden max-h-56 overflow-auto whitespace-pre-wrap rounded-lg bg-stone-100 p-3 text-xs dark:bg-stone-950"></pre>
+        </div>
+      </details>
+      <details id="new-agent" class="rowfold">
+        <summary class="set-row"><span class="min-w-0 flex-1">New agent<span class="set-help block">Clone {name} into another folder, with fresh memory.</span></span><span class="chev" set:html={CHEV} /></summary>
+        <div class="space-y-3 px-4 pb-4 text-sm">
+          <p class="text-xs text-stone-500">Clones {name} into a folder you pick: the app, skills, and soul, with fresh memory, inbox, and goals. Nothing personal comes along. You name it on the copy's first page, which can also bring in a v1 folder.</p>
+          <div class="flex gap-2"><input id="na-dir" class="input flex-1" spellcheck="false" aria-label="Folder"><button id="na-up" class="btn" type="button">Up</button></div>
+          <div id="na-roots" class="flex flex-wrap gap-1"></div>
+          <div id="na-dirs" class="max-h-56 overflow-auto rounded-lg border border-stone-200 dark:border-stone-800"></div>
+          <p id="na-target" class="break-all text-xs text-stone-500"></p>
+          <button id="na-create" class="btn btn-primary" type="button">Clone here</button>
+          <pre id="na-out" class="hidden whitespace-pre-wrap rounded-lg bg-stone-100 p-3 text-xs dark:bg-stone-950"></pre>
+        </div>
+      </details>
+    </div>
+    </div>
+    </div>
+  </div>
+
+  <script>
+    import { $, esc, when, ago, toast, postJson, onChange, AGENT, capBadges, type Caps } from '../scripts/ui';
+    import { EFFORTS, modelLabel, modelOptions } from '../scripts/picker';
+    import { SCAN, BEAT, DREAM, IMPROVE, CHEV, ALERT, OK, FAILED, WAIT, STOPPED, AWAY, GAUGE, SPEND, WORKING, WAITING } from '../scripts/status-icons';
+    import { FOLDER } from '../scripts/memory-icons';
+    // Default effort per model (from the server, mirrors brain/router.md). null = model has no effort setting.
+    let MODEL_EFFORT: Record<string, string | null> = {};
+    type Harness = { id: string; label: string; enabled: boolean; available: boolean; why: string; note: string; caps: Caps; models: string[] };
+    const hLabel = (id: string) => (state.harnesses as Harness[]).find((h) => h.id === id)?.label ?? id;
+    const hModels = (id: string) => (state.harnesses as Harness[]).find((h) => h.id === id)?.models ?? [];
+    const problem = (p: string | null) => (p ? `<div class="mt-0.5 text-xs text-red-600 dark:text-red-400">Can't run: ${esc(p)}</div>` : '');
+    const money = (n: number | null | undefined) => (n == null ? '—' : '$' + n.toFixed(2));
+    let state: any = null;
+    let logLines: string[] = [];
+
+    async function post(body: object): Promise<boolean> {
+      const ok = await postJson('/api/control', body);
+      await refresh();
+      return ok;
+    }
+
+    // Rows redraw on every refresh, so a fold remembers it was open here.
+    const openFolds = new Set<string>(location.hash === '#now' ? ['log'] : []);
+    const isOpen = (key: string) => (openFolds.has(key) ? 'open' : '');
+    document.addEventListener('toggle', (e) => {
+      const d = e.target as HTMLDetailsElement;
+      const key = d.dataset?.key;
+      if (key) { if (d.open) openFolds.add(key); else openFolds.delete(key); }
+    }, true);
+
+    const JOB_WORD: Record<string, string> = { beat: 'Heartbeat', gate: 'Heartbeat check', scan: 'Inbox scan', dream: 'Dream cycle', improve: 'Improvement cycle', chat: 'Chat', check: 'Harness test', ask: 'Subagent' };
+    const jobWord = (j: string) => JOB_WORD[j] ?? j;
+    const RETRY: Record<string, string> = { beat: 'beat', gate: 'beat', scan: 'scan', dream: 'dream', improve: 'improve' };
+    const effortWord = (e: string) => (e === 'xhigh' ? 'extra high' : e);
+    const effortOptions = (keep: string | null) => EFFORTS.map((e) => `<option value="${e}" ${e === keep ? 'selected' : ''}>${effortWord(e)[0].toUpperCase() + effortWord(e).slice(1)}</option>`).join('');
+    const runner = (model: string, effort?: string | null) => esc(modelLabel(model)) + (MODEL_EFFORT[model] === null || !effort ? '' : ' ' + esc(effortWord(effort)));
+    const limits = (c: any) => `${c.maxUsd == null ? 'no $ cap' : 'max ' + money(c.maxUsd)} · ${c.maxMinutes == null ? 'no time limit' : c.maxMinutes + ' min limit'}`;
+    const span = (lo: number, hi: number) => (hi < 1 ? `${Math.round(lo * 60)}–${Math.round(hi * 60)} min` : `${lo}–${hi} h`);
+    const jobDue = (j: any, iso: string) => (j.harnessProblem ? 'blocked' : dueWord(iso));
+    const dueWord = (iso: string) => (new Date(iso).getTime() <= Date.now() ? (state.paused ? 'due (paused)' : 'due now') : when(iso));
+
+    // What needs a look, worst first. Empty on a good day, and then nothing shows.
+    type Trouble = { tone: 'bad' | 'warn'; title: string; meta: string; action: string };
+    function troubles(): Trouble[] {
+      const out: Trouble[] = [];
+      // One line per problem, naming the jobs it stops.
+      const stuck = new Map<string, { harness: string; jobs: string[] }>(), stuckJobs = new Set<string>();
+      for (const [id, word, j] of [['scan', 'Inbox scan', state.scan], ['beat', 'Heartbeat', state.heartbeat], ['dream', 'Dream cycle', state.cycles.dream], ['improve', 'Improvement cycle', state.cycles.improve]] as [string, string, any][])
+        if (j.harnessProblem) { stuck.set(j.harnessProblem, { harness: j.harness, jobs: [...(stuck.get(j.harnessProblem)?.jobs ?? []), word] }); stuckJobs.add(id); }
+      for (const [p, { harness, jobs }] of stuck) out.push({ tone: 'bad', title: esc(p), meta: `${esc(jobs.join(', '))} can't run`, action: `<a class="quiet-btn" href="#setup" data-open="h-${esc(harness)}">Check harness</a>` });
+      // A job's newest run failed, in the last day. A later success clears it, and so does the line above: one fault counts once.
+      const seen = new Set<string>();
+      for (const r of state.recent) {
+        const job = r.job === 'gate' ? 'beat' : r.job;
+        if (seen.has(job)) continue;
+        seen.add(job);
+        if (!stuckJobs.has(job) && (r.result === 'error' || r.result === 'timeout') && Date.now() - new Date(r.ended).getTime() < 86_400_000) {
+          const retry = RETRY[r.job];
+          out.push({ tone: 'bad', title: `${jobWord(r.job)} ${r.result === 'timeout' ? 'timed out' : 'failed'} ${when(r.ended)}`, meta: esc(r.summary || r.result),
+            action: retry ? `<button class="quiet-btn" type="button" data-run="${retry}" ${state.current ? 'disabled' : ''}>Retry</button>` : '' });
+        }
+      }
+      const b = state.app?.build;
+      if (b && !b.ok) out.push({ tone: 'bad', title: 'The last app rebuild failed', meta: `${esc(b.message)} · <code class="whitespace-nowrap">logs/app-build.log</code>`, action: '<button class="quiet-btn" type="button" data-rebuild>Rebuild</button>' });
+      const { usedUsd, capUsd } = state.spend;
+      if (capUsd && usedUsd / capUsd >= 0.9) out.push({ tone: 'warn', title: `${Math.round((usedUsd / capUsd) * 100)}% of this month's cap`, meta: `${money(usedUsd)} of ${money(capUsd)}`, action: '<a class="quiet-btn" href="#setup" data-focus="monthlyCapUsd">Raise cap</a>' });
+      // Background work runs up to 90% on purpose, so that's not trouble; 95% is when it gets tight for you.
+      for (const h of state.harnesses as Harness[]) {
+        if (!h.enabled) continue;
+        for (const w of state.usage?.[h.id]?.windows ?? [])
+          if (w.usedPct >= 95) out.push({ tone: 'warn', title: `${esc(h.label)} ${esc(w.label.toLowerCase())} at ${w.usedPct}%`, meta: w.resetsAt ? `Resets ${when(w.resetsAt)}` : '', action: '' });
+      }
+      return out;
+    }
+
+    function renderAttention() {
+      const list = troubles();
+      $('attention').innerHTML = list.length ? list.map((t) => `
+        <div class="row-static trouble">
+          <span class="row-icon ${t.tone === 'bad' ? 'text-red-500 dark:text-red-400' : 'text-amber-500'}">${t.tone === 'bad' ? FAILED : ALERT}</span>
+          <span class="min-w-0 flex-1"><span class="flex items-baseline gap-2"><span class="min-w-0 flex-1">${t.title}</span>${t.action}</span>${t.meta ? `<span class="row-meta">${t.meta}</span>` : ''}</span>
+        </div>`).join('') : '';
+      return list;
+    }
+
+    function renderNow() {
+      const c = state.current, list = troubles();
+      const bad = list.some((t) => t.tone === 'bad');
+      const { usedUsd, capUsd } = state.spend;
+      const next = `${capUsd == null ? (usedUsd ? `$${Math.round(usedUsd)} this month · ` : '') : `$${Math.round(usedUsd)} of $${Math.round(capUsd)} · `}inbox check ${jobDue(state.scan, state.scan.dueAt)}${state.heartbeat.enabled && state.heartbeat.nextAt ? ` · heartbeat ${jobDue(state.heartbeat, state.heartbeat.nextAt)}` : ''}`;
+      const head = (mark: string, title: string, meta: string, act = '') => `
+        <div class="flex items-start gap-3">
+          <span class="flex h-7 w-4 shrink-0 items-center justify-center">${mark}</span>
+          <div class="min-w-0 flex-1"><div class="text-lg font-semibold leading-snug">${title}</div><div class="text-xs text-stone-500 first-letter:uppercase">${meta}</div></div>
+          ${act}
+        </div>`;
+      const dot = (cls: string) => `<span class="size-2 rounded-full ${cls}" aria-hidden="true"></span>`;
+      if (c) {
+        const more = state.running - 1;
+        $('now').innerHTML = head(`<span class="spin size-4 shrink-0 text-stone-400 [&>svg]:size-4">${WORKING}</span>`, `Working: ${esc(jobWord(c.run.job))}`,
+          `${esc(modelLabel(c.run.model))} · started ${when(c.run.started)}${more > 0 ? ` · ${more} more chat${more === 1 ? '' : 's'} replying` : ''}`,
+          `<span class="flex h-7 shrink-0 items-center"><button class="quiet-btn act text-sm" id="stop" type="button">${state.running > 1 ? 'Stop all' : 'Stop'}</button></span>`) +
+          `<div id="log-last" class="mt-0.5 truncate pl-7 text-xs text-stone-500">${esc(logLines.at(-1) ?? '')}</div><details class="rowfold mt-1 pl-7" data-key="log" ${isOpen('log')}><summary class="inline-flex items-center gap-1 text-xs text-stone-500 hover:text-stone-300">Output<span class="chev size-3 [&>svg]:size-3">${CHEV}</span></summary><pre id="log" class="mt-2 max-h-40 overflow-auto whitespace-pre-wrap rounded-xl bg-stone-100 p-3 text-xs text-stone-600 dark:bg-stone-900 dark:text-stone-400">${esc(logLines.join('\n'))}</pre></details>`;
+        $('stop').onclick = () => post({ action: 'stop' });
+        const log = $('log'); log.scrollTop = log.scrollHeight;
+        return;
+      }
+      if (state.draining) { $('now').innerHTML = head(dot('bg-amber-500'), 'Restarting', 'Coming back after the current job.'); return; }
+      if (state.paused) { $('now').innerHTML = head(dot('bg-amber-500'), 'Paused', "Cycles won't start on their own. Chat still works."); return; }
+      if (list.length) { $('now').innerHTML = head(dot(bad ? 'bg-red-500' : 'bg-amber-500'), `${list.length} thing${list.length === 1 ? '' : 's'} to look at`, `Idle · ${next}`); return; }
+      $('now').innerHTML = head(dot('bg-emerald-500'), `All good, ${esc(AGENT)} is idle`, next);
+    }
+
+    // "Since you were away": a subject line that expands to at most 3 items. No receipt when nothing moved.
+    function renderReceipt() {
+      const r = state.receipt, el = $('receipt') as HTMLDetailsElement;
+      el.classList.toggle('hidden', !r);
+      if (!r) return;
+      el.innerHTML = `<summary class="row">
+          <span class="row-icon">${AWAY}</span>
+          <span class="min-w-0 flex-1"><span class="block">${esc(r.headline)}</span><span class="row-meta">Since you were away · ${when(r.since)}</span></span>
+          <span class="chev">${CHEV}</span>
+        </summary>
+        <ul class="fold-body space-y-1.5 text-sm text-stone-700 dark:text-stone-300">${r.items.map((i: any) => `<li>${i.link ? `<a class="hover:text-stone-900 dark:hover:text-stone-100" href="${esc(i.link)}">${esc(i.text)}</a>` : esc(i.text)}</li>`).join('')}${r.more ? `<li class="text-stone-500">+ ${r.more} more in the <a class="hover:text-stone-300" href="/inbox">inbox</a></li>` : ''}</ul>`;
+    }
+
+    // One schedule row: icon, name and last-run meta, when it's next, a quiet Run now. The explaining sits behind a tap.
+    function jobRow(o: { key: string; icon: string; title: string; meta: string; next: string; run: string; runTitle: string; body: string; problem: string | null; harness: string }) {
+      return `<details class="rowfold" data-key="${o.key}" ${isOpen(o.key)}>
+        <summary class="row">
+          <span class="row-icon">${o.icon}</span>
+          <span class="min-w-0 flex-1"><span class="flex items-baseline gap-2"><span class="min-w-0 flex-1 truncate">${o.title}</span><span class="shrink-0 text-xs tabular-nums text-stone-500">${RETRY[state.current?.run.job] === o.run ? 'running' : o.problem ? 'blocked' : o.next}</span>${o.problem ? `<a class="quiet-btn" href="#setup" data-open="h-${esc(o.harness)}">Check harness</a>` : `<button class="quiet-btn font-normal" type="button" data-run="${o.run}" ${state.current ? 'disabled' : ''} title="${o.runTitle}">Run</button>`}<span class="chev size-3 self-center [&>svg]:size-3">${CHEV}</span></span>
+            <span class="row-meta truncate">${o.meta}</span>${problem(o.problem)}</span>
+        </summary>
+        <div class="fold-body">${o.body}</div>
+      </details>`;
+    }
+
+    function renderCycle(job: 'dream' | 'improve') {
+      const c = state.cycles[job];
+      const word = job === 'dream' ? 'Dream cycle' : 'Improvement cycle';
+      $(`cycle-${job}`).innerHTML = jobRow({ key: `job-${job}`, icon: job === 'dream' ? DREAM : IMPROVE, title: word, next: dueWord(c.dueAt), run: job, runTitle: `Run the ${word.toLowerCase()} now`, problem: c.harnessProblem, harness: c.harness,
+        meta: `${c.lastDone ? `Last ${when(c.lastDone)}` : 'Not run yet'} · ${runner(c.model, c.effort ?? MODEL_EFFORT[c.model])}`,
+        body: `Runs every ${c.everyHours} h on ${esc(hLabel(c.harness))} · ${limits(c)}. Change it in <a class="underline" href="#setup">Setup</a>.` });
+    }
+
+    function renderScan() {
+      const c = state.scan;
+      const pending = c.pending as { slug: string; title: string; reason: string }[];
+      $('cycle-scan').innerHTML = jobRow({ key: 'job-scan', icon: SCAN, title: 'Inbox scan', next: dueWord(c.dueAt), run: 'scan', runTitle: `Have ${AGENT} look at the inbox now`, problem: c.harnessProblem, harness: c.harness,
+        meta: pending.length ? `${pending.length} waiting for ${AGENT}` : `Checked ${when(c.lastCheck)} · ${c.lastRun ? `last ran ${when(c.lastRun)}` : 'not run yet'}`,
+        body: `${pending.length ? `<p class="mb-1 text-stone-700 dark:text-stone-300">${pending.map((p) => `<a class="underline" href="/inbox">${esc(p.title)}</a> <span class="text-stone-500">(${esc(p.reason)})</span>`).join(', ')}</p>` : ''}Checks the inbox files every ${c.everyMinutes} min for free, and starts ${runner(c.model, c.effort ?? MODEL_EFFORT[c.model])} on ${esc(hLabel(c.harness))} only when something changed · ${limits(c)}.` });
+    }
+
+    function renderHeartbeat() {
+      const h = state.heartbeat, sc = h.scorecard;
+      const g = h.lastGate;
+      const gateTxt = !g ? 'no checks yet' : g.decision === 'do' ? `decided to act: ${esc(g.intent)}` : g.decision === 'ok' ? 'nothing worth doing' : 'check failed';
+      $('heartbeat').innerHTML = jobRow({ key: 'job-beat', icon: BEAT, title: `Heartbeat${h.enabled ? '' : ' · off'}`, next: !h.enabled ? 'off' : h.nextAt ? dueWord(h.nextAt) : (state.paused ? 'due (paused)' : 'due now'), run: 'beat', runTitle: 'Run a full beat now (skips the cheap check)', problem: h.harnessProblem, harness: h.harness,
+        meta: h.reason ? `${esc(AGENT)}: ${esc(h.reason)}` : g ? `Checked ${when(g.at)} · ${gateTxt}` : 'No checks yet',
+        body: `<p class="text-stone-700 dark:text-stone-300">Last check ${g ? when(g.at) : 'never'} · ${gateTxt}</p>
+          <p class="mt-1.5"><b class="font-medium text-stone-700 dark:text-stone-300">Last ${sc.days} days:</b> <span class="tabular-nums">${sc.gates} checks · ${sc.beats} beats · ${sc.created} tasks ${AGENT} created · ${sc.completed} ${AGENT} tasks finished · ${sc.responded} you responded to · ${money(sc.costUsd)}</span>. Is the beat time producing progress you value? If not, turn it down or off.</p>
+          <p class="mt-1.5">${AGENT}'s working time: a free summary, then ${runner(h.gateModel, h.gateEffort)} checks for work ${AGENT} can move forward (requested items, its own tasks, agreed goals); if so, a ${runner(h.model, h.effort)} beat does one solid step. ${AGENT} picks when to check in next (guardrails ${span(h.minHours, h.maxHours)}). Quiet hours ${esc(h.quietStart)}–${esc(h.quietEnd)}${h.quietNow ? ` (now: ${AGENT} works, no nudges)` : ''}. Runs on ${esc(hLabel(h.harness))}.</p>` });
+    }
+
+    const bar = (pct: number, warn: number) => `<span class="meter"><span class="${pct >= 100 ? 'bg-red-500' : pct >= warn ? 'bg-amber-500' : 'bg-stone-500'}" style="width:${Math.min(100, pct)}%"></span></span>`;
+
+    function renderSpend() {
+      const { usedUsd, capUsd } = state.spend;
+      const pct = capUsd ? (usedUsd / capUsd) * 100 : 0;
+      $('spend').innerHTML = `<div class="row-static" title="Costs as reported by the harness (an estimate on a subscription).">
+        <span class="row-icon">${SPEND}</span>
+        <span class="min-w-0 flex-1"><span class="flex items-baseline justify-between gap-2"><span>This month</span><span class="tabular-nums"><b class="font-medium">${money(usedUsd)}</b> <span class="text-xs text-stone-500">${capUsd == null ? 'no cap' : `of ${money(capUsd)}`}</span></span></span>
+          ${capUsd == null ? '' : bar(pct, 90)}</span>
+      </div>`;
+    }
+
+    // Subscription usage for the switched-on harnesses (state/usage.json): one bar per window, e.g. session, week, month.
+    function renderUsage() {
+      const on = (state.harnesses as Harness[]).filter((h) => h.enabled && h.caps?.limits);
+      $('usage').innerHTML = on.map((h) => {
+        const u = state.usage?.[h.id];
+        if (!u) return `<div class="row-static"><span class="row-icon">${GAUGE}</span><span class="min-w-0 flex-1">${esc(h.label)}<span class="row-meta">No reading yet. ${usageHint(h.id)}</span></span></div>`;
+        return u.windows.map((w: any) => `<div class="row-static" title="${esc(u.note ? u.note + ' · ' : '')}as of ${when(u.at)} · ${esc(u.source)}">
+          <span class="row-icon">${GAUGE}</span>
+          <span class="min-w-0 flex-1"><span class="flex items-baseline justify-between gap-2"><span class="min-w-0 truncate">${esc(h.label)} <span class="text-stone-500">${esc(w.label.toLowerCase())}</span></span><span class="shrink-0 tabular-nums"><b class="font-medium">${w.usedPct}%</b> <span class="text-xs text-stone-500">${w.resetsAt ? 'resets ' + when(w.resetsAt) : ''}</span></span></span>
+            ${bar(w.usedPct, 95)}</span>
+        </div>`).join('');
+      }).join('');
+    }
+
+    let allRuns = false;
+    const RUNS_SHOWN = 3;
+    const TRIGGER: Record<string, string> = { clock: 'on schedule', manual: 'started by hand', queue: 'from the queue' };
+    const RESULT: Record<string, [string, string, string]> = {
+      success: [OK, 'text-stone-500', 'Done'], error: [FAILED, 'text-red-500 dark:text-red-400', 'Failed'], stopped: [STOPPED, 'text-stone-500', 'Stopped'],
+      timeout: [FAILED, 'text-red-500 dark:text-red-400', 'Timed out'], limited: [WAIT, 'text-stone-500', 'Limited'],
+    };
+    const took = (r: any) => {
+      const m = Math.round((new Date(r.ended).getTime() - new Date(r.started).getTime()) / 60_000);
+      return !(m >= 0) ? '' : m < 1 ? '· under 1m' : m < 60 ? `· ${m}m` : `· ${Math.floor(m / 60)}h ${m % 60}m`;
+    };
+    function renderRecent() {
+      const runs = state.recent as any[];
+      const shown = allRuns ? runs : runs.slice(0, RUNS_SHOWN);
+      $('recent-head').innerHTML = `<span>Recent runs</span>${runs.length ? `<span class="font-normal opacity-60">${runs.length}</span>` : ''}${runs.length > RUNS_SHOWN ? `<button class="quiet-btn ml-auto font-normal" type="button" data-more-runs>${allRuns ? 'Show fewer' : 'Show all'}</button>` : ''}`;
+      $('recent').innerHTML = shown.map((r) => {
+        const [icon, tone, word] = RESULT[r.result] ?? [STOPPED, 'text-stone-500', r.result];
+        const key = `run-${r.ended}`;
+        return `<details class="rowfold" data-key="${esc(key)}" ${isOpen(key)}>
+          <summary class="row">
+            <span class="row-icon ${tone}" title="${esc(word)}" role="img" aria-label="${esc(word)}">${icon}</span>
+            <span class="min-w-0 flex-1">
+              <span class="flex items-baseline gap-2"><span class="min-w-0 flex-1 truncate">${esc(jobWord(r.job))}</span><span class="shrink-0 text-xs tabular-nums text-stone-500">${r.costUsd == null ? '' : money(r.costUsd) + ' · '}${when(r.ended)}</span><span class="chev size-3 self-center [&>svg]:size-3">${CHEV}</span></span>
+              <span class="row-meta truncate">${esc(r.summary || word)}</span>
+            </span>
+          </summary>
+          <div class="fold-body">
+            <p class="tabular-nums">${esc(word)} · ${esc(TRIGGER[r.trigger] ?? r.trigger)} ${took(r)}</p>
+            <p class="tabular-nums">${esc(hLabel(r.harness ?? 'claude'))} · ${runner(r.model, r.effort)}${r.commit ? ` · <button class="underline decoration-stone-600 underline-offset-2 hover:text-stone-100" type="button" data-see-commit="${esc(r.commit)}"><code>${esc(r.commit)}</code></button>` : ''}</p>
+            ${(r.result === 'error' || r.result === 'timeout') && RETRY[r.job] ? `<button class="quiet-btn act mt-1" type="button" data-run="${RETRY[r.job]}" ${state.current ? 'disabled' : ''}>Retry</button>` : ''}
+          </div>
+        </details>`;
+      }).join('') || '<p class="px-4 py-2 text-sm text-stone-500 md:px-3">No runs yet. Start one from Schedule.</p>';
+    }
+
+    const WAITING_SHOWN = 2;
+    let allWaiting = false;
+    function renderWaiting() {
+      const { forUser, forKoji } = state.inbox;
+      // The newest update without its date and author, else the first line of the details.
+      const said = (i: any) => String((i.updates ?? []).at(-1)?.replace(/^\S+( \(\w+\))?:\s*/, '') ?? i.body ?? '').split('\n').find(Boolean)?.replace(/[*`]/g, '') ?? '';
+      const rows = (forUser as any[]).slice(0, allWaiting ? undefined : WAITING_SHOWN).map((i) => `<a href="/inbox?i=${esc(i.slug)}" class="row">
+          <span class="row-icon text-amber-500 [&>svg]:size-3.5">${WAITING}</span>
+          <span class="min-w-0 flex-1"><span class="flex items-baseline gap-2"><span class="min-w-0 flex-1 truncate">${esc(i.title)}</span><span class="shrink-0 text-xs tabular-nums text-stone-500">${ago(i.created)}</span></span>
+            ${said(i) ? `<span class="row-meta truncate">${esc(said(i))}</span>` : ''}</span>
+        </a>`).join('');
+      const more = forUser.length > WAITING_SHOWN ? `<button type="button" class="row-foot" data-more-waiting>${allWaiting ? 'Show fewer' : `Show ${forUser.length - WAITING_SHOWN} more`}</button>` : '';
+      $('waiting').innerHTML = `<div class="group-h pt-5!"><span>Waiting on you</span><span class="font-normal opacity-60">${forUser.length}</span><span class="ml-auto flex items-center gap-3 font-normal"><span>${forKoji.length} for ${esc(AGENT)}</span><a href="/inbox" class="quiet-btn font-normal">Open inbox</a></span></div>
+        ${rows || '<p class="px-4 py-1 text-sm text-stone-500 md:px-3">Nothing waiting on you.</p>'}${more}`;
+    }
+
+    function usageHint(id: string) {
+      return id === 'claude' ? 'Every Claude run brings one; Test in Setup gets one now.' : id === 'copilot' ? 'Needs <code>gh</code> logged in to the same GitHub account.' : '';
+    }
+
+    function renderHarnesses() {
+      $('harnesses').innerHTML = (state.harnesses as Harness[]).map((h) => {
+        const key = `h-${h.id}`;
+        const issue = [state.scan, state.heartbeat, state.cycles.dream, state.cycles.improve].find((j: any) => j.harness === h.id && j.harnessProblem)?.harnessProblem;
+        return `<details class="rowfold" data-key="${key}" ${isOpen(key)}>
+          <summary class="set-row">
+            <span class="min-w-0 flex-1"><span class="block">${esc(h.label)}</span><span class="set-help block first-letter:uppercase ${issue ? 'text-red-600 dark:text-red-400' : ''}">${esc(issue ?? (h.available ? 'Installed' : h.why))}</span></span>
+            <input type="checkbox" class="switch" aria-label="Use ${esc(h.label)}" data-harness-toggle="${h.id}" ${h.enabled ? 'checked' : ''}>
+            <span class="chev">${CHEV}</span>
+          </summary>
+          <div class="space-y-1.5 px-4 pb-3 text-xs text-stone-500"><div class="flex items-center justify-between gap-3"><div>${capBadges(h.caps)}</div><button class="quiet-btn" type="button" data-run="check" data-harness="${h.id}" ${h.available && !state.current ? '' : 'disabled'} title="Send a cheap ping">Test</button></div><p>${esc(h.note)}</p>${h.caps && !h.caps.limits ? '<p>No subscription limits to track.</p>' : state.usage?.[h.id] ? `<p>Usage read ${when(state.usage[h.id].at)} · ${esc(state.usage[h.id].source)}</p>` : `<p>No usage reading yet. ${usageHint(h.id)}</p>`}</div>
+        </details>`;
+      }).join('');
+    }
+
+    function renderApp() {
+      const a = state.app ?? {}, b = a.build;
+      $('app').innerHTML = state.draining ? 'Restarting after the current job…'
+        : !a.since ? 'Started without the supervisor, so it can’t rebuild itself. Start it with <code>node app/up.mjs</code>.'
+        : `Up since ${when(a.since)}${a.commit ? ` · <code>${esc(a.commit)}</code>` : ''}` +
+          (b && !b.ok ? ` · <span class="text-red-600 dark:text-red-400">last rebuild failed: ${esc(b.message)} (see <code>logs/app-build.log</code>)</span>` : '');
+    }
+
+    let settingsDirty = false;
+    function renderSettings() {
+      const f = $('settings') as HTMLFormElement;
+      if (settingsDirty || f.contains(document.activeElement)) return; // don't clobber while editing
+      const sel = (name: string, v: string, harness: string) => `<select class="input" name="${name}">${modelOptions(hModels(harness), v)}</select>`;
+      // Switched-on harnesses, plus the job's current one so it never silently changes.
+      const hsel = (name: string, v: string) => `<select class="input" name="${name}">${(state.harnesses as Harness[]).filter((h) => h.enabled || h.id === v)
+        .map((h) => `<option value="${h.id}" ${h.id === v ? 'selected' : ''}>${esc(h.label)}${h.available ? '' : ' (not installed)'}</option>`).join('')}</select>`;
+      const eff = (name: string, model: string, v: string | null) => {
+        const none = MODEL_EFFORT[model] === null;
+        return `<select class="input" name="${name}" ${none ? 'disabled' : ''}>${none ? '<option>n/a</option>' : effortOptions(v ?? MODEL_EFFORT[model])}</select>`;
+      };
+      const opt = (name: string, v: number | null, step = '1') => `<input class="input" type="number" step="${step}" name="${name}" placeholder="no limit" value="${v ?? ''}">`;
+      const n = (name: string, v: number, step = '1') => `<input class="input" type="number" step="${step}" name="${name}" value="${v}">`;
+      const row = (label: string, control: string) => `<label class="set-row"><span class="min-w-0 flex-1">${label}</span>${control}</label>`;
+      // One job: a row that says what it's set to, folding open to its controls.
+      const job = (key: string, icon: string, title: string, sum: string, rows: string) => `<details class="rowfold" data-key="${key}" ${isOpen(key)}>
+        <summary class="set-row"><span class="row-icon">${icon}</span><span class="min-w-0 flex-1">${title}<span class="set-help block truncate">${sum}</span></span><span class="chev">${CHEV}</span></summary>
+        <fieldset class="ml-4 divide-y divide-stone-200 border-t border-stone-200 dark:divide-stone-800 dark:border-stone-800"><legend class="sr-only">${title}</legend>${rows}</fieldset>
+      </details>`;
+      const cyc = (j: 'dream' | 'improve') => {
+        const c = state.cycles[j];
+        return job(`set-${j}`, j === 'dream' ? DREAM : IMPROVE, j === 'dream' ? 'Dream cycle' : 'Improvement cycle', `${runner(c.model, c.effort ?? MODEL_EFFORT[c.model])} · every ${c.everyHours} h`,
+          row('Harness', hsel(`${j}.harness`, c.harness)) + row('Model', sel(`${j}.model`, c.model, c.harness)) + row('Effort', eff(`${j}.effort`, c.model, c.effort)) +
+          row('Every (hours)', n(`${j}.everyHours`, c.everyHours)) + row('Max $ per run', opt(`${j}.maxUsd`, c.maxUsd, '0.05')) + row('Max minutes', opt(`${j}.maxMinutes`, c.maxMinutes)));
+      };
+      const sc = state.scan;
+      const scanSet = job('set-scan', SCAN, 'Inbox scan', `${runner(sc.model, sc.effort ?? MODEL_EFFORT[sc.model])} · every ${sc.everyMinutes} min`,
+        row('Harness', hsel('scan.harness', sc.harness)) + row('Model', sel('scan.model', sc.model, sc.harness)) + row('Effort', eff('scan.effort', sc.model, sc.effort)) +
+        row('Check every (minutes)', n('scan.everyMinutes', sc.everyMinutes)) + row('Max $ per run', opt('scan.maxUsd', sc.maxUsd, '0.05')) + row('Max minutes', opt('scan.maxMinutes', sc.maxMinutes)));
+      const h = state.heartbeat;
+      const hbSet = job('set-beat', BEAT, 'Heartbeat', h.enabled ? `${runner(h.model, h.effort)} · every ${span(h.minHours, h.maxHours)}` : 'Off',
+        row('Heartbeat on', `<input type="checkbox" class="switch" name="heartbeat.enabled" ${h.enabled ? 'checked' : ''}>`) +
+        row('Harness (check and beat)', hsel('heartbeat.harness', h.harness)) + row('Check model', sel('heartbeat.gateModel', h.gateModel, h.harness)) + row('Check effort', eff('heartbeat.gateEffort', h.gateModel, h.gateEffort)) +
+        row('Beat model', sel('heartbeat.model', h.model, h.harness)) + row('Beat effort', eff('heartbeat.effort', h.model, h.effort)) +
+        row('Min hours between beats', n('heartbeat.minHours', h.minHours, '0.01')) + row('Max hours between beats', n('heartbeat.maxHours', h.maxHours, '0.01')) +
+        row('Quiet from', `<input class="input" type="time" name="heartbeat.quietStart" value="${esc(h.quietStart)}">`) + row('Quiet until', `<input class="input" type="time" name="heartbeat.quietEnd" value="${esc(h.quietEnd)}">`) +
+        row('Time zone', `<input class="input" name="heartbeat.timeZone" value="${esc(h.timeZone ?? '')}" placeholder="e.g. Europe/Berlin" spellcheck="false" autocomplete="off">`) +
+        row('Max $ per beat', opt('heartbeat.maxUsd', h.maxUsd, '0.05')) + row('Max minutes', opt('heartbeat.maxMinutes', h.maxMinutes)));
+      f.innerHTML = `<h2 class="sect-h">Limits</h2><div class="surface"><label class="set-row"><span class="min-w-0 flex-1">Monthly cap ($)<span class="set-help block">Any limit left empty means no limit.</span></span>${opt('monthlyCapUsd', state.spend.capUsd)}</label></div>
+        <h2 class="sect-h">Background jobs</h2><div class="surface">${scanSet}${hbSet}${cyc('dream')}${cyc('improve')}</div>
+        <button id="settings-save" class="btn btn-primary sticky bottom-3 mt-3 hidden" type="submit">Save settings</button>`;
+    }
+
+    function render() {
+      $('toggle').textContent = state.paused ? 'Resume' : 'Pause';
+      $('toggle').classList.toggle('text-amber-600!', state.paused); // orange only when it's the thing to do
+      $('toggle').classList.toggle('dark:text-amber-400!', state.paused);
+      renderAttention(); renderNow(); renderReceipt(); renderWaiting(); renderScan(); renderHeartbeat(); renderCycle('dream'); renderCycle('improve'); renderSpend(); renderUsage(); renderRecent(); renderHarnesses(); renderApp(); renderSettings();
+    }
+
+    // Overview or Setup, from the address (#setup), so a link can land on either and Back works.
+    function showView() {
+      const setup = location.hash === '#setup';
+      $('view-overview').classList.toggle('hidden', setup);
+      $('view-setup').classList.toggle('hidden', !setup);
+      for (const b of document.querySelectorAll<HTMLElement>('[data-view]')) b.setAttribute('aria-selected', String((b.dataset.view === 'setup') === setup));
+    }
+    window.addEventListener('hashchange', () => { showView(); window.scrollTo(0, 0); });
+    $('views').addEventListener('click', (e) => {
+      const b = (e.target as HTMLElement).closest('[data-view]') as HTMLElement | null;
+      if (b) location.hash = b.dataset.view === 'setup' ? '#setup' : '#now';
+    });
+    showView();
+
+    async function refresh() {
+      const r = await fetch('/api/status');
+      if (r.status === 401) return (location.href = '/login');
+      state = await r.json();
+      MODEL_EFFORT = state.modelEffort;
+      logLines = state.current?.log ?? [];
+      render();
+    }
+
+    $('toggle').onclick = () => post({ action: state.paused ? 'resume' : 'pause' });
+    $('rebuild').onclick = () => post({ action: 'restart' }).then((ok) => ok && toast('Rebuilding. This page reconnects when the app is back.'));
+    document.addEventListener('click', (e) => {
+      const el = e.target as HTMLElement;
+      const b = el.closest('[data-run]') as HTMLElement | null;
+      if (b) post({ action: 'run', job: b.dataset.run, harness: b.dataset.harness });
+      if (el.closest('[data-rebuild]')) $('rebuild').click();
+      const land = el.closest('[data-open],[data-focus]') as HTMLElement | null;
+      if (land?.dataset.open) { openFolds.add(land.dataset.open); renderHarnesses(); }
+      if (land?.dataset.focus) setTimeout(() => document.querySelector<HTMLElement>(`[name=${land.dataset.focus}]`)?.focus(), 50); // after the view switch scrolls to the top
+      if (el.closest('[data-more-runs]')) { allRuns = !allRuns; renderRecent(); }
+      if (el.closest('[data-more-waiting]')) { allWaiting = !allWaiting; renderWaiting(); }
+      const seen = (el.closest('[data-see-commit]') as HTMLElement | null)?.dataset.seeCommit;
+      if (seen) { ($('changes') as HTMLDetailsElement).open = true; (document.getElementById(`commit-${seen}`) ?? $('changes')).scrollIntoView({ block: 'center' }); }
+    });
+    $('harnesses').addEventListener('change', (e) => {
+      const t = e.target as HTMLInputElement;
+      const id = t.dataset.harnessToggle;
+      if (!id) return;
+      const alertBox = $('harness-alert');
+      alertBox.classList.add('hidden');
+      if (!t.checked) {
+        const jobs = ([['Dream cycle', state.cycles.dream], ['Improvement cycle', state.cycles.improve], ['Inbox scan', state.scan], ['Heartbeat', state.heartbeat]] as [string, { harness: string }][])
+          .filter(([, j]) => j.harness === id).map(([name]) => name);
+        if (jobs.length) {
+          const label = (state.harnesses as Harness[]).find((h) => h.id === id)?.label ?? id;
+          alertBox.textContent = `Can't turn off ${label}: its models are still selected for ${jobs.join(', ')}. Clear out that use first (pick another harness in each job's settings), then turn it off.`;
+          alertBox.classList.remove('hidden');
+          alertBox.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+          t.checked = true;
+          return;
+        }
+      }
+      post({ action: 'settings', harnesses: { [id]: t.checked } });
+    });
+    const syncEffort = (model: HTMLSelectElement) => {
+      const effortName = model.name.replace(/model$/, 'effort').replace(/Model$/, 'Effort');
+      const effort = document.querySelector(`select[name="${effortName}"]`) as HTMLSelectElement;
+      const def = MODEL_EFFORT[model.value];
+      effort.disabled = def === null;
+      effort.innerHTML = def === null ? '<option>n/a</option>' : effortOptions(def);
+    };
+    // A limit that fails the browser's check may sit in a closed fold: open it so the message can show.
+    $('settings').addEventListener('invalid', (e) => (e.target as HTMLElement).closest('details')?.setAttribute('open', ''), true);
+    // Once edited, refreshes leave the form alone until Save, and Save wakes up.
+    $('settings').addEventListener('input', () => { settingsDirty = true; $('settings-save').classList.remove('hidden'); });
+    $('settings').addEventListener('change', (e) => {
+      const t = e.target as HTMLSelectElement;
+      if (/\.(model|gateModel)$/.test(t.name ?? '')) return syncEffort(t);
+      if (!/\.harness$/.test(t.name ?? '')) return;
+      // New harness: offer only the models it can run.
+      const job = t.name.split('.')[0], models = hModels(t.value);
+      for (const m of document.querySelectorAll<HTMLSelectElement>(`select[name="${job}.model"], select[name="${job}.gateModel"]`)) {
+        const keep = models.includes(m.value) ? m.value : models.includes('claude-sonnet-5-5') ? 'claude-sonnet-5-5' : models[0];
+        m.innerHTML = modelOptions(models, keep);
+        syncEffort(m);
+      }
+    });
+    ($('settings') as HTMLFormElement).onsubmit = (e) => {
+      e.preventDefault();
+      const fd = new FormData(e.target as HTMLFormElement);
+      const body: any = { action: 'settings', dream: {}, improve: {}, scan: {}, heartbeat: {} };
+      for (const [k, v] of fd) {
+        const [a, b] = k.split('.');
+        if (b) body[a][b] = v; else body[a] = v;
+      }
+      body.heartbeat.enabled = ((e.target as HTMLFormElement).querySelector('[name="heartbeat.enabled"]') as HTMLInputElement).checked;
+      (document.activeElement as HTMLElement)?.blur();
+      settingsDirty = false;
+      post(body).then((ok) => ok && toast('Settings saved'));
+    };
+
+    // New agent: browse folders on the home machine (server-side), then clone into the one picked. The server says where:
+    // the folder itself if it's empty, else a fresh koji-copy folder inside it.
+    let naDir = '', naTarget = '';
+    const naInput = (id: string) => $(id) as HTMLInputElement;
+    async function naLoad(dir?: string) {
+      const r = await fetch('/api/instances' + (dir ? '?dir=' + encodeURIComponent(dir) : ''));
+      if (!r.ok) return toast('Could not read that folder');
+      const j = await r.json();
+      naDir = j.dir; naTarget = j.target;
+      naInput('na-dir').value = j.dir;
+      ($('na-up') as HTMLButtonElement).disabled = !j.parent;
+      $('na-up').dataset.dir = j.parent ?? '';
+      $('na-roots').innerHTML = j.roots.length > 1 ? j.roots.map((d: string) => `<button type="button" class="rounded-lg border border-stone-300 px-2 py-0.5 text-xs dark:border-stone-700" data-dir="${esc(d)}">${esc(d)}</button>`).join('') : '';
+      $('na-dirs').innerHTML = j.dirs.map((d: string) => `<button type="button" class="flex w-full items-center gap-2 px-3 py-1.5 text-left hover:bg-stone-100 dark:hover:bg-stone-800 [&>svg]:size-4 [&>svg]:text-stone-500" data-dir="${esc(j.dir + (j.dir.endsWith(j.sep) ? '' : j.sep) + d)}">${FOLDER}${esc(d)}</button>`).join('')
+        || '<p class="px-3 py-2 text-stone-500">No folders here.</p>';
+      $('na-target').textContent = j.inside ? "Pick a folder outside this agent's own folder." : `Clones into: ${j.target}`;
+      ($('na-create') as HTMLButtonElement).disabled = j.inside;
+    }
+    $('new-agent').addEventListener('toggle', () => { if (($('new-agent') as HTMLDetailsElement).open && !naDir) naLoad(); });
+    $('new-agent').addEventListener('click', (e) => {
+      const b = (e.target as HTMLElement).closest('[data-dir]') as HTMLElement | null;
+      if (b?.dataset.dir) naLoad(b.dataset.dir);
+    });
+    naInput('na-dir').addEventListener('change', () => naLoad(naInput('na-dir').value.trim()));
+    $('na-create').onclick = async () => {
+      if (!confirm(`Clone ${AGENT} into\n${naTarget}?\nYou'll name it on its first page.`)) return;
+      const b = $('na-create') as HTMLButtonElement;
+      b.disabled = true; b.textContent = 'Creating…';
+      try {
+        const r = await fetch('/api/instances', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ dir: naDir }) });
+        const j = await r.json().catch(() => ({}));
+        $('na-out').classList.remove('hidden');
+        $('na-out').textContent = r.ok ? j.output : `Failed: ${j.error ?? r.status}`;
+        if (r.ok) { toast('Copy created'); naLoad(naDir); }
+      } finally {
+        b.disabled = false; b.textContent = 'Clone here';
+      }
+    };
+
+    // Engine card: only shows in a copy. Asks the server to dry-run app/sync-engine.mjs against the base repo's git URL or the main Koji's folder.
+    const ENGINE_WORD: Record<string, string> = { add: 'new', update: 'updated', merge: 'merged', delete: 'removed', conflict: 'needs a merge' };
+    async function engineCheck(source?: string) {
+      const note = $('engine-note');
+      note.textContent = 'Checking…';
+      const r = source === undefined ? await fetch('/api/engine-update') : await fetch('/api/engine-update', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ action: 'source', path: source }) });
+      const j = await r.json().catch(() => ({}));
+      if (!r.ok) { note.textContent = j.error ?? 'Could not check.'; return; }
+      if (!j.copy) return; // the main agent has nothing to update from
+      $('engine').classList.remove('hidden');
+      naInput('engine-auto').checked = j.auto?.enabled !== false;
+      $('engine-auto-note').textContent = j.auto?.lastResult ? `Last automatic check: ${j.auto.lastResult}` : '';
+      const needSource = j.state === 'unset' || j.state === 'missing';
+      $('engine-src').classList.toggle('hidden', !needSource);
+      $('engine-src').classList.toggle('flex', needSource);
+      if (needSource) naInput('engine-path').value = j.source ?? '';
+      ($('engine-apply') as HTMLButtonElement).classList.toggle('hidden', !j.behind);
+      const files: any[] = j.files ?? [];
+      $('engine-files').classList.toggle('hidden', !files.length);
+      $('engine-files').innerHTML = files.map((f) => `<div class="flex gap-2 py-0.5"><span class="w-24 shrink-0 text-stone-500">${esc(ENGINE_WORD[f.action] ?? f.action)}</span><code class="break-all">${esc(f.f)}</code></div>`).join('');
+      const conflicts: string[] = j.conflicts ?? [];
+      $('engine-conflicts').classList.toggle('hidden', !conflicts.length);
+      $('engine-conflicts').innerHTML = conflicts.map((f) => `<div class="flex flex-wrap items-center gap-2"><code class="mr-auto break-all">${esc(f)}</code><button class="btn" type="button" data-resolve="${esc(f)}" data-choice="mine">Keep mine</button><button class="btn" type="button" data-resolve="${esc(f)}" data-choice="theirs">Take theirs</button></div>`).join('');
+      const ver = j.haveVersion ? `${esc(j.haveVersion)} ` : '';
+      note.innerHTML = j.state === 'unset' ? `Paste a git URL or the folder of the main ${esc(AGENT)} to check for updates.`
+        : j.state === 'missing' ? `Can’t find <code class="break-all">${esc(j.source)}</code> on this machine. Paste the right folder or a git URL.`
+        : j.state === 'error' ? `<span class="text-red-600">${esc(j.error)}</span>`
+        : j.behind ? `Update available${j.version ? ` (${esc(j.version)})` : ''}: ${files.filter((f) => f.action !== 'keep' && f.action !== 'skip').length} files. Your own edits are kept. One commit, undone with <code>git revert HEAD</code>.`
+        : `Up to date${j.have ? ` · engine ${ver}<code>${esc(j.have)}</code>` : ''}${j.source === 'library' ? ' · from the library' : ''}. ${files.length ? 'Your local edits are kept.' : ''}`;
+    }
+    $('engine-check').onclick = () => engineCheck();
+    $('engine-auto').onchange = async (e) => {
+      await fetch('/api/engine-update', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ action: 'auto', enabled: (e.target as HTMLInputElement).checked }) });
+      engineCheck();
+    };
+    $('engine-conflicts').onclick = async (e) => {
+      const b = (e.target as HTMLElement).closest<HTMLButtonElement>('button[data-resolve]');
+      if (!b) return;
+      const r = await fetch('/api/engine-update', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ action: 'resolve', path: b.dataset.resolve, choice: b.dataset.choice }) });
+      const j = await r.json().catch(() => ({}));
+      toast(r.ok ? (b.dataset.choice === 'mine' ? 'Kept yours' : 'Took the incoming text') : j.error ?? 'Could not resolve');
+      engineCheck();
+    };
+    $('engine-save').onclick = () => engineCheck(naInput('engine-path').value.trim());
+    $('engine-apply').onclick = async () => {
+      if (!confirm('Apply the engine update? It becomes one commit you can revert, and the app restarts.')) return;
+      const b = $('engine-apply') as HTMLButtonElement;
+      b.disabled = true; b.textContent = 'Applying…';
+      try {
+        const r = await fetch('/api/engine-update', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ action: 'apply' }) });
+        const j = await r.json().catch(() => ({}));
+        if (!r.ok) return toast(j.error ?? 'Update failed');
+        toast(j.restart ? 'Updated. Rebuilding; this page reconnects when the app is back.' : 'Updated. Run node app/up.mjs to rebuild.');
+        engineCheck();
+      } finally { b.disabled = false; b.textContent = 'Apply update'; }
+    };
+    engineCheck();
+
+    // Library card: only shows on the main agent. Publishing the engine bundle is a production deploy, so it only runs from this click.
+    async function libraryCheck() {
+      const note = $('library-note');
+      note.textContent = 'Checking…';
+      const r = await fetch('/api/library-publish');
+      const j = await r.json().catch(() => ({}));
+      if (!r.ok) { note.textContent = j.error ?? 'Could not check.'; return; }
+      if (!j.main) return; // a copy has nothing to publish
+      $('library').classList.remove('hidden');
+      const groups: { id: string; subject: string; files: { path: string; kind: string }[]; needs: { id: string; path: string }[] }[] = j.groups ?? [];
+      ($('library-publish') as HTMLButtonElement).classList.toggle('hidden', !j.behind);
+      $('library-files').classList.toggle('hidden', !groups.length);
+      // Nothing is ticked by default: a publish only sends what you pick.
+      $('library-files').innerHTML = (groups.length > 1 ? `<label class="flex items-center gap-2 pb-1 font-medium"><input type="checkbox" id="library-all"> Check all</label>` : '') + groups.map((g) => `<div class="py-1"><label class="flex items-start gap-2"><input type="checkbox" class="library-pick mt-0.5" value="${esc(g.id)}"><span class="min-w-0"><b>${esc(g.subject)}</b> <code>${esc(g.id)}</code>` +
+        `<details class="rowfold"><summary class="flex items-center gap-1 text-stone-500">${g.files.length} file${g.files.length === 1 ? '' : 's'}${g.needs.length ? ` · needs ${esc([...new Set(g.needs.map((n) => n.id))].join(', '))}` : ''}<span class="chev size-3 [&>svg]:size-3">${CHEV}</span></summary>` +
+        g.files.map((c) => `<div><code class="break-all">${{ add: '+', change: '~', remove: '−' }[c.kind] ?? ''} ${esc(c.path)}</code></div>`).join('') + `</details></span></label></div>`).join('');
+      libraryPicked();
+      note.innerHTML = j.state === 'error' ? `<span class="text-red-600">${esc(j.error)}</span>`
+        : j.behind ? `${j.behind} unpublished change${j.behind === 1 ? '' : 's'} (live is <code>${esc(j.published)}</code>). Tick what to ship.`
+        : 'Library is current.';
+    }
+    const libraryIds = () => [...document.querySelectorAll<HTMLInputElement>('.library-pick:checked')].map((x) => x.value);
+    function libraryPicked() {
+      const b = $('library-publish') as HTMLButtonElement;
+      const n = libraryIds().length;
+      b.disabled = !n;
+      b.textContent = n ? `Publish ${n}` : 'Publish';
+      const all = document.getElementById('library-all') as HTMLInputElement | null;
+      if (all) {
+        const total = document.querySelectorAll('.library-pick').length;
+        all.checked = n === total;
+        all.indeterminate = n > 0 && n < total;
+      }
+    }
+    $('library-files').onchange = (e) => {
+      const t = e.target as HTMLInputElement;
+      if (t.id === 'library-all') document.querySelectorAll<HTMLInputElement>('.library-pick').forEach((x) => (x.checked = t.checked));
+      libraryPicked();
+    };
+    async function libraryAct(action: 'publish' | 'undo', label: string, ask: string) {
+      if (!confirm(ask)) return;
+      const out = $('library-out');
+      const bs = [$('library-publish'), $('library-undo')] as HTMLButtonElement[];
+      bs.forEach((b) => (b.disabled = true));
+      const b = $(action === 'publish' ? 'library-publish' : 'library-undo') as HTMLButtonElement;
+      b.textContent = action === 'publish' ? 'Publishing…' : 'Rolling back…';
+      try {
+        const r = await fetch('/api/library-publish', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ action, ids: libraryIds() }) });
+        const j = await r.json().catch(() => ({}));
+        out.classList.remove('hidden');
+        out.textContent = r.ok ? j.output : `Failed: ${j.error ?? r.status}`;
+        toast(r.ok ? label : 'Failed, see the output');
+        libraryCheck();
+      } finally { bs.forEach((x) => (x.disabled = false)); b.textContent = action === 'publish' ? 'Publish' : 'Undo last publish'; libraryPicked(); }
+    }
+    $('library-publish').onclick = () => libraryAct('publish', 'Published', `Publish the ${libraryIds().length} ticked change(s) to the live library? Unticked changes stay unpublished. This is a production deploy.`);
+    $('library-undo').onclick = () => libraryAct('undo', 'Rolled back', 'Roll the live library back to the previous version?');
+    libraryCheck();
+
+    // What changed card: Koji's recent self-commits, each with a copy-only undo line.
+    async function changesLoad() {
+      const r = await fetch('/api/changes');
+      if (!r.ok) return;
+      const { commits } = await r.json() as { commits: { hash: string; when: string; subject: string; files: string[] }[] };
+      $('changes-note').textContent = commits.length ? `· last ${commits.length}` : '· nothing in the last 7 days';
+      $('changes-list').innerHTML = commits.map((c) => `<div id="commit-${esc(c.hash)}" class="flex items-start gap-2 py-2"><div class="min-w-0 flex-1"><div class="break-words text-stone-900 dark:text-stone-100">${esc(c.subject)}</div><div class="truncate text-xs text-stone-500"><code>${esc(c.hash)}</code> · ${when(c.when)} · ${esc(c.files.slice(0, 3).join(', '))}${c.files.length > 3 ? ` +${c.files.length - 3} more` : ''}</div></div><button class="quiet-btn" type="button" data-undo="${esc(c.hash)}">Copy undo</button></div>`).join('');
+    }
+    $('changes-list').onclick = async (e) => {
+      const b = (e.target as HTMLElement).closest('[data-undo]') as HTMLElement | null;
+      if (!b) return;
+      const text = `git revert ${b.dataset.undo}`;
+      try { await navigator.clipboard.writeText(text); }
+      catch { // no clipboard API over plain http (e.g. a phone on Tailscale)
+        const ta = Object.assign(document.createElement('textarea'), { value: text });
+        document.body.append(ta); ta.select(); document.execCommand('copy'); ta.remove();
+      }
+      toast('Copied');
+    };
+    changesLoad();
+
+    const es = onChange(() => refresh());
+    es.addEventListener('log', (e) => {
+      logLines.push(JSON.parse((e as MessageEvent).data));
+      const log = document.getElementById('log');
+      if (log) { log.textContent = logLines.join('\n'); log.scrollTop = log.scrollHeight; }
+      const lastLine = document.getElementById('log-last');
+      if (lastLine) lastLine.textContent = logLines.at(-1) ?? '';
+    });
+    setInterval(refresh, 60_000); // keeps "in 3 h" labels fresh
+    refresh();
+  </script>
+  <script>
+    import { $, toast, postJson, AGENT } from '../scripts/ui';
+    // Phone notifications: needs HTTPS (the Tailscale address) and a tap to grant permission.
+    const b64 = (s: string) => Uint8Array.from(atob(s.replace(/-/g, '+').replace(/_/g, '/')), (c) => c.charCodeAt(0));
+    const note = $('push-note'), toggle = $('push-toggle') as HTMLButtonElement, test = $('push-test');
+    async function paint() {
+      if (!('serviceWorker' in navigator) || !('PushManager' in window)) {
+        note.textContent = "This browser can't do push. Open the app over its HTTPS address.";
+        return;
+      }
+      const reg = await navigator.serviceWorker.ready;
+      const on = !!(await reg.pushManager.getSubscription()) && Notification.permission === 'granted';
+      note.textContent = on ? `${AGENT} can notify this device.` : Notification.permission === 'denied' ? 'Blocked in the browser settings for this site.' : 'Off on this device.';
+      toggle.textContent = on ? 'Turn off' : 'Turn on';
+      toggle.disabled = Notification.permission === 'denied';
+      test.classList.toggle('hidden', !on);
+    }
+    toggle.onclick = async () => {
+      const reg = await navigator.serviceWorker.ready;
+      const sub = await reg.pushManager.getSubscription();
+      if (sub && Notification.permission === 'granted') {
+        await postJson('/api/push', { action: 'unsubscribe', endpoint: sub.endpoint });
+        await sub.unsubscribe();
+      } else if (await Notification.requestPermission() === 'granted') {
+        const { publicKey } = await (await fetch('/api/push')).json();
+        const s = sub ?? await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: b64(publicKey) });
+        if (await postJson('/api/push', { action: 'subscribe', subscription: s.toJSON() })) toast('Notifications on');
+      }
+      paint();
+    };
+    test.onclick = async () => { if (await postJson('/api/push', { action: 'test' })) toast('Sent'); };
+    paint();
+
+    // Sign-in card: both actions rotate the login secret, which ends every session and terminal ticket.
+    $('signout-all').onclick = async () => {
+      if (!confirm('Sign out every device, this one included?')) return;
+      if (await postJson('/api/account', { action: 'signout-all' })) location.href = '/login';
+    };
+    const pw = $('pw-form') as HTMLFormElement;
+    pw.onsubmit = async (e) => {
+      e.preventDefault();
+      if (await postJson('/api/account', { action: 'password', ...Object.fromEntries(new FormData(pw)) })) {
+        pw.reset();
+        toast('Password changed. Other devices are signed out.');
+      }
+    };
+  </script>
+</Layout>
