@@ -26,7 +26,7 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 import { execFileSync, spawnSync } from 'node:child_process';
 import { listFiles, readFileAt, readSeedAt, isEngine, isSeed, renameFor } from './engine.mjs';
-import { newestTag } from './auto-update.mjs';
+import { newestTag, yankedTags, compareTags } from './auto-update.mjs';
 
 const args = process.argv.slice(2);
 const apply = args.includes('--apply');
@@ -48,6 +48,7 @@ const isUrl = (s) => /^(https?|ssh|git|file):\/\//i.test(s) || /^[\w.-]+@[\w.-]+
 const hideLogin = (u) => u.replace(/^([a-z+]+:\/\/)[^/@]*@/i, '$1'); // never print or record user:token@
 let srcUrl = null;
 let version = null; // the release tag taken from a git URL, if it has any
+let haveYanked = false; // this copy's own release was pulled upstream (a yanked/ tag): the app files one inbox item about it
 let src = srcArg ? path.resolve(srcArg) : null;
 if (srcArg && isUrl(srcArg)) {
   srcUrl = hideLogin(srcArg);
@@ -55,9 +56,21 @@ if (srcArg && isUrl(srcArg)) {
   process.on('exit', () => fs.rmSync(tmp, { recursive: true, force: true }));
   const env = { ...process.env, GIT_TERMINAL_PROMPT: '0' };
   const lastLine = (r) => hideLogin(((r.stderr || r.error?.message || '').trim().split('\n').pop()) ?? '');
+  // Git matches `v*` against the tail of a ref, so it also lists a yank marker, yanked/vX.Y.Z (newestTag skips those).
   const ls = spawnSync('git', ['ls-remote', '--tags', '--refs', '--', srcArg, 'v*'], { encoding: 'utf8', env });
   if (ls.status !== 0) fail(`Could not reach ${srcUrl}: ${lastLine(ls)}`);
   version = newestTag(ls.stdout);
+  // Never downgrade: the newest tag that is not yanked is older than what this copy has (it took one that was pulled),
+  // or every release was pulled. The merge base is this copy's own .engine-base, so stepping back through it would be unsafe.
+  const have = (() => { try { return JSON.parse(fs.readFileSync(path.join(COPY, '.engine-version'), 'utf8')).version; } catch { return null; } })();
+  haveYanked = !!have && yankedTags(ls.stdout).has(have);
+  const hasReleases = /refs\/tags\/v\d+\.\d+\.\d+$/m.test(ls.stdout);
+  if (resolveAt < 0 && ((version && have && /^v\d+\.\d+\.\d+$/.test(have) && compareTags(version, have) < 0) || (!version && hasReleases))) {
+    const nm = fs.existsSync(path.join(COPY, 'AGENTS.md')) ? fs.readFileSync(path.join(COPY, 'AGENTS.md'), 'utf8').match(/> Your name is \*\*([^*]+)\*\*/)?.[1] ?? 'Koji' : 'Koji';
+    if (asJson) console.log(JSON.stringify({ name: nm, rev: '', ...(version && { version }), priority: 'normal', behind: false, ...(haveYanked && { haveYanked }), counts: {}, files: [] }));
+    else console.log(`${nm} is up to date: ${version ? `the newest release that is not pulled is ${version}, older than the ${have} this copy has` : 'every release was pulled'}. Nothing was changed.`);
+    process.exit(0);
+  }
   const c = spawnSync('git', ['-c', 'advice.detachedHead=false', 'clone', '--depth', '1', '--quiet', ...(version ? ['--branch', version] : []), '--', srcArg, tmp], { encoding: 'utf8', env });
   if (c.status !== 0) fail(`Could not clone ${srcUrl}: ${hideLogin(((c.stderr || c.error?.message || '').trim().split('\n').pop()) ?? '')}`);
   src = tmp;
@@ -220,7 +233,7 @@ if (asJson) {
   // "behind" = something would be written; keep and skip never change a file, so they don't count. A notice writes an item.
   const behind = plan.some((p) => ['add', 'update', 'merge', 'delete', 'conflict', 'notice'].includes(p.action));
   const counts = Object.fromEntries([...order, 'same'].map((a) => [a, count(a)]));
-  console.log(JSON.stringify({ name, rev: rev7, ...(version && { version }), priority, behind, counts, files: changes.map(({ f, action, note }) => ({ f, action, note })) }));
+  console.log(JSON.stringify({ name, rev: rev7, ...(version && { version }), ...(haveYanked && { haveYanked }), priority, behind, counts, files: changes.map(({ f, action, note }) => ({ f, action, note })) }));
   process.exit(0);
 }
 for (const p of changes) console.log(`${p.action.padEnd(8)} ${p.f}${p.note ? `  (${p.note})` : ''}`);

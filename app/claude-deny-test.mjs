@@ -55,6 +55,11 @@ test('scan runs keep the web tools they asked for', () => {
     ['PowerShell', 'Bash(git *)', 'NotebookEdit', 'Bash(npx wrangler deploy)']);
 });
 
+test('a rule the run already allows in another spelling, or a narrower one, is not denied', () => {
+  writeSettings(tmp, 'settings.local.json', ['Bash(git add *)', "Bash(git commit -q -m 'x' *)", 'Bash(git push *)', 'Bash(gitk *)']);
+  assert.deepEqual(denied({ allowedTools: CYCLE_TOOLS }), ['PowerShell', 'Bash(git *)', 'NotebookEdit', 'Bash(git push *)', 'Bash(gitk *)']);
+});
+
 // Guard rails for the shipped repo settings (deny beats allow: a broad rule there would break background runs).
 // Reads .claude/settings.json, or the file in SHIPPED_SETTINGS to check a staged copy first. Skips if there is none.
 const shippedFile = process.env.SHIPPED_SETTINGS ?? path.join(here, '..', '.claude', 'settings.json');

@@ -84,7 +84,7 @@ const name = agentName();
         <button type="button" id="jump" class="jump hidden"></button>
         <div class="composer relative">
           <div id="refs" class="absolute bottom-full left-0 right-0 z-10 mb-1 hidden max-h-64 overflow-y-auto rounded-lg border border-stone-200 bg-white text-sm shadow-lg dark:border-stone-700 dark:bg-stone-900"></div>
-          <textarea id="msg" name="message" rows="1" class="sm:min-h-15" placeholder={`Message ${name}…`}></textarea>
+          <textarea id="msg" name="message" rows="1" class="sm:min-h-15" placeholder={`Message ${name}… / for skills`}></textarea>
           <div class="flex items-center gap-1">
             <input id="file" type="file" multiple class="hidden" />
             <button id="attach" type="button" class="icon-btn" aria-label="Attach files" title="Attach files"><svg viewBox="0 0 24 24" class="size-4.5" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 11.5l-8.6 8.6a5.5 5.5 0 0 1-7.8-7.8l8.6-8.6a3.7 3.7 0 0 1 5.2 5.2l-8.6 8.6a1.8 1.8 0 0 1-2.6-2.6l8-8" /></svg></button>
@@ -615,6 +615,7 @@ const name = agentName();
         if (working() && await postJson('/api/control', { action: 'stop', chatId: current })) toast('Stopped');
         return;
       }
+      if (text === '/clear') { t.value = ''; grow(); refClose(); return clearNow(); }
       const id = await ensureChat();
       if (!id) return;
       streamText = ''; streamLines = []; stepsOpen = false;
@@ -632,15 +633,36 @@ const name = agentName();
     $('msg').addEventListener('input', () => { grow(); renderBusy(); });
     // "@word" in the composer: pick a chat, note or page and its path goes in as plain text.
     const refsEl = $('refs');
-    let refHits: { kind: string; label: string; path: string }[] = [], refSel = 0, refSeq = 0;
+    // A leading "/" lists commands instead: /clear, then the skills a person can call (this chat's folder first, then Koji's).
+    let refHits: { kind: string; label: string; path: string; cmd?: string }[] = [], refSel = 0, refSeq = 0;
+    const slashQuery = () => ($('msg') as HTMLTextAreaElement).value.match(/^\/([\w:-]*)$/);
+    let skillCache: { folder: string; list: { name: string; description: string }[] } | null = null;
+    async function commands() {
+      const folder = field('folder').value.trim();
+      if (skillCache?.folder !== folder) {
+        const j = await fetch(`/api/skills?folder=${encodeURIComponent(folder)}`).then((r) => r.json()).catch(() => null);
+        if (j) skillCache = { folder, list: j.skills };
+      }
+      return [{ kind: 'cmd', cmd: 'clear', label: '/clear', path: 'Fresh start: same chat, new session' },
+        ...(skillCache?.list ?? []).map((k) => ({ kind: 'cmd', cmd: k.name, label: `/${k.name}`, path: k.description }))];
+    }
     const refQuery = () => { const t = $('msg') as HTMLTextAreaElement; return t.value.slice(0, t.selectionStart).match(/(?:^|\s)@([^\s@]*)$/); };
     const refClose = () => { refHits = []; refsEl.classList.add('hidden'); };
     const refDraw = () => {
-      refsEl.innerHTML = refHits.map((r, i) => `<button type="button" data-i="${i}" class="flex w-full items-baseline gap-2 px-3 py-2 text-left ${i === refSel ? 'bg-stone-100 dark:bg-stone-800' : ''}"><span class="text-xs text-stone-500">${r.kind}</span><span class="truncate">${esc(r.label)}</span><span class="ml-auto truncate text-xs text-stone-500">${esc(r.path)}</span></button>`).join('');
+      refsEl.innerHTML = refHits.map((r, i) => `<button type="button" data-i="${i}" class="flex w-full items-baseline gap-2 px-3 py-2 text-left ${i === refSel ? 'ref-on bg-stone-100 dark:bg-stone-800' : ''}">`
+        + (r.cmd ? `<span class="shrink-0 font-medium">${esc(r.label)}</span><span class="truncate text-xs text-stone-500">${esc(r.path)}</span>`
+          : `<span class="text-xs text-stone-500">${r.kind}</span><span class="truncate">${esc(r.label)}</span><span class="ml-auto truncate text-xs text-stone-500">${esc(r.path)}</span>`) + '</button>').join('');
+      refsEl.querySelector('.ref-on')?.scrollIntoView({ block: 'nearest' });
       refsEl.classList.toggle('hidden', !refHits.length);
     };
     const refPick = (i: number) => {
       const t = $('msg') as HTMLTextAreaElement, m = refQuery(), r = refHits[i];
+      if (r?.cmd) {
+        refClose();
+        if (r.cmd === 'clear') { t.value = ''; grow(); renderBusy(); clearNow(); }
+        else { t.value = `/${r.cmd} `; grow(); renderBusy(); t.focus(); }
+        return;
+      }
       if (!m || !r) return refClose();
       const start = t.selectionStart - m[1].length - 1;
       t.value = t.value.slice(0, start) + r.path + ' ' + t.value.slice(t.selectionStart);
@@ -649,6 +671,13 @@ const name = agentName();
     };
     refsEl.addEventListener('mousedown', (e) => { e.preventDefault(); const b = (e.target as HTMLElement).closest('button'); if (b) refPick(Number(b.dataset.i)); });
     const refUpdate = async () => {
+      const sl = slashQuery();
+      if (sl) {
+        const seq = ++refSeq, all = await commands(), q = sl[1].toLowerCase();
+        if (seq !== refSeq || !slashQuery()) return;
+        refHits = [...all.filter((c) => c.cmd.startsWith(q)), ...all.filter((c) => !c.cmd.startsWith(q) && c.cmd.includes(q))]; refSel = 0;
+        return refDraw();
+      }
       const m = refQuery();
       if (!m) return refClose();
       const seq = ++refSeq;
@@ -694,6 +723,8 @@ const name = agentName();
       await loadList(); await loadChat(true);
     }
     $('fresh-chat').onclick = freshChat;
+    // /clear: the same fresh start. A chat with no messages yet has nothing to clear.
+    function clearNow() { if (current) freshChat(); else toast('Nothing to clear yet'); }
     async function archiveChats(ids: string[], archived: boolean) {
       const r = await fetch('/api/chats', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ action: 'archive', ids, archived }) });
       if (!r.ok) return toast((await r.json().catch(() => ({}))).error ?? 'Could not archive');

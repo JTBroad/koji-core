@@ -11,12 +11,20 @@ export const RETRY_FAILED_MS = 24 * 3600_000;
 export const CORE_URL = 'https://github.com/JTBroad/koji-core';
 /** A git URL (https://, ssh://, git://, file://, or git@host:path), as opposed to a folder on this machine. */
 export const isGitUrl = (s) => /^(https?|ssh|git|file):\/\//i.test(s) || /^[\w.-]+@[\w.-]+:/.test(s);
-/** The newest release tag in `git ls-remote --tags --refs` output (vMAJOR.MINOR.PATCH only), or null. */
+/** Release tags that were pulled: a tag `yanked/vX.Y.Z` next to `vX.Y.Z` (delete it to un-yank). From `git ls-remote --tags --refs` or `git show-ref --tags` output. */
+export const yankedTags = (lsRemote) => new Set([...String(lsRemote).matchAll(/refs\/tags\/yanked\/(v\d+\.\d+\.\d+)$/gm)].map((m) => m[1]));
+/** The newest release tag in `git ls-remote --tags --refs` output (vMAJOR.MINOR.PATCH only), skipping yanked ones, or null. */
 export function newestTag(lsRemote) {
-  const tags = [...String(lsRemote).matchAll(/refs\/tags\/(v(\d+)\.(\d+)\.(\d+))$/gm)].map((m) => ({ tag: m[1], n: [m[2], m[3], m[4]].map(Number) }));
+  const yanked = yankedTags(lsRemote);
+  const tags = [...String(lsRemote).matchAll(/refs\/tags\/(v(\d+)\.(\d+)\.(\d+))$/gm)].filter((m) => !yanked.has(m[1])).map((m) => ({ tag: m[1], n: [m[2], m[3], m[4]].map(Number) }));
   tags.sort((a, b) => b.n[0] - a.n[0] || b.n[1] - a.n[1] || b.n[2] - a.n[2]);
   return tags[0]?.tag ?? null;
 }
+/** -1, 0 or 1: is release tag `a` older than, the same as, or newer than `b`? */
+export const compareTags = (a, b) => {
+  const [x, y] = [a, b].map((t) => t.slice(1).split('.').map(Number));
+  return Math.sign(x[0] - y[0] || x[1] - y[1] || x[2] - y[2]);
+};
 
 export const isHot = (priority) => priority === 'core' || priority === 'important';
 

@@ -4,13 +4,13 @@ description: >
   Make a short video locally for $0: code-rendered
   visuals (HyperFrames) plus an AI-generated music track (ACE-Step 1.5), all on your own computer.
   Use when the user asks for a teaser, promo, music video, or "make a video of...".
-  Worked example: downloads/video/koji-v2-teaser/.
+  Worked example (this instance only, not shipped to copies): downloads/video/koji-v2-teaser/.
 ---
 
 # Make Video
 
 Recipe distilled from the Koji v2 teaser (2026-10-07). Overview of the landscape and why
-this stack: `pages/ai-video-music-2026.html`. Copy the teaser folder as the starting point; don't start empty. For a creator's look (e.g. Mark Rober), read the `video-style` skill first.
+this stack: `pages/ai-video-music-2026.html`. Copy the teaser folder as the starting point if this instance has it (it is gitignored, so a copy does not: start from `.claude/skills/video-style/starters/` instead); don't start empty. For a creator's look (e.g. Mark Rober), read the `video-style` skill first.
 
 ## Steps
 

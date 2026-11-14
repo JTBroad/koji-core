@@ -13,7 +13,7 @@ const FAMILY_EFFORT: Record<Family, Effort | null> = {
   haiku: 'high', // never below high on Haiku
   sonnet: 'high',
   opus: 'medium',
-  fable: 'high',
+  fable: 'low',
 };
 
 /** Default effort per model (brain/router.md), keyed by the current model IDs (lib/models.ts). null = the model has no effort setting. */

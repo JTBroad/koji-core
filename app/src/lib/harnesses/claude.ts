@@ -67,7 +67,25 @@ export function settingsAllowRules(dirs: string[]): string[] {
 
 /** The settings allow rules a run doesn't need. Caveat: a broad prefix like Bash(git *) also denies the run's own Bash(git add:*), so keep those out of the shipped settings. */
 export function denyRules(allow: string[], needed: string[]): string[] {
-  return allow.filter((rule) => !needed.includes(rule));
+  return allow.filter((rule) => !needed.some((n) => covers(n, rule)));
+}
+
+// Splits "Bash(git add:*)" or "Bash(git add *)" into tool, command prefix, and whether it ends in a wildcard.
+const parseRule = (rule: string) => {
+  const m = /^(\w+)\((.*)\)$/.exec(rule);
+  if (!m) return { tool: rule, prefix: '', wild: false };
+  const wild = /(:\*| \*)$/.test(m[2]);
+  return { tool: m[1], prefix: wild ? m[2].slice(0, -2) : m[2], wild };
+};
+
+/** True when the run's own rule already allows everything the settings rule does. Denying such a rule
+ *  would block the run's own commands: Bash(git add *) is Bash(git add:*) in the other spelling. */
+export function covers(needed: string, rule: string): boolean {
+  if (needed === rule) return true;
+  const n = parseRule(needed);
+  const r = parseRule(rule);
+  if (n.tool !== r.tool || !n.wild || !n.prefix) return false;
+  return r.prefix === n.prefix || r.prefix.startsWith(n.prefix + ' ');
 }
 
 /** Folders the dream cycle reads conversations from (outside the repo). */

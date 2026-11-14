@@ -1,6 +1,6 @@
 // Checks app/auto-update.mjs (when a copy updates itself).
 // Usage: node app/auto-update-test.mjs
-import { decide, dueForCheck, isHot, newestTag, isGitUrl, CHECK_EVERY_MS, NORMAL_EVERY_MS, RETRY_FAILED_MS } from './auto-update.mjs';
+import { decide, dueForCheck, isHot, newestTag, yankedTags, compareTags, isGitUrl, CHECK_EVERY_MS, NORMAL_EVERY_MS, RETRY_FAILED_MS } from './auto-update.mjs';
 
 let bad = 0;
 const check = (name, ok) => { console.log(`${ok ? 'ok  ' : 'FAIL'} ${name}`); if (!ok) bad++; };
@@ -24,6 +24,14 @@ check('a newer rev is tried even if an older one failed', decide({ behind: true,
 const TAGS = ['v0.9.0', 'v0.10.1', 'v0.10.0', 'vnext', 'v1.0.0-rc1'].map((t, i) => `${i} refs/tags/${t}`).join(String.fromCharCode(10));
 check('newest release tag is picked by number, not by text', newestTag(TAGS) === 'v0.10.1');
 check('no release tags gives null', newestTag('a refs/tags/nightly') === null && newestTag('') === null);
+const L = (...t) => t.map((x, i) => `${i} refs/tags/${x}`).join(String.fromCharCode(10));
+check('a yanked newest tag is skipped, the older good one is chosen', newestTag(L('v0.1.0', 'v0.1.1', 'yanked/v0.1.1')) === 'v0.1.0');
+check('a yank of an older tag changes nothing', newestTag(L('v0.1.0', 'v0.1.1', 'yanked/v0.1.0')) === 'v0.1.1');
+check('no yank lines behaves as before', newestTag(L('v0.1.0', 'v0.1.1')) === 'v0.1.1');
+check('every tag yanked gives null', newestTag(L('v0.1.0', 'yanked/v0.1.0')) === null);
+check('a yank marker alone is never a release', newestTag(L('yanked/v0.9.0')) === null);
+check('yankedTags lists the pulled versions', [...yankedTags(L('v0.1.0', 'v0.1.1', 'yanked/v0.1.1'))].join() === 'v0.1.1');
+check('compareTags orders by number', compareTags('v0.9.0', 'v0.10.0') < 0 && compareTags('v1.0.0', 'v1.0.0') === 0 && compareTags('v0.2.0', 'v0.1.9') > 0);
 check('git URLs are told from folders', isGitUrl('https://github.com/o/r') && isGitUrl('git@github.com:o/r.git') && isGitUrl('file:///tmp/r') && !isGitUrl('C:/Users/me/koji') && !isGitUrl('../koji') && !isGitUrl('library'));
 
 if (bad) { console.error(`${bad} failed`); process.exit(1); }

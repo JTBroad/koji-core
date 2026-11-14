@@ -16,7 +16,7 @@ const MODELS = {
   haiku: ['haiku', 'high'],
   sonnet: ['sonnet', 'high'],
   opus: ['opus', 'medium'],
-  fable: ['fable', 'high'],
+  fable: ['fable', 'low'],
 };
 const EFFORTS = ['low', 'medium', 'high', 'xhigh', 'max'];
 const USAGE = 'usage: node app/ask.mjs [--model haiku|sonnet|opus|fable|<id>] [--effort low|medium|high|xhigh|max] [--max-usd 0.25] [--read] [--pad work/<name>.md] "task"';

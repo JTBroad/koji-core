@@ -13,6 +13,7 @@ import { saveUsage, refreshUsage, limitResetFor, overBudget } from './usage';
 import { loadScanState, saveScanState, inboxHashes, scanCandidates, type ScanItem } from './scan';
 import os from 'node:os';
 import { named } from './identity';
+import { expandSlash } from './skills';
 import { getChat, folderPreamble, sessionIdFor, clearPendingMove, appendMessage, archiveBytes, markSeen, sessionOf, withHandoff, forkSource } from './chats';
 import { listInbox, createItem, deleteItem, markedForDelete, sweepRepeats, sweepChatReports, stampChat, getItem, itemRunner } from './inbox';
 import { listQueue, unqueue } from './queue';
@@ -345,7 +346,7 @@ class Engine extends EventEmitter {
       : job === 'beat' ? beatPrompt(intent, buildDigest(), isQuiet(c.heartbeat), opts.siblings)
       : PROMPTS[job];
     const seenBefore = chat ? sessionOf(chat, s.harness as HarnessId) : null; // null: this harness hasn't run the chat yet
-    const handoff = chat ? withHandoff(chat, s.harness as HarnessId, opts.message!) : null; // what this harness missed, before the new message
+    const handoff = chat ? withHandoff(chat, s.harness as HarnessId, expandSlash(opts.message!, chat.folder)) : null; // what this harness missed, before the new message
     // A workspace-folder chat runs inside that folder; Koji's own folder is added so its identity and memory stay reachable.
     const folder = chat?.folder ?? null;
     if (folder && !fs.existsSync(folder)) return `This chat's folder is gone: ${folder}. Start a new chat.`;

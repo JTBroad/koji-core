@@ -11,12 +11,12 @@ Prices are per million tokens (input / output), from Anthropic's model list as o
 | **Quick and cheap**: rename files, tag music, sort the inbox, small lookups, bulk reading | `claude-haiku-5-5` | high (xhigh for judgment calls) | 0.10 / 0.50 | Fast and cheap. Good when the job is clear and low-risk. Prompts over 100K tokens cost 0.50 / 2.50. |
 | **Everyday**: chat, edits, research summaries, notes, the **dream cycle** | `claude-sonnet-5-5` | high | 2 / 10 | Strong for most work at half Opus's price. |
 | **Hard thinking**: planning, architecture, self-improvement proposals, reviewing Koji's own changes, the **improvement cycle** | `claude-opus-5-5` | medium | 4 / 20 | Best judgment per dollar. Lower effort first, raise only if quality is short. |
-| **Hardest problems, rarely**: only when the user asks, or Opus has clearly failed | `claude-fable-5-2` | high | 10 / 50 | Most capable model, priced to match. Needs usage credits on most plans: if `ask.mjs --model fable` fails with "requires usage credits", don't plan a job around it. |
+| **Hardest problems, rarely**: only when the user asks, or Opus has clearly failed | `claude-fable-5-2` | low | 10 / 50 | Most capable model, priced to match. Needs usage credits on most plans: if `ask.mjs --model fable` fails with "requires usage credits", don't plan a job around it. |
 
 ## Rules
 0. **Every model run sets an explicit effort level.** Different levels behave differently, so never
    leave it to a harness default. Defaults: Haiku 5.5 **high** (never lower; xhigh for judgment calls), Sonnet 5.5 **high**,
-   Opus 5.5 **medium**, Fable 5.2 **high**. Raise effort only when quality is short.
+   Opus 5.5 **medium**, Fable 5.2 **low**. Raise effort only when quality is short.
    Versions on Claude Code follow its own latest: the app and `ask.mjs` send the alias (`fable`, `opus`, ...), learn the real ID from each run (`state/models.json`, `app/src/lib/models.ts`), and read saved older IDs as the current one. When a new version ships, nothing here needs editing; the table is just the last one seen.
 1. **Default to the row that fits. When unsure, go one row up, not two.**
 2. **Try lower effort before a bigger model.** A stronger model at lower effort often beats a
