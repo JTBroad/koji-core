@@ -207,6 +207,12 @@ node up.mjs          # builds, starts in the background, http://127.0.0.1:4321 (
   untested, not installed). What each one can do ($ cap, allowlist, web, resume, usage bars) is the `caps` field on its adapter in
   `app/src/lib/harnesses/index.ts`, shown as badges on the Harnesses card and the new-chat screen. On Windows, npm-installed CLIs run as `node <script>` instead
   of through their `.cmd` shim, because cmd.exe cuts arguments at a newline.
+- **Browser use (Copilot CLI chats only).** Copilot CLI ships a built-in `browser-use` plugin that drives Chrome or Edge through the
+  GitHub Copilot browser extension. Chat runs keep its MCP server and allow its tools (`--allow-tool=browser-use`); they turn off only
+  `github-mcp-server` and `githubiq`. Background runs (heartbeat, cycles, scans) and answer-only runs still pass
+  `--disable-builtin-mcps`, since nobody is watching the browser's approval prompts. The `browser-use` skill holds the instructions
+  (a copy of the plugin's, which doesn't load in `-p` runs). Not available on Claude Code, pi or Codex. Turn it off with
+  `copilot plugin disable browser-use`. Tested 2026-11-18 on Copilot CLI 1.0.114, Windows.
 - Every run loads Koji's files plus the harness's own tools, about 37k tokens (~$0.02–0.03 even for a ping).
   Worth trimming later.
 

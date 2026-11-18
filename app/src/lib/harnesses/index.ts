@@ -112,6 +112,8 @@ const claude: Adapter = {
 // (premium requests, no dollar cost). Loads AGENTS.md and .claude/skills on its own.
 // Model IDs use dots: claude-sonnet-5-5 → claude-sonnet-5.5.
 const COPILOT_SHELL = ['git add', 'git commit', 'git log', 'git status', 'git diff', 'git rm', 'ls', 'date', 'grep'];
+/** Browser use is for chats only: a heartbeat or cycle has nobody watching the browser's approval prompts. */
+const browser = (r: RunSpec) => !!r.session && r.tools !== 'none';
 const copilot: Adapter = {
   label: 'Copilot CLI',
   note: 'Copilot subscription (premium requests, no $ cost). Allowed: files, search, git add/commit/log, web lookups.',
@@ -122,10 +124,13 @@ const copilot: Adapter = {
     '-p', withSystem(r), '--output-format', 'json', '--model', canonicalModel(r.model).replace(/-(\d+)-(\d+)$/, '-$1.$2'),
     ...(r.session ? ['--session-id', r.session.id] : []), // same flag creates the session on turn one and resumes it after
     ...(r.effort ? ['--effort', r.effort] : []),
-    '--no-ask-user', '--no-auto-update', '--disable-builtin-mcps',
+    '--no-ask-user', '--no-auto-update',
+    // Chats keep Copilot's built-in browser-use server (--disable-builtin-mcps would drop it too); only the GitHub ones go.
+    ...(browser(r) ? ['--disable-mcp-server', 'github-mcp-server', '--disable-mcp-server', 'githubiq'] : ['--disable-builtin-mcps']),
     // Copilot can't hide its read tools; with none, it gets no write/shell permission and no Koji files.
     ...(r.tools === 'none' ? ['--no-custom-instructions']
-      : ['--allow-tool=write', ...COPILOT_SHELL.map((c) => `--allow-tool=shell(${c})`), ...(r.tools === 'scan' ? ['--allow-all-urls'] : [])]),
+      : ['--allow-tool=write', ...COPILOT_SHELL.map((c) => `--allow-tool=shell(${c})`), ...(r.tools === 'scan' ? ['--allow-all-urls'] : []),
+        ...(browser(r) ? ['--allow-tool=browser-use'] : [])]), // without it, every browser call past list_browser is denied
     ...(r.addDirs ?? []).flatMap((d) => ['--add-dir', d]),
   ],
   parse(raw, st) {
