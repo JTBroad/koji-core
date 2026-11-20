@@ -117,7 +117,12 @@ export function buildDigest(): string {
   try {
     const g = fs.readFileSync(path.join(KOJI_HOME, 'GOALS.md'), 'utf8');
     const section = g.split(/^## The Goals\s*$/m)[1]?.split(/^## /m)[0] ?? '';
-    goals = [...section.matchAll(/^\d+\.\s+\*\*(.+?)\*\*/gm)].map((m) => m[1]);
+    // Goals may be "1. **Bold**" or plain "- text" bullets; the gate has no tools, so it only sees what lands here.
+    goals = [...section.matchAll(/^(?:\d+\.|[-*])\s+(.+)$/gm)].map((m) => {
+      const bold = m[1].match(/\*\*(.+?)\*\*/);
+      const t = (bold ? bold[1] : m[1]).replace(/`/g, '').trim();
+      return t.length > 160 ? t.slice(0, 157) + '...' : t;
+    });
   } catch { /* none */ }
   // Active projects and their next task (oldest open item of the project that isn't blocked).
   const all = listInbox();
