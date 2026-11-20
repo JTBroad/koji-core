@@ -12,4 +12,4 @@ What this instance is for, the decisions behind it, and a log. Set the goals wit
 ## Later Ideas
 
 ## Log
-- **2026-11-18.** Created from Koji's engine with `app/new-instance.mjs`.
+- **2026-11-20.** Created from Koji's engine with `app/new-instance.mjs`.
