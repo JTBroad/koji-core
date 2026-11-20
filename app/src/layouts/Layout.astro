@@ -29,6 +29,7 @@ const current = links.find((l) => isHere(l.href));
     <!-- Phone system bars match the canvas: true black in dark mode -->
     <meta name="theme-color" media="(prefers-color-scheme: dark)" content="#000000" />
     <meta name="theme-color" media="(prefers-color-scheme: light)" content="#fafaf9" />
+    <meta name="apple-mobile-web-app-title" content={name} />
     <title>{title}</title>
     <!-- ?nav=0 hides the app's menu bar (for embedding a page or a clean window); ?nav=1 brings it back. The choice
          sticks for the tab, so links keep it. A frame inside the app itself doesn't save it: it shares the tab's storage. -->
