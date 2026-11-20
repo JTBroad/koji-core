@@ -14,6 +14,7 @@ import { loadScanState, saveScanState, inboxHashes, scanCandidates, type ScanIte
 import os from 'node:os';
 import { named } from './identity';
 import { expandSlash } from './skills';
+import { EFFORT_REFUSED, effortUnsupported, rememberEffortUnsupported } from './effort-support';
 import { getChat, folderPreamble, sessionIdFor, clearPendingMove, appendMessage, archiveBytes, markSeen, sessionOf, withHandoff, forkSource } from './chats';
 import { listInbox, createItem, deleteItem, markedForDelete, sweepRepeats, sweepChatReports, stampChat, getItem, itemRunner } from './inbox';
 import { listQueue, unqueue } from './queue';
@@ -338,7 +339,8 @@ class Engine extends EventEmitter {
     }
     const adapter = ADAPTERS[harness];
     if (!adapter.models.includes(s.model)) return `${adapter.label} can't run ${s.model}. Pick one of its models in Settings.`;
-    const effort = effortFor(s.model, s.effort);
+    // A model this harness already refused an effort for runs without one (see effort-support.ts).
+    let effort = effortUnsupported(harness, s.model) ? null : effortFor(s.model, s.effort);
     const intent = opts.intent ?? 'the user asked for a heartbeat now';
     const prompt =
       job === 'scan' ? scanPrompt(opts.items ?? [])
@@ -400,14 +402,6 @@ ${handoff!.prompt}` : handoff!.prompt) : named(prompt), // prompts and digests s
     let hitLimit: { resetsAt: string | null } | null = null; // set when the harness reports it is out of usage
     const adapterState: Record<string, any> = { chat: !!chat }; // per-run memory for the adapter (e.g. Copilot's last message)
     const parse = (raw: string) => adapter.parse(raw, adapterState);
-    const child = crossSpawn(cmd, args, {
-      cwd,
-      env: { ...process.env, KOJI_JOB: job, ...(chat ? { KOJI_CHAT: chat.id } : {}) }, // KOJI_JOB: app/up.mjs knows it's inside a job (don't wait on our own restart). KOJI_CHAT: app/new-chat.mjs starts from this chat.
-      stdio: ['ignore', 'pipe', 'pipe'],
-      windowsHide: true,
-      detached: process.platform !== 'win32', // own process group, so Stop can end the whole tree
-    });
-    cur.child = child;
 
     const addLine = (line: string) => {
       const stamped = `${new Date().toLocaleTimeString()}  ${line}`;
@@ -416,9 +410,21 @@ ${handoff!.prompt}` : handoff!.prompt) : named(prompt), // prompts and digests s
       this.emit('log', stamped);
     };
 
-    let buf = '';
     const steps: string[] = []; let stepCount = 0; // a chat reply keeps its last 40 steps, folded under the answer
     let lastStderr = ''; // the reason to show when a run fails without ever reporting a result
+    // One launch per attempt. A harness that refuses --effort for a model gets one more try without it.
+    let retried = false;
+    let effortRefused = false;
+    const launch = (command: string, argv: string[]) => {
+    let buf = '';
+    const child = crossSpawn(command, argv, {
+      cwd,
+      env: { ...process.env, KOJI_JOB: job, ...(chat ? { KOJI_CHAT: chat.id } : {}) }, // KOJI_JOB: app/up.mjs knows it's inside a job (don't wait on our own restart). KOJI_CHAT: app/new-chat.mjs starts from this chat.
+      stdio: ['ignore', 'pipe', 'pipe'],
+      windowsHide: true,
+      detached: process.platform !== 'win32', // own process group, so Stop can end the whole tree
+    });
+    cur.child = child;
     child.stdout!.on('data', (chunk: Buffer) => {
       out.write(chunk);
       buf += chunk.toString('utf8');
@@ -440,15 +446,36 @@ ${handoff!.prompt}` : handoff!.prompt) : named(prompt), // prompts and digests s
     child.stderr!.on('data', (chunk: Buffer) => {
       const t = chunk.toString('utf8').trim();
       if (t && adapter.quietStderr?.test(t)) return;
-      if (t) { addLine(`stderr: ${t.slice(0, 300)}`); lastStderr = t; }
+      if (t) { addLine(`stderr: ${t.slice(0, 300)}`); lastStderr = t.split(/\r?\n/).find((l) => /error/i.test(l)) ?? t; }
+      if (t && EFFORT_REFUSED.test(t)) effortRefused = true;
       if (t && LIMIT_TEXT.test(t)) hitLimit ??= { resetsAt: null };
     });
+    let finished = false;
+    const onEnd = (codeOrErr: number | Error | null) => {
+      if (finished) return;
+      finished = true;
+      if (effortRefused && effort && !retried && !cur.stopReason && !done) {
+        retried = true;
+        effortRefused = false;
+        rememberEffortUnsupported(harness, s.model);
+        addLine(`${s.model} does not support a reasoning effort on ${adapter.label}; trying again without one.`);
+        effort = null;
+        run.effort = null;
+        const again = spawnTarget(adapter.cmd, adapter.command({ ...spec, effort: null }));
+        launch(again.cmd, again.args);
+        return;
+      }
+      out.end();
+      finish(codeOrErr);
+    };
+    child.on('error', onEnd);
+    child.on('close', onEnd);
+    };
 
     const limit = s.maxMinutes != null ? setTimeout(() => this.stop('timeout', id), s.maxMinutes * 60_000) : undefined;
 
     const finish = (codeOrErr: number | Error | null) => {
       clearTimeout(limit);
-      out.end();
       if (codeOrErr instanceof Error) addLine(`could not start ${adapter.cmd}: ${codeOrErr.message}`);
       const after = headHash();
       run.ended = new Date().toISOString();
@@ -490,9 +517,15 @@ ${handoff!.prompt}` : handoff!.prompt) : named(prompt), // prompts and digests s
             scheduleNext(g.nextHours, g.reason || 'nothing worth doing');
             run.summary = `BEAT_OK · next in ${g.nextHours ?? '?'} h${g.reason ? ': ' + g.reason : ''}`;
           }
+        } else if (run.result === 'limited') {
+          saveHeartbeat({ lastGate: { at: run.ended, decision: 'error' } });
+          // Retrying every half hour can't help; wait for the reset (or 6 h if unknown), past the usual max.
+          const reset = run.limitResetAt ? new Date(run.limitResetAt).getTime() : NaN;
+          const at = reset > Date.now() ? reset : Date.now() + 6 * 3600_000;
+          saveHeartbeat({ nextAt: new Date(at).toISOString(), reason: `${adapter.label} is out of usage; waiting for it to reset` });
         } else {
           saveHeartbeat({ lastGate: { at: run.ended, decision: 'error' } });
-          scheduleNext(2, 'gate failed; trying again later');
+          scheduleNext(2, `gate failed${lastStderr ? `: ${short(lastStderr, 120)}` : ''}; trying again later`);
         }
       }
       if (job === 'beat') {
@@ -527,9 +560,7 @@ ${handoff!.prompt}` : handoff!.prompt) : named(prompt), // prompts and digests s
         this.drainQueue();
       });
     };
-    let finished = false;
-    child.on('error', (e) => { if (!finished) { finished = true; finish(e); } });
-    child.on('close', (code) => { if (!finished) { finished = true; finish(code); } });
+    launch(cmd, args);
 
     if (job === 'scan') addLine(this.scanItems.length ? `items: ${this.scanItems.map((i) => i.slug).join(', ')}` : 'no flagged items: reviewing open items');
     addLine(`${job} started by ${trigger} (${adapter.label}, ${s.model}${effort ? ', effort ' + effort : ''})`);

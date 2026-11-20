@@ -101,7 +101,7 @@ const name = agentName();
                 <label class="block">Model<select name="model" class="pick mt-1 block w-full"></select></label>
                 <label id="effort-row" class="block">Effort<select name="effort" class="pick mt-1 block w-full"></select></label>
                 <p id="harness-note" class="empty:hidden"></p>
-                <label id="folder-row" class="block" title="A folder (like a repo) for this chat to work in. Its skills and instructions load, with Koji's identity added. Empty = Koji's own folder. Fixed once the chat has a message.">Folder<span class="mt-1 flex gap-1"><input name="folder" type="text" placeholder="Koji's own folder" class="pick block w-full" autocomplete="off" spellcheck="false" /><button type="button" id="folder-clear" class="px-1" aria-label="Clear folder" title="Back to Koji's own folder">✕</button></span></label>
+                <label id="folder-row" class="block" title="A folder (like a repo) for this chat to work in. Its skills and instructions load, with Koji's identity added. Empty = Koji's own folder. Changing it on a started chat moves the chat: the next message starts a fresh session there.">Folder<span class="mt-1 flex gap-1"><input name="folder" type="text" list="folder-suggestions" placeholder="Koji's own folder" class="pick block w-full" autocomplete="off" spellcheck="false" /><datalist id="folder-suggestions"></datalist><button type="button" id="folder-clear" class="px-1" aria-label="Clear folder" title="Back to Koji's own folder">✕</button></span></label>
               </div>
             </div>
             <button id="send" type="submit" class="send" aria-label="Send">↑</button>
@@ -456,6 +456,7 @@ const name = agentName();
       if (r.status === 401) return (location.href = '/login');
       const j = await r.json();
       chats = j.chats; harnesses = j.harnesses; modelEffort = j.modelEffort; busy = j.busy; queue = j.queue ?? [];
+      $('folder-suggestions').innerHTML = (j.folderSuggestions ?? []).map((f: string) => `<option value="${esc(f)}"></option>`).join('');
       if (!field('harness').options.length) fillPickers();
       announce();
       markSeen(); renderList(); renderBusy();
@@ -501,10 +502,10 @@ const name = agentName();
     let pickerKey = '';
     function syncPickers(chat: Chat) {
       for (const n of ['harness', 'model', 'effort']) field(n).disabled = working();
-      const f = field('folder'); // fixed once the chat has a message
-      f.disabled = chat.turns > 0 || working();
-      f.value = chat.folder ?? '';
-      $('folder-clear').classList.toggle('hidden', chat.turns > 0);
+      const f = field('folder'); // a started chat can still move, but only while idle (and not a side chat: its fork lives in the main chat's folder)
+      f.disabled = working() || (chat.turns > 0 && !!chat.sideOf);
+      if (document.activeElement !== f) f.value = chat.folder ?? '';
+      $('folder-clear').classList.toggle('hidden', f.disabled);
       const key = [chat.id, chat.harness, chat.model, chat.effort].join('|');
       if (key === pickerKey) return;
       pickerKey = key;
@@ -523,8 +524,13 @@ const name = agentName();
       pickerKey = ''; // redraw the pickers from the chat's real settings
       await loadList(); renderThread();
     }
-    // A new chat sends the folder with 'create'; one made by an attachment (not yet started) is pointed at it here.
+    // A new chat sends the folder with 'create'; an existing one is pointed at it here (a started chat moves, after a yes).
     async function setFolderNow(folder: string) {
+      const chat = chats.find((c) => c.id === current);
+      if (chat && chat.turns > 0) {
+        if ((chat.folder ?? '') === folder.trim()) return;
+        if (!confirm(`Move this chat to ${folder.trim() || 'Koji’s own folder'}? The next message starts a fresh session there, with the chat so far handed over.`)) { field('folder').value = chat.folder ?? ''; syncPill(); return; }
+      }
       const r = await fetch('/api/chats', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ action: 'folder', id: current ?? pending, folder }) });
       if (!r.ok) toast((await r.json().catch(() => ({}))).error ?? 'Could not set the folder');
       await loadList(); renderThread();
