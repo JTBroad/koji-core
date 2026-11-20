@@ -65,7 +65,7 @@
 }
 
 /* Rendered markdown (inbox bodies, memory notes) */
-.md { @apply space-y-2 text-sm leading-relaxed; }
+.md { @apply space-y-2 text-sm leading-relaxed break-words; }
 .md h1, .md h2, .md h3 { @apply mt-3 font-semibold; }
 .md ul { @apply list-disc pl-5; }
 .md ol { @apply list-decimal pl-5; }

@@ -31,7 +31,7 @@ const name = agentName();
     </aside>
 
     <!-- One centered column: header, messages, composer -->
-    <section id="main" class="mx-auto hidden min-h-[calc(100dvh-var(--nav)-1.25rem-var(--main-pb))] w-full max-w-3xl flex-col md:flex">
+    <section id="main" class="mx-auto hidden min-h-[calc(100dvh-var(--nav)-1.25rem-var(--main-pb))] w-full min-w-0 max-w-3xl flex-col md:flex">
       <!-- Stays pinned under the nav so the back button and title are always in reach -->
       <header class="subhead -mt-5 py-1 md:mx-0 md:px-0 md:py-2">
         <button id="back" class="back md:hidden" aria-label="All chats">‹</button>
@@ -286,8 +286,8 @@ const name = agentName();
         `<a href="${f.url}" target="_blank" rel="noopener" class="min-w-0"><img src="${f.url}" alt="${esc(f.name)}" class="h-48 w-auto max-w-full object-cover"></a>`).join('')}</div>` : '';
       const chips = docs.map((f) => `<a href="${f.url}" target="_blank" rel="noopener" class="flex min-w-0 items-center gap-2 rounded-lg bg-stone-300/60 px-2.5 py-1.5 text-xs no-underline hover:bg-stone-300 dark:bg-stone-900/70 dark:hover:bg-stone-900">
         ${fileIcon}<span class="min-w-0 truncate">${esc(f.name)}</span>${f.ext ? `<span class="shrink-0 uppercase text-stone-500">${esc(f.ext)}</span>` : ''}</a>`).join('');
-      const bubble = rest || chips ? `<div class="max-w-full whitespace-pre-wrap rounded-2xl ${media ? 'rounded-tr-md' : ''} bg-stone-200 px-3.5 py-2.5 text-sm dark:bg-stone-800">${esc(rest)}${chips ? `<div class="${rest ? 'mt-2 ' : ''}flex flex-col gap-1.5 whitespace-normal">${chips}</div>` : ''}</div>` : '';
-      return `<div class="flex justify-end"><div class="flex max-w-[80%] flex-col items-end gap-1">${media}${bubble}</div></div>`;
+      const bubble = rest || chips ? `<div class="max-w-full whitespace-pre-wrap wrap-anywhere rounded-2xl ${media ? 'rounded-tr-md' : ''} bg-stone-200 px-3.5 py-2.5 text-sm dark:bg-stone-800">${esc(rest)}${chips ? `<div class="${rest ? 'mt-2 ' : ''}flex flex-col gap-1.5 whitespace-normal">${chips}</div>` : ''}</div>` : '';
+      return `<div class="flex justify-end"><div class="flex min-w-0 max-w-[80%] flex-col items-end gap-1">${media}${bubble}</div></div>`;
     }
 
     function messageHtml(m: Msg, i: number) {
@@ -303,7 +303,7 @@ const name = agentName();
           ${m.limitResetAt ? '<button type="button" data-resume="1" class="rounded-full bg-red-200 px-3 py-1 font-medium dark:bg-red-900">Resume at reset</button>' : ''}
           ${to ? `<button type="button" data-fallback="1" class="rounded-full bg-red-200 px-3 py-1 font-medium dark:bg-red-900">Continue on ${esc(to.label)} · ${esc(modelLabel(to.model))}</button>` : ''}
           <button type="button" data-switch-harness="1" class="rounded-full bg-red-200 px-3 py-1 font-medium dark:bg-red-900">Switch harness</button></div>` : '';
-        return `<div class="rounded-lg bg-red-100 px-3 py-2 text-sm text-red-800 dark:bg-red-950 dark:text-red-200">${m.limited ? '<b>Limited.</b> ' : ''}${esc(m.text)}${choices}</div>`;
+        return `<div class="wrap-anywhere rounded-lg bg-red-100 px-3 py-2 text-sm text-red-800 dark:bg-red-950 dark:text-red-200">${m.limited ? '<b>Limited.</b> ' : ''}${esc(m.text)}${choices}</div>`;
       }
       const asked = [...messages.slice(0, i)].reverse().find((x) => x.role === 'user');
       const took = asked ? ` · ${span(new Date(m.time).getTime() - new Date(asked.time).getTime())}` : '';
@@ -321,7 +321,7 @@ const name = agentName();
       const start = lastUserTime();
       const last = streamLines[streamLines.length - 1] ?? '';
       return `<div id="live" class="px-1">
-        <div id="stream" class="whitespace-pre-wrap text-sm leading-relaxed">${esc(streamText)}</div>
+        <div id="stream" class="whitespace-pre-wrap wrap-anywhere text-sm leading-relaxed">${esc(streamText)}</div>
         <div class="trow mt-2">
           <button type="button" id="steps" aria-expanded="${stepsOpen}" title="${stepsOpen ? 'Hide steps' : 'Show steps'}" class="flex min-w-0 items-center gap-1 hover:text-stone-800 dark:hover:text-stone-200">
             ${small(ICON.term, 'animate-pulse')}<span class="font-medium">Working</span>
@@ -340,8 +340,8 @@ const name = agentName();
       if (!mine.length) return [];
       const act = (attrs: string, title: string, icon: string) => `<button type="button" ${attrs} class="icon-act" title="${title}" aria-label="${title}">${icon}</button>`;
       const head = `<div data-srow class="trow px-1">${small(ICON.list)}<span class="font-medium">Up next</span><span>· ${mine.length} queued</span></div>`;
-      return [head, ...mine.map((q, i) => `<div data-qrow class="flex justify-end"><div class="max-w-[80%]">
-        <div class="whitespace-pre-wrap rounded-[18px] border border-dashed border-stone-300 px-3 py-2 text-sm text-stone-600 dark:border-stone-700 dark:text-stone-400">${esc(q.message)}</div>
+      return [head, ...mine.map((q, i) => `<div data-qrow class="flex justify-end"><div class="min-w-0 max-w-[80%]">
+        <div class="whitespace-pre-wrap wrap-anywhere rounded-[18px] border border-dashed border-stone-300 px-3 py-2 text-sm text-stone-600 dark:border-stone-700 dark:text-stone-400">${esc(q.message)}</div>
         <div class="-mr-1 mt-0.5 flex items-center justify-end gap-0.5 text-xs text-stone-400 dark:text-stone-500" title="Queued ${ago(q.at)}">
           ${i === 0 && working() ? `<button type="button" data-stop-chat data-send-now class="quiet-act mr-1 flex items-center gap-1 [&_svg]:size-3.5" title="Stop the reply and send this next">${ICON.up}Send now</button>` : ''}
           ${act(`data-unqueue="${q.id}" data-edit="1"`, 'Edit', ICON.edit)}
@@ -892,11 +892,11 @@ const name = agentName();
     function renderSide() {
       const run = !!sideId && busy.replying.includes(sideId);
       const parts = sideMsgs.map((m) => m.role === 'user'
-        ? `<div class="flex justify-end"><div class="max-w-[85%] whitespace-pre-wrap rounded-[20px] bg-amber-100 px-3.5 py-2.5 text-sm dark:bg-amber-950">${esc(m.text)}</div></div>`
-        : m.role === 'error' ? `<div class="rounded-lg bg-red-100 px-3 py-2 text-sm text-red-800 dark:bg-red-950 dark:text-red-200">${esc(m.text)}</div>`
+        ? `<div class="flex justify-end"><div class="max-w-[85%] whitespace-pre-wrap wrap-anywhere rounded-[20px] bg-amber-100 px-3.5 py-2.5 text-sm dark:bg-amber-950">${esc(m.text)}</div></div>`
+        : m.role === 'error' ? `<div class="wrap-anywhere rounded-lg bg-red-100 px-3 py-2 text-sm text-red-800 dark:bg-red-950 dark:text-red-200">${esc(m.text)}</div>`
         : m.role === 'note' ? `<div class="text-center text-xs text-stone-500">${esc(m.text)}</div>`
         : `<div class="md px-1 text-sm">${m.html ?? esc(m.text)}</div>`);
-      if (run) parts.push(`<div class="px-1 text-sm"><div class="whitespace-pre-wrap">${esc(sideStream)}</div><span class="animate-pulse text-stone-500">${sideStream ? 'Working' : `${AGENT} is thinking`}</span></div>`);
+      if (run) parts.push(`<div class="px-1 text-sm"><div class="whitespace-pre-wrap wrap-anywhere">${esc(sideStream)}</div><span class="animate-pulse text-stone-500">${sideStream ? 'Working' : `${AGENT} is thinking`}</span></div>`);
       $('side-thread').innerHTML = parts.join('') || `<p class="text-sm text-stone-500">Ask anything about this chat. The answer stays here; the main chat doesn't change.</p>`;
       $('side-thread').scrollTop = $('side-thread').scrollHeight;
       const main = chats.find((c) => c.id === current);
