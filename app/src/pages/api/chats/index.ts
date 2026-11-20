@@ -1,5 +1,5 @@
 import type { APIRoute } from 'astro';
-import { listChats, createChat, checkFolder, setChatFolder, renameChat, setArchived, getChat, readMessages, switchChat, previewOf, searchChats, sideBlocker, createSideChat, detachSideChat, freshStart, type HarnessId } from '../../../lib/chats';
+import { listChats, createChat, checkFolder, setChatFolder, moveChat, suggestFolders, renameChat, setArchived, getChat, readMessages, switchChat, previewOf, searchChats, sideBlocker, createSideChat, detachSideChat, freshStart, type HarnessId } from '../../../lib/chats';
 import { harnessList, unusable, ADAPTERS, HARNESS_IDS } from '../../../lib/harnesses';
 import { engine } from '../../../lib/engine';
 import { modelEffort, EFFORTS, getControl } from '../../../lib/control';
@@ -34,8 +34,10 @@ export const GET: APIRoute = ({ url }) => {
   const q = url.searchParams.get('q');
   if (q !== null) return json({ ids: searchChats(q.slice(0, 200)) });
   const replying = engine.chatsReplying;
+  const chats = listChats();
   return json({
-    chats: listChats().map((c) => ({ ...c, preview: previewOf(c), ...(c.folder ? { branch: branchOf(c.folder) } : {}) })),
+    chats: chats.map((c) => ({ ...c, preview: previewOf(c), ...(c.folder ? { branch: branchOf(c.folder) } : {}) })),
+    folderSuggestions: suggestFolders([...new Set(chats.map((c) => c.folder).filter((f): f is string => !!f))]),
     harnesses: harnessesNow(),
     modelEffort: modelEffort(),
     // solo: a non-chat job holding the repo; replying: chats working now; full: no room for another chat
@@ -78,8 +80,14 @@ export const POST: APIRoute = async ({ request }) => {
     if (!getChat(id)) return json({ error: 'Chat not found.' }, 404);
     const f = String(b.folder ?? '').trim() ? checkFolder(String(b.folder)) : null;
     if (f && 'error' in f) return json({ error: f.error }, 400);
-    const chat = setChatFolder(id, f?.folder ?? null);
-    return chat ? json({ ok: true, chat }) : json({ error: 'The folder is fixed once a chat has started. Start a new chat in the other folder.' }, 409);
+    const had = getChat(id)!;
+    if (!had.turns) return json({ ok: true, chat: setChatFolder(id, f?.folder ?? null) });
+    // A chat that has started moves instead: its sessions restart in the new folder with a handoff. Only when idle.
+    if ((had.folder ?? null) === (f?.folder ?? null)) return json({ ok: true, chat: had });
+    if (engine.chatsReplying.includes(id) || listQueue().some((q) => q.chatId === id)) return json({ error: 'This chat is replying or has queued messages. Change its folder when it is idle.' }, 409);
+    const chat = moveChat(id, f?.folder ?? null);
+    engine.emit('change');
+    return json({ ok: true, chat });
   }
   if (b.action === 'rename') {
     // Empty name = back to the automatic one.
@@ -119,9 +127,11 @@ export const POST: APIRoute = async ({ request }) => {
   }
   if (b.action === 'send') {
     const id = String(b.id ?? '');
-    if (!getChat(id)) return json({ error: 'Chat not found.' }, 404);
+    const sendTo = getChat(id);
+    if (!sendTo) return json({ error: 'Chat not found.' }, 404);
     const message = String(b.message ?? '').slice(0, 50_000);
     if (!message.trim()) return json({ error: 'Empty message.' }, 400);
+    if (sendTo.archived) setArchived([id], false); // talking to it again brings it back to the list
     // No room right now (a cycle, this chat still replying, or maxChats): wait in the queue instead of failing.
     // Also queue behind this chat's earlier queued messages, so they keep their order.
     return sendOrQueue(id, message);

@@ -1,10 +1,12 @@
 import crypto from 'node:crypto';
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import { KOJI_HOME, STATE_DIR, ensureDir, readJson, writeJson } from './paths';
 import type { HarnessId } from './harnesses';
 import { named } from './identity';
 import { canonicalModel } from './models';
+import { listProjects } from './projects';
 export type { HarnessId };
 
 // Chats: a small index (state/chats.json) plus Koji's own archive of every message,
@@ -75,6 +77,19 @@ export function checkFolder(raw: string): { folder: string } | { error: string }
     return { error: 'That folder does not exist.' };
   }
   return { folder: path.resolve(p) };
+}
+
+/** Folders to suggest in the folder box: ones chats already use, then project paths. Up to 20. */
+export function suggestFolders(used: string[]): string[] {
+  const same = (a: string, b: string) => (process.platform === 'win32' ? a.toLowerCase() === b.toLowerCase() : a === b);
+  const out: string[] = [];
+  const add = (p: string) => { if (!same(p, KOJI_HOME) && !out.some((o) => same(o, p))) out.push(p); };
+  used.forEach(add);
+  for (const p of listProjects()) {
+    const f = p.path ? checkFolder(p.path.replace(/^~(?=[\\/])/, os.homedir())) : null;
+    if (f && 'folder' in f) add(f.folder);
+  }
+  return out.slice(0, 20);
 }
 
 export function createChat(harness: HarnessId, model: string, effort: string | null, folder?: string, openedFrom?: string): ChatMeta {
