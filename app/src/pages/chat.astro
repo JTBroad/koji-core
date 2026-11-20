@@ -186,9 +186,9 @@ const name = agentName();
       $('list').innerHTML = shownChats().map((c) => {
         const run = busy.replying.includes(c.id);
         const unread = !run && c.id !== current && seen[c.id] && c.updated > seen[c.id];
-        // A dot, not a pill: pulsing blue while working, solid blue for an unread reply
-        const dot = run ? '<span class="size-2 shrink-0 animate-pulse rounded-full bg-sky-500" title="Working" aria-label="Working"></span>'
-          : unread ? '<span class="size-2 shrink-0 rounded-full bg-sky-500" title="New reply" aria-label="New reply"></span>' : '';
+        // A dot, not a pill: pulsing orange while working, solid green for an unread reply
+        const dot = run ? '<span class="size-2 shrink-0 animate-pulse rounded-full bg-orange-500" title="Working" aria-label="Working"></span>'
+          : unread ? '<span class="size-2 shrink-0 rounded-full bg-green-500" title="New reply" aria-label="New reply"></span>' : '';
         const box = selecting ? `<input type="checkbox" tabindex="-1" class="pointer-events-none shrink-0 self-center" ${picked.has(c.id) ? 'checked' : ''} />` : '';
         const folder = c.folder ? `<span class="block truncate text-xs text-stone-500" title="${esc(c.folder)}">📁 ${esc(c.folder.split(/[\\/]/).filter(Boolean).pop() ?? c.folder)}${c.branch ? ` · ⎇ ${esc(c.branch)}` : ''}</span>` : '';
         const preview = c.preview ? `<span class="block truncate text-xs text-stone-500 md:hidden">${esc(c.preview)}</span>` : '';
