@@ -1,8 +1,11 @@
 import { sync as spawnSync } from 'cross-spawn';
+import { spawn as spawnChild } from 'node:child_process';
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import { claudeCommand, parseClaudeLine, CYCLE_TOOLS, SCAN_TOOLS } from './claude';
 import { claudeUsage, type Usage } from '../usage';
+import { STATE_DIR, readJson, writeJson } from '../paths';
 import { routerModels, learnModel, canonicalModel } from '../models';
 
 // The router's models (brain/router.md) come from lib/models.ts and follow Claude Code's own latest.
@@ -15,6 +18,68 @@ import { routerModels, learnModel, canonicalModel } from '../models';
 export type HarnessId = 'claude' | 'copilot' | 'pi' | 'codex';
 export const HARNESS_IDS: HarnessId[] = ['claude', 'copilot', 'pi', 'codex'];
 
+/** Fallback only, used until the live list below has been read once (v1.0.89). */
+const COPILOT_FALLBACK = [
+  'claude-fable-5', 'claude-opus-5', 'claude-sonnet-5', 'claude-opus-4.8', 'claude-haiku-4.5',
+  'gpt-6.1-sol', 'gpt-6-sol', 'gpt-6-luna', 'gpt-6-astra',
+  'gpt-5.6-sol', 'gpt-5.6-terra', 'gpt-5.6-luna', 'gpt-5.3-codex',
+  'gemini-3.8-flash', 'grok-4.7', 'grok-4.6', 'kimi-k3', 'mai-code-1.1-flash',
+];
+
+/**
+ * Copilot's live model list, straight from the CLI: `copilot --acp` answers `session/new` with the models this
+ * account can use. Cached in state/copilot-models.json; re-read once per app start and every 6 hours, so a
+ * Copilot update or a new model shows up without editing this file. (`copilot help config` lists models too,
+ * but that list is baked into the build and lags the server.)
+ */
+const COPILOT_CACHE = path.join(STATE_DIR, 'copilot-models.json');
+const COPILOT_TTL = 6 * 3600_000;
+let copilotLive = readJson<{ at: number; models: string[] } | null>(COPILOT_CACHE, null);
+let copilotFetching = false;
+let copilotFetchedThisRun = false;
+
+function refreshCopilotModels() {
+  if (copilotFetching || (copilotFetchedThisRun && copilotLive && Date.now() - copilotLive.at < COPILOT_TTL)) return;
+  copilotFetching = copilotFetchedThisRun = true;
+  const t = spawnTarget('copilot', ['--acp', '--stdio', '--no-auto-update']);
+  let p: ReturnType<typeof spawnChild>;
+  try { p = spawnChild(t.cmd, t.args, { windowsHide: true, stdio: ['pipe', 'pipe', 'ignore'] }); } catch { copilotFetching = false; return; }
+  const done = () => { clearTimeout(timer); copilotFetching = false; p.kill(); };
+  const timer = setTimeout(done, 60_000);
+  const send = (id: number, method: string, params: unknown) => p.stdin?.write(JSON.stringify({ jsonrpc: '2.0', id, method, params }) + '\n');
+  let buf = '';
+  p.on('error', done);
+  p.stdout?.on('data', (d) => {
+    buf += d;
+    for (let i; (i = buf.indexOf('\n')) >= 0; buf = buf.slice(i + 1)) {
+      const m = json(buf.slice(0, i));
+      if (m?.id === 1) send(2, 'session/new', { cwd: os.tmpdir(), mcpServers: [] });
+      if (m?.id === 2) {
+        const ids = (m.result?.models?.availableModels ?? [])
+          .filter((x: any) => x?.modelId && x.modelId !== 'auto' && x._meta?.copilotEnablement !== 'disabled')
+          .map((x: any) => String(x.modelId));
+        if (ids.length) { copilotLive = { at: Date.now(), models: ids }; try { writeJson(COPILOT_CACHE, copilotLive); } catch {} }
+        return done();
+      }
+    }
+  });
+  send(1, 'initialize', { protocolVersion: 1, clientCapabilities: {} });
+}
+
+/** Router models first (dashed ids), then the rest of Copilot's live list in its own dotted ids. */
+function copilotModels(): string[] {
+  refreshCopilotModels();
+  const router = new Set(routerModels().map((m) => m.replace(/-(\d+)-(\d+)$/, '-$1.$2')));
+  const rest = (copilotLive?.models ?? COPILOT_FALLBACK).filter((m) => !router.has(m));
+  return [...routerModels(), ...rest];
+}
+
+/** Copilot errors out on effort some models don't take (checked on v1.0.89): haiku-4.5 takes none, kimi-k3 has no "medium". */
+function copilotEffort(model: string, effort: string | null): string | null {
+  if (!effort || model === 'claude-haiku-4.5') return null;
+  if (model === 'kimi-k3' && effort === 'medium') return 'high';
+  return effort;
+}
 
 export interface RunSpec {
   prompt: string;
@@ -37,7 +102,7 @@ export interface Parsed {
 }
 
 /** Text a harness prints when a run stops on a usage or rate limit (used when it gives no structured signal). */
-export const LIMIT_TEXT = /hit your (?:usage )?limit|usage limit|rate.?limit|quota (?:exceeded|exhausted)|too many requests/i;
+export const LIMIT_TEXT = /hit your (?:usage )?limit|usage limit|rate.?limit|quota (?:exceeded|exhausted)|exceeded your (?:\w+ )?quota|too many requests/i;
 
 /** What a harness can do. The UI shows these as badges, and code checks them instead of harness names. */
 export interface Caps {
@@ -108,35 +173,65 @@ const claude: Adapter = {
   },
 };
 
-// GitHub Copilot CLI: `--output-format json` event stream. Runs on the Copilot subscription
-// (premium requests, no dollar cost). Loads AGENTS.md and .claude/skills on its own.
-// Model IDs use dots: claude-sonnet-5-5 → claude-sonnet-5.5.
+// Copilot reports spend as `totalNanoAiu` (billionths of a GitHub AI Credit; 1 credit = $0.01), cumulative for the
+// whole session across resumes. A chat turn costs the difference from where the session stood before it started.
+const AI_CREDIT_USD = 0.01;
+const copilotBase = new Map<string, number | null>();
+
+/** The session's cumulative nano-AIU at its last shutdown, or null if the session or number can't be read. */
+function copilotSessionNano(id: string): number | null {
+  try {
+    const f = path.join(os.homedir(), '.copilot', 'session-state', id, 'events.jsonl');
+    const size = fs.statSync(f).size;
+    const len = Math.min(size, 262144);
+    const fd = fs.openSync(f, 'r');
+    const buf = Buffer.alloc(len);
+    fs.readSync(fd, buf, 0, len, size - len);
+    fs.closeSync(fd);
+    const all = [...buf.toString('utf8').matchAll(/"type":"session\.shutdown","data":\{[^}]*?"totalNanoAiu":(\d+)/g)];
+    return all.length ? Number(all[all.length - 1][1]) : 0;
+  } catch { return null; }
+}
+
+// GitHub Copilot CLI: `--output-format json` event stream. Runs on the Copilot subscription; the cost shown is
+// estimated from AI credits (see above). Loads AGENTS.md and .claude/skills on its own.
+// Model IDs use dots: claude-sonnet-5-5 → claude-sonnet-5.5 (the extra Copilot-only ids are already dotted).
 const COPILOT_SHELL = ['git add', 'git commit', 'git log', 'git status', 'git diff', 'git rm', 'ls', 'date', 'grep'];
 /** Browser use is for chats only: a heartbeat or cycle has nobody watching the browser's approval prompts. */
 const browser = (r: RunSpec) => !!r.session && r.tools !== 'none';
 const copilot: Adapter = {
   label: 'Copilot CLI',
-  note: 'Copilot subscription (premium requests, no $ cost). Allowed: files, search, git add/commit/log, web lookups.',
+  note: 'Copilot subscription. Cost is estimated from AI credits (1 credit = $0.01). Allowed: files, search, git add/commit/log, web lookups.',
   caps: { dollarCap: false, allowlist: true, web: true, resume: true, images: false, limits: 'poll', fork: false }, // no fork flag: --session-id would write into the main session
   cmd: 'copilot',
-  get models() { return routerModels(); },
-  command: (r) => [
-    '-p', withSystem(r), '--output-format', 'json', '--model', canonicalModel(r.model).replace(/-(\d+)-(\d+)$/, '-$1.$2'),
-    ...(r.session ? ['--session-id', r.session.id] : []), // same flag creates the session on turn one and resumes it after
-    ...(r.effort ? ['--effort', r.effort] : []),
-    '--no-ask-user', '--no-auto-update',
-    // Chats keep Copilot's built-in browser-use server (--disable-builtin-mcps would drop it too); only the GitHub ones go.
-    ...(browser(r) ? ['--disable-mcp-server', 'github-mcp-server', '--disable-mcp-server', 'githubiq'] : ['--disable-builtin-mcps']),
-    // Copilot can't hide its read tools; with none, it gets no write/shell permission and no Koji files.
-    ...(r.tools === 'none' ? ['--no-custom-instructions']
-      : ['--allow-tool=write', ...COPILOT_SHELL.map((c) => `--allow-tool=shell(${c})`), ...(r.tools === 'scan' ? ['--allow-all-urls'] : []),
-        ...(browser(r) ? ['--allow-tool=browser-use'] : [])]), // without it, every browser call past list_browser is denied
-    ...(r.addDirs ?? []).flatMap((d) => ['--add-dir', d]),
-  ],
+  get models() { return copilotModels(); },
+  command: (r) => {
+    if (r.session) copilotBase.set(r.session.id, r.session.first ? 0 : copilotSessionNano(r.session.id));
+    const model = canonicalModel(r.model).replace(/-(\d+)-(\d+)$/, '-$1.$2');
+    const effort = copilotEffort(model, r.effort);
+    return [
+      '-p', withSystem(r), '--output-format', 'json', '--model', model,
+      ...(r.session ? ['--session-id', r.session.id] : []), // same flag creates the session on turn one and resumes it after
+      ...(effort ? ['--effort', effort] : []),
+      '--no-ask-user', '--no-auto-update',
+      // Chats keep Copilot's built-in browser-use server (--disable-builtin-mcps would drop it too); only the GitHub ones go.
+      ...(browser(r) ? ['--disable-mcp-server', 'github-mcp-server', '--disable-mcp-server', 'githubiq'] : ['--disable-builtin-mcps']),
+      // Copilot can't hide its read tools; with none, it gets no write/shell permission and no Koji files.
+      ...(r.tools === 'none' ? ['--no-custom-instructions']
+        : ['--allow-tool=write', ...COPILOT_SHELL.map((c) => `--allow-tool=shell(${c})`), ...(r.tools === 'scan' ? ['--allow-all-urls'] : []),
+          ...(browser(r) ? ['--allow-tool=browser-use'] : [])]), // without it, every browser call past list_browser is denied
+      ...(r.addDirs ?? []).flatMap((d) => ['--add-dir', d]),
+    ];
+  },
   parse(raw, st) {
     const d = json(raw);
     if (!d) return {};
     if (d.type === 'assistant.message_delta') return st.chat ? { delta: d.data?.deltaContent ?? '' } : {};
+    if (d.type === 'session.usage_checkpoint' && typeof d.data?.totalNanoAiu === 'number') st.nano = d.data.totalNanoAiu;
+    // Out of premium requests: a 402 with errorType "quota" (e.g. "You have exceeded your monthly quota").
+    if (d.type === 'session.error' && (d.data?.errorType === 'quota' || d.data?.errorCode === 'quota_exceeded' || d.data?.statusCode === 402)) {
+      return { line: short(`Copilot: ${d.data?.message ?? 'quota exceeded'}`, 200), limit: { resetsAt: null } };
+    }
     if (d.type === 'assistant.message' && d.data?.content) {
       st.text = d.data.content; // the result event carries no text
       if (!st.chat) return { line: short(d.data.content, 160) };
@@ -148,7 +243,11 @@ const copilot: Adapter = {
     }
     if (d.type === 'result') {
       const n = d.usage?.premiumRequests;
-      return { line: n != null ? `premium requests: ${n}` : undefined, done: { ok: d.exitCode === 0 && !!st.text, costUsd: null, text: st.text ?? '' } };
+      const base = copilotBase.has(d.sessionId) ? copilotBase.get(d.sessionId) : 0;
+      copilotBase.delete(d.sessionId);
+      const costUsd = typeof st.nano === 'number' && base != null ? Math.max(0, st.nano - base) / 1e9 * AI_CREDIT_USD : null;
+      const line = costUsd != null ? `${(costUsd / AI_CREDIT_USD).toFixed(1)} AI credits${n != null ? ` · premium requests: ${n}` : ''}` : n != null ? `premium requests: ${n}` : undefined;
+      return { line, done: { ok: d.exitCode === 0 && !!st.text, costUsd, text: st.text ?? '' } };
     }
     return {};
   },

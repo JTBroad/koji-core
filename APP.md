@@ -213,6 +213,16 @@ node up.mjs          # builds, starts in the background, http://127.0.0.1:4321 (
   `--disable-builtin-mcps`, since nobody is watching the browser's approval prompts. The `browser-use` skill holds the instructions
   (a copy of the plugin's, which doesn't load in `-p` runs). Not available on Claude Code, pi or Codex. Turn it off with
   `copilot plugin disable browser-use`. Tested 2026-11-18 on Copilot CLI 1.0.114, Windows.
+- **Copilot CLI models, cost and limits.** The model picker lists what Copilot offers this account: the app asks `copilot --acp`
+  (`session/new`) and caches the answer in `state/copilot-models.json` (re-read at app start and every 6 hours). Cost is estimated
+  from the session's AI credits (1 credit = $0.01); a chat turn is charged the difference from where the session stood before it.
+  An out-of-quota error (402) counts as a usage limit, and the heartbeat then waits for the reset (or 6 hours) instead of retrying.
+- **Effort a model refuses.** If a harness says a model "does not support reasoning effort", the run starts once more without it,
+  and the pair is remembered in `state/effort-unsupported.json` so later runs skip it. Any harness. Test: `node app/effort-retry-test.mjs`.
+- **Chat folders.** The folder box suggests folders other chats use, then project paths. Changing the folder of a started chat
+  moves it (it asks first, and only while the chat is idle): the next message starts a fresh session there with a handoff.
+  Sending to an archived chat brings it back to the list.
+- **Install name.** `/manifest.webmanifest` is built per request from the agent's name, so a phone installs the app under that name.
 - Every run loads Koji's files plus the harness's own tools, about 37k tokens (~$0.02–0.03 even for a ping).
   Worth trimming later.
 
