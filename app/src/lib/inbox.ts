@@ -224,6 +224,13 @@ export function changeItem(slug: string, change: { update?: string; for?: Who; s
   if (change.for && change.for !== item.for) {
     item.for = change.for;
     notes.push(change.for === 'koji' ? named('handed to Koji.') : 'handed back to the user.');
+    // A past `remind:` on a task for Koji means "run it now" (dueScheduled), so handing it over would start a second run.
+    const when = item.extra?.remind ? new Date(item.extra.remind).getTime() : NaN;
+    if (change.for === 'koji' && when <= Date.now()) {
+      const { remind: _r, ...rest } = item.extra!;
+      item.extra = rest;
+      notes.push('reminder cleared.');
+    }
   }
   if (change.status && change.status !== item.status) {
     const was = item.status;
@@ -302,7 +309,7 @@ export function deleteItem(slug: string): string | null {
   return path.relative(path.dirname(INBOX_DIR), file(slug)).split(path.sep).join('/');
 }
 
-/** Items a cycle marked `delete: yes` because the user asked. The app removes them; a model never deletes files. */
+/** Items marked `delete: yes` (the user asked, or a cycle's cleanup). The app removes them; a model never deletes files. */
 export function markedForDelete(): InboxItem[] {
   return listInbox().filter((i) => i.extra?.delete === 'yes');
 }

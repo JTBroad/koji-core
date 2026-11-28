@@ -21,7 +21,8 @@ since the last `inbox scan:` commit (`git log -1 --grep="^inbox scan" --format=%
    deletes marked items right after the run and commits it.
 3. **The user said hold, pause, later, or not now?** Reply to confirm and keep the item `open`.
    A hold is not a done: never close it.
-4. **The user approved or asked for work** ("keep it", "yes", "go ahead", "build it")? **Do it.**
+4. **The user approved or asked for work** ("keep it", "yes", "go ahead", "build it", or `picked <label>` from a
+   choice button; see Choices in the `inbox` skill)? **Do it.**
    That includes anything an earlier `(koji)` line promised to do once approved: "I'll …" in a
    `(koji)` line is Koji's promise, not the user's. If it's too big for one pass, do the first step
    now and say what's left. Don't re-plan work the user already said yes to.
@@ -44,6 +45,7 @@ since the last `inbox scan:` commit (`git log -1 --grep="^inbox scan" --format=%
 - **Project tasks** (`project:` key): if that project isn't `status: active`, plan or reply, never do the
   work. Same while its `after:` items are still open.
 - One concern per item. Don't touch items you weren't given.
+- Re-read an item just before you write to it: the user can tap a choice or reply in the app mid-scan.
 - A `for: koji` item you were given with no `model:` key: add `harness:`, `model:`, `effort:` from the "Inbox tasks"
   table in `brain/router.md` (and one update line saying which and why). Never change a model that's already set.
 - Never edit `brain/soul.md` or `brain/user.md` from a scan. Suggest it in an update instead.

@@ -41,6 +41,16 @@ What and why, in a few lines. Link notes or pages if useful.
   `next: <slug>` on the done item and creates the next one (`app/src/lib/inbox.ts`, `sweepRepeats`). Don't create it by hand.
   **To stop a repeat for good** (its job is finished), delete the `repeat:` line first, then mark it done.
   Done with `repeat:` still on always makes the next one.
+- **Choices** turn a `for: user` question into buttons: `choices: Allow those 4 | Force-push rewrite | Wait` and
+  `pick: Allow those 4` (your recommendation, matching one label exactly). 1–3 labels, each a 2–4 word action that
+  makes sense alone on a phone, with no `#` or `:`. The body's first line is the question; title + buttons must read
+  alone, or leave `choices` off. An ack-only item gets one choice with a fitting label (`OK, close it`, `Done, check it`).
+  A tap writes `(user): picked <label>. <note>`, hands the item to Koji, and starts a run on it. Treat `picked <label>`
+  as the user's answer and act on it, except a choice under AGENTS.md's discuss-first list: confirm it in one update
+  line and set `for: user` first. The reply box is still there for anything else ("actually A" undoes a mis-tap).
+  When the user picks in chat, write the same `(user): picked <label>` line yourself. When listing open items in a
+  harness, show each item's choices and pick. When the ask changes, rewrite the title, first line, and `choices`
+  together so they match it. Reminder pushes open the item; on an item with `choices` the push offers Later instead of Done.
 - **Model per item:** when you file a `for: koji` item, set the keys from the "Inbox tasks" table in `brain/router.md`.
   Otherwise optional: `harness:`, `model:`, `effort:` (e.g. `claude`, `claude-opus-5-5`, `high`). A heartbeat beat on
   that item, from **Run now** or the gate naming `inbox/<slug>.md`, runs on it; without them it uses the heartbeat's model
@@ -52,7 +62,8 @@ What and why, in a few lines. Link notes or pages if useful.
 - **Done** means `status: done` plus one final update line saying what happened and where
   the result lives (path). Leave it so the user can see it.
 - **Delete** an item the user wants gone by adding `delete: yes` to its frontmatter. The app removes the file and commits it (a model's `rm` gets blocked unattended). The app also has a Delete button.
-- **Cleanup:** the dream cycle deletes `done` items older than 7 days. Git keeps them.
+- **Cleanup:** the dream cycle deletes `done` items older than 7 days. Git keeps them. It also re-asks stale
+  Koji-filed questions once, then parks them in Later (`dream-cycle` step 5). A future `remind:` exempts an item.
 - Keep it short. If an item needs a long write-up, that's a page in `pages/`; link it.
 
 ## Rules

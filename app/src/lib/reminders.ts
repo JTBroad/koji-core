@@ -22,7 +22,10 @@ export async function sendDueReminders() {
     if (Number.isNaN(t) || t > Date.now()) continue;
     sent[i.slug] = when; // mark first: a failed send is not retried every minute
     changed = true;
-    await notify(i.title, plain(i.body).slice(0, 160), '/inbox', i.slug);
+    // A re-ask (dream cycle) shows its own line; an item with choices gets Later instead of Done, so a tap can't close a question unanswered.
+    const last = i.updates.at(-1)?.replace(/^\S+ \(koji\):\s*/, '') ?? '';
+    const text = last.startsWith('re-ask:') ? `Still useful? ${last.slice(7).trim()}` : i.body;
+    await notify(i.title, plain(text).slice(0, 160), `/inbox?i=${encodeURIComponent(i.slug)}`, i.slug, { choices: !!i.extra?.choices });
   }
   if (changed) writeJson(FILE, sent);
 }

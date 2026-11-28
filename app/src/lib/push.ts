@@ -36,11 +36,12 @@ export function removeSubscription(endpoint: string) {
   writeJson(FILE, f);
 }
 
-/** Send a notification to every subscribed device. `item` (an inbox slug) adds a Done button. Dead subscriptions (410/404) are dropped. Returns how many got it. */
-export async function notify(title: string, body = '', url = '/', item?: string): Promise<number> {
+/** Send a notification to every subscribed device. `item` (an inbox slug) adds a Done button, or Later when `opts.choices`
+ *  (the item asks a question, so one tap mustn't close it unanswered). Dead subscriptions (410/404) are dropped. Returns how many got it. */
+export async function notify(title: string, body = '', url = '/', item?: string, opts: { choices?: boolean } = {}): Promise<number> {
   const f = load();
   webpush.setVapidDetails('mailto:admin@koji.local', f.publicKey, f.privateKey);
-  const payload = JSON.stringify({ title, body, url, item });
+  const payload = JSON.stringify({ title, body, url, item, ...(opts.choices ? { choices: true } : {}) });
   const results = await Promise.all(f.subscriptions.map(async (s) => {
     try {
       await webpush.sendNotification(s, payload, { TTL: 86400 });

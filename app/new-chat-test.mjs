@@ -94,3 +94,19 @@ test('--here moves a started chat: sessions dropped, fresh session id, the run t
   markSeen(c.id, 'claude'); // the next run, in the new folder
   assert.equal(sessionOf(getChat(c.id), 'claude').id, moved.fresh);
 });
+
+test('--attach adds an extra folder to the chat it runs in (once), --detach removes it, the main folder stays', () => {
+  const c = createChat('claude', 'claude-sonnet-5-5', 'high');
+  markSeen(c.id, 'claude'); // already started: attaching still works
+  let r = run(['--attach', folder], { KOJI_CHAT: c.id });
+  assert.equal(r.code, 0, r.out);
+  run(['--attach', folder], { KOJI_CHAT: c.id }); // twice: still listed once
+  assert.deepEqual(getChat(c.id).dirs, [path.resolve(folder)]);
+  assert.equal(getChat(c.id).folder, undefined);
+  assert.ok(sessionOf(getChat(c.id), 'claude'), 'attaching keeps the session');
+  r = run(['--attach', path.join(tmp, 'nope')], { KOJI_CHAT: c.id });
+  assert.equal(r.code, 1);
+  r = run(['--detach', folder], { KOJI_CHAT: c.id });
+  assert.equal(r.code, 0, r.out);
+  assert.equal(getChat(c.id).dirs, undefined);
+});

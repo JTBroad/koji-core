@@ -15,14 +15,15 @@ import os from 'node:os';
 import { named } from './identity';
 import { expandSlash } from './skills';
 import { EFFORT_REFUSED, effortUnsupported, rememberEffortUnsupported } from './effort-support';
-import { getChat, folderPreamble, sessionIdFor, clearPendingMove, appendMessage, archiveBytes, markSeen, sessionOf, withHandoff, forkSource } from './chats';
+import { getChat, folderPreamble, sessionIdFor, clearPendingMove, appendMessage, archiveBytes, markSeen, sessionOf, priorTotal, withHandoff, forkSource } from './chats';
 import { listInbox, createItem, deleteItem, markedForDelete, sweepRepeats, sweepChatReports, stampChat, getItem, itemRunner } from './inbox';
 import { listQueue, unqueue } from './queue';
 import { sendDueReminders, dueScheduled, scheduledStarted } from './reminders';
 import { cleanWorkpads } from './workpads';
 import { autoUpdate } from './engineupdate';
+import { watchLogin } from './authalert';
 import { ADAPTERS, LIMIT_TEXT, unusable, spawnTarget, type HarnessId, type RunSpec } from './harnesses';
-import { loadHeartbeat, saveHeartbeat, scheduleNext, chainNext, MAX_PARALLEL, readyItems, buildDigest, gatePrompt, beatPrompt, parseGate, parseNext, isQuiet, GATE_SYSTEM } from './heartbeat';
+import { loadHeartbeat, saveHeartbeat, scheduleNext, chainNext, MAX_PARALLEL, readyItems, buildDigest, gatePrompt, beatPrompt, parseGate, waitsOnUser, parseNext, isQuiet, GATE_SYSTEM } from './heartbeat';
 
 // The loop engine: runs one job at a time and a clock that starts cycles when they're due.
 // It lives in a single Node process; state that matters is written to files.
@@ -191,7 +192,8 @@ class Engine extends EventEmitter {
   sweepDeletes() {
     for (const i of markedForDelete()) {
       const p = deleteItem(i.slug);
-      if (p) this.commitOrQueue([p], `inbox: -1 (${i.title.slice(0, 60)}), as the user asked`);
+      // The marker doesn't say who set it (a chat, a scan, or a cycle's own cleanup), so the message doesn't either.
+      if (p) this.commitOrQueue([p], `inbox: -1 (${i.title.slice(0, 60)}), marked delete`);
     }
   }
 
@@ -361,7 +363,7 @@ ${handoff!.prompt}` : handoff!.prompt) : named(prompt), // prompts and digests s
       maxUsd: s.maxUsd,
       tools: job === 'check' || job === 'gate' ? 'none' : job === 'dream' || job === 'improve' ? 'cycle' : 'scan',
       systemPrompt: job === 'gate' ? named(GATE_SYSTEM) : undefined,
-      addDirs: job === 'dream' ? transcriptDirs() : folder ? [KOJI_HOME] : [],
+      addDirs: job === 'dream' ? transcriptDirs() : [...(folder ? [KOJI_HOME] : []), ...(chat?.dirs ?? []).filter((d) => fs.existsSync(d))],
       cwd: folder ?? undefined,
       session: chat ? { id: seenBefore?.id ?? sessionIdFor(chat), first: !seenBefore, ...(!seenBefore && adapter.caps.fork ? { forkFrom: forkSource(chat, harness) } : {}) } : undefined,
     };
@@ -485,6 +487,14 @@ ${handoff!.prompt}` : handoff!.prompt) : named(prompt), // prompts and digests s
         run.result = 'limited';
         run.limitResetAt = hitLimit?.resetsAt ?? limitResetFor(harness);
       }
+      void watchLogin(harness, run.result, done?.text || lastStderr, isQuiet(c.heartbeat)).catch(() => {}); // one phone push if the login stopped working
+      // Claude reports a resumed session's running total, not this reply's cost (seen via t3code #44311): charge the difference.
+      let total: number | undefined;
+      if (chat && harness === 'claude' && done && typeof done.costUsd === 'number') {
+        total = done.costUsd;
+        const prior = priorTotal(chat, harness);
+        if (prior > 0 && total >= prior) done.costUsd = total - prior;
+      }
       run.costUsd = done?.costUsd ?? null;
       // With chats in parallel, a newer HEAD may be another chat's commit; good enough for the run list.
       run.commit = after && after !== before ? after : null;
@@ -495,7 +505,7 @@ ${handoff!.prompt}` : handoff!.prompt) : named(prompt), // prompts and digests s
           ? { time: run.ended, role: 'assistant', text: done!.text, harness: chat.harness, model: chat.model, effort, costUsd: done!.costUsd, ...(done!.ctx ? { ctx: done!.ctx } : {}), ...(stepCount ? { steps, stepCount } : {}) }
           : { time: run.ended, role: 'error', text: run.result === 'stopped' ? 'Stopped.' : run.result === 'timeout' ? `This reply hit the ${s.maxMinutes}-minute limit and stopped. Work already saved is kept. "Continue" can hit the same limit, so for a long job ask Koji to run it as an inbox task instead.` : run.result === 'limited' ? `${adapter.label} hit its usage limit${run.limitResetAt ? `; it resets ${new Date(run.limitResetAt).toLocaleString()}` : ''}.` : `The ${adapter.label} run failed. ${done?.text ?? (lastStderr ? short(lastStderr, 200) : 'See the log on the Status page.')}`.trim(),
               ...(run.result === 'limited' ? { limited: true, limitResetAt: run.limitResetAt ?? null } : {}) });
-        if (!(run.result === 'error' && !done) && run.result !== 'limited') markSeen(chat.id, harness, done?.sessionId); // after the reply is saved: the harness has now seen all of it
+        if (!(run.result === 'error' && !done) && run.result !== 'limited') markSeen(chat.id, harness, done?.sessionId, total); // after the reply is saved: the harness has now seen all of it
         clearPendingMove(chat.id);
         run.summary = `chat: ${getChat(chat.id)?.title ?? ''}`;
         if (inboxBefore && this.active.size === 1) {
@@ -507,15 +517,20 @@ ${handoff!.prompt}` : handoff!.prompt) : named(prompt), // prompts and digests s
       if (job === 'gate') {
         if (run.result === 'success' && done) {
           const g = parseGate(done.text);
-          saveHeartbeat({ lastGate: { at: run.ended, decision: g.decision, intent: g.intent } });
-          if (g.decision === 'do') {
-            chainBeats = g.intents;
-            run.summary = `DO: ${g.intents.join(' | ')}`;
+          const intents = g.intents.filter((x) => !waitsOnUser(x));
+          const skipped = g.intents.length - intents.length;
+          saveHeartbeat({ lastGate: { at: run.ended, decision: intents.length ? 'do' : 'ok', intent: intents[0] } });
+          if (intents.length) {
+            chainBeats = intents;
+            run.summary = `DO: ${intents.join(' | ')}`;
             scheduleNext(c.heartbeat.minHours, 'beat in progress'); // placeholder until the beat names its own NEXT
           } else {
             saveHeartbeat({ streak: 0 });
-            scheduleNext(g.nextHours, g.reason || 'nothing worth doing');
-            run.summary = `BEAT_OK · next in ${g.nextHours ?? '?'} h${g.reason ? ': ' + g.reason : ''}`;
+            // A skipped pick's wait and reason were chosen for doing it, so use the default wait instead.
+            const hours = skipped ? null : g.nextHours;
+            const why = skipped ? 'the gate only picked items waiting on you' : g.reason;
+            scheduleNext(hours, why || 'nothing worth doing');
+            run.summary = `BEAT_OK · next in ${hours ?? '?'} h${why ? ': ' + why : ''}`;
           }
         } else if (run.result === 'limited') {
           saveHeartbeat({ lastGate: { at: run.ended, decision: 'error' } });

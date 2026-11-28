@@ -296,6 +296,12 @@ import Layout from '../layouts/Layout.astro';
       // How it runs lives in the composer's right group, like chat's model pill: the runner pill, then Run now.
       const runNow = i.status === 'open' && !working(i)
         ? `<button type="button" class="pick-pill shrink-0 font-medium disabled:opacity-40" data-act="run" ${busy ? `title="${AGENT} is busy; this starts as soon as the current job ends"` : `title="${AGENT} works on this now"`}>${busy ? 'Run when free' : 'Run now'}</button>` : '';
+      // A question with `choices: A | B | C` gets one button each; `pick:` marks Koji's recommendation (inbox skill).
+      const choices = (i.extra?.choices ?? '').split('|').map((c) => c.trim()).filter(Boolean).slice(0, 3);
+      const pick = (i.extra?.pick ?? '').trim();
+      const choicesHtml = i.status === 'open' && i.for === 'user' && choices.length && !working(i)
+        ? `<div class="mt-4 flex flex-wrap gap-2">${choices.map((c) => `<button type="button" data-act="choose" data-choice="${esc(c)}" class="min-h-[44px] rounded-lg px-3.5 py-2 text-left text-sm font-medium ${c === pick ? 'bg-stone-900 text-white hover:bg-stone-700 dark:bg-stone-100 dark:text-stone-900 dark:hover:bg-stone-300' : 'border border-stone-300 hover:bg-stone-200 dark:border-stone-700 dark:hover:bg-stone-800'}">${esc(c)}${c === pick ? `<span class="ml-2 whitespace-nowrap text-[11px] font-normal opacity-70">${esc(AGENT)}'s pick</span>` : ''}</button>`).join('')}</div>`
+        : '';
       $('detail-view').innerHTML = `
         <header class="subhead max-md:-mt-5 md:mx-0 md:px-0">
           <a href="/inbox${location.hash}" class="back" data-act="back" aria-label="Back to the list">‹</a>
@@ -306,6 +312,7 @@ import Layout from '../layouts/Layout.astro';
           <h1 class="text-xl font-semibold leading-snug">${tagChip(tag)} ${esc(text)}</h1>
           <div class="meta-line relative mt-1.5 flex flex-wrap items-center gap-x-1 gap-y-0.5 text-xs text-stone-500">${meta}</div>
           ${i.bodyHtml ? `<div class="md mt-4 text-[15px]">${withCodeCopy(i.bodyHtml)}</div>` : ''}
+          ${choicesHtml}
           ${i.updatesView.length ? updatesHtml(i) : ''}
           ${working(i) ? workingHtml() : ''}
           <div class="flex-1 pb-4"></div>
@@ -518,6 +525,18 @@ import Layout from '../layouts/Layout.astro';
           const to = b.dataset.to as Status;
           if (to === item.status) return;
           change(slug, { status: to, update: replyText() }, to === 'done' ? 'Marked done' : to === 'later' ? 'Moved to Later' : item.status === 'later' ? 'Back in Open' : 'Reopened');
+          break;
+        }
+        case 'choose': {
+          // Save the pick (plus any half-typed note) and hand it to Koji, then start a beat on it so it doesn't wait for the next scan.
+          const text = replyText().trim();
+          const update = `picked ${b.dataset.choice}.${text ? ' ' + text : ''}`;
+          (async () => {
+            if (!(await postJson('/api/inbox', { action: 'change', slug, update, for: 'koji' }))) return;
+            const wasBusy = !!busy;
+            if (await postJson('/api/control', { action: 'run', job: 'beat', slug })) toast(wasBusy ? `Picked. ${AGENT} starts on it when the current job ends` : `Picked. ${AGENT} is on it`);
+            await load(); render();
+          })();
           break;
         }
         case 'run': {

@@ -1,16 +1,16 @@
 import type { APIRoute } from 'astro';
 import fs from 'node:fs';
 import { Readable } from 'node:stream';
-import { list, resolve, typeOf, ROOTS } from '../../../lib/files';
+import { list, resolve, typeOf, roots } from '../../../lib/files';
 
 const json = (o: unknown, status = 200) => new Response(JSON.stringify(o), { status, headers: { 'content-type': 'application/json' } });
 
-// GET /api/files/<root>/<path>: a folder returns its listing as JSON; a file streams from downloads/ or archive/uploads/. Supports Range
+// GET /api/files/<root>/<path>: a folder returns its listing as JSON; a file streams from one of the roots in lib/files.ts. Supports Range
 // requests, which audio and video need for seeking (and Android for playing at all).
 export const GET: APIRoute = ({ url, request }) => {
   let rel = '';
   try { rel = url.pathname.replace(/^\/api\/files\/?/, '').split('/').map(decodeURIComponent).join('/'); } catch { return json({ error: 'Bad path.' }, 400); }
-  if (!rel) return json({ entries: Object.entries(ROOTS).map(([name, r]) => ({ name, label: r.label, kind: 'dir', size: 0, modified: '' })) });
+  if (!rel) return json({ entries: Object.entries(roots()).map(([name, r]) => ({ name, label: r.label, kind: 'dir', size: 0, modified: '' })) });
   const abs = resolve(rel);
   const st = abs ? fs.statSync(abs) : null;
   if (abs && st?.isDirectory()) return json({ entries: list(abs) });

@@ -1,5 +1,5 @@
 import type { APIRoute } from 'astro';
-import { listChats, createChat, checkFolder, setChatFolder, moveChat, suggestFolders, renameChat, setArchived, getChat, readMessages, switchChat, previewOf, searchChats, sideBlocker, createSideChat, detachSideChat, freshStart, type HarnessId } from '../../../lib/chats';
+import { listChats, createChat, checkFolder, setChatFolder, moveChat, suggestFolders, setChatDir, renameChat, setArchived, getChat, readMessages, switchChat, previewOf, searchChats, sideBlocker, createSideChat, detachSideChat, freshStart, type HarnessId } from '../../../lib/chats';
 import { harnessList, unusable, ADAPTERS, HARNESS_IDS } from '../../../lib/harnesses';
 import { engine } from '../../../lib/engine';
 import { modelEffort, EFFORTS, getControl } from '../../../lib/control';
@@ -75,7 +75,7 @@ export const POST: APIRoute = async ({ request }) => {
     return chat ? json({ ok: true, chat }) : json({ error: 'Chat not found.' }, 404);
   }
   if (b.action === 'folder') {
-    // Point a chat that hasn't started at a workspace folder (empty = Koji's own folder).
+    // Point a chat at a workspace folder (empty = Koji's own folder). A started chat moves there.
     const id = String(b.id ?? '');
     if (!getChat(id)) return json({ error: 'Chat not found.' }, 404);
     const f = String(b.folder ?? '').trim() ? checkFolder(String(b.folder)) : null;
@@ -88,6 +88,18 @@ export const POST: APIRoute = async ({ request }) => {
     const chat = moveChat(id, f?.folder ?? null);
     engine.emit('change');
     return json({ ok: true, chat });
+  }
+  if (b.action === 'attach' || b.action === 'unattach') {
+    // Extra folders the chat can read and edit, next to its main one. Any time; the next message gets them.
+    const id = String(b.id ?? '');
+    if (!getChat(id)) return json({ error: 'Chat not found.' }, 404);
+    let dir = String(b.dir ?? '').trim();
+    if (b.action === 'attach') {
+      const f = checkFolder(dir);
+      if ('error' in f) return json({ error: f.error }, 400);
+      dir = f.folder;
+    }
+    return json({ ok: true, chat: setChatDir(id, dir, b.action === 'attach') });
   }
   if (b.action === 'rename') {
     // Empty name = back to the automatic one.

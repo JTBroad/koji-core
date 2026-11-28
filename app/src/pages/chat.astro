@@ -102,6 +102,7 @@ const name = agentName();
                 <label id="effort-row" class="block">Effort<select name="effort" class="pick mt-1 block w-full"></select></label>
                 <p id="harness-note" class="empty:hidden"></p>
                 <label id="folder-row" class="block" title="A folder (like a repo) for this chat to work in. Its skills and instructions load, with Koji's identity added. Empty = Koji's own folder. Changing it on a started chat moves the chat: the next message starts a fresh session there.">Folder<span class="mt-1 flex gap-1"><input name="folder" type="text" list="folder-suggestions" placeholder="Koji's own folder" class="pick block w-full" autocomplete="off" spellcheck="false" /><datalist id="folder-suggestions"></datalist><button type="button" id="folder-clear" class="px-1" aria-label="Clear folder" title="Back to Koji's own folder">✕</button></span></label>
+                <div id="dirs-row" title="Extra folders this chat can also read and edit, next to its main one. Add or remove any time; the next message gets them.">Also attached<ul id="dirs-list" class="mt-1 space-y-1 empty:hidden"></ul><span class="mt-1 flex gap-1"><input id="dir-add" type="text" placeholder="Add a folder path" class="pick block w-full" autocomplete="off" spellcheck="false" /><button type="button" id="dir-add-btn" class="px-1" aria-label="Attach folder" title="Attach this folder">＋</button></span></div>
               </div>
             </div>
             <button id="send" type="submit" class="send" aria-label="Send">↑</button>
@@ -119,7 +120,7 @@ const name = agentName();
     import { fallbackFor } from '../lib/fallback';
     import { openPageViewer } from '../scripts/page-viewer';
 
-    type Chat = { id: string; title: string; preview?: string; harness: string; model: string; effort: string | null; updated: string; turns: number; costUsd: number; folder?: string; branch?: string | null; archived?: boolean; openedFrom?: string; sideOf?: string };
+    type Chat = { id: string; title: string; preview?: string; harness: string; model: string; effort: string | null; updated: string; turns: number; costUsd: number; folder?: string; dirs?: string[]; branch?: string | null; archived?: boolean; openedFrom?: string; sideOf?: string };
     type Msg = { time: string; role: 'user' | 'assistant' | 'error' | 'note'; text: string; html?: string; steps?: string[]; stepCount?: number; harness?: string; model?: string; effort?: string | null; costUsd?: number | null; ctx?: number; limited?: boolean; limitResetAt?: string | null; restart?: boolean };
 
     let chats: Chat[] = [];
@@ -190,7 +191,13 @@ const name = agentName();
         const dot = run ? '<span class="size-2 shrink-0 animate-pulse rounded-full bg-orange-500" title="Working" aria-label="Working"></span>'
           : unread ? '<span class="size-2 shrink-0 rounded-full bg-green-500" title="New reply" aria-label="New reply"></span>' : '';
         const box = selecting ? `<input type="checkbox" tabindex="-1" class="pointer-events-none shrink-0 self-center" ${picked.has(c.id) ? 'checked' : ''} />` : '';
-        const folder = c.folder ? `<span class="block truncate text-xs text-stone-500" title="${esc(c.folder)}">📁 ${esc(c.folder.split(/[\\/]/).filter(Boolean).pop() ?? c.folder)}${c.branch ? ` · ⎇ ${esc(c.branch)}` : ''}</span>` : '';
+        const base = (p: string) => p.split(/[\\/]/).filter(Boolean).pop() ?? p;
+        const where = [
+          c.folder ? `📁 ${esc(base(c.folder))}${c.branch ? ` · ⎇ ${esc(c.branch)}` : ''}` : '',
+          c.dirs?.length ? `＋ ${c.dirs.map((d) => esc(base(d))).join(', ')}` : '',
+        ].filter(Boolean).join(' · ');
+        const tip = [c.folder, ...(c.dirs ?? []).map((d) => `+ ${d}`)].filter(Boolean).join('\n');
+        const folder = where ? `<span class="block truncate text-xs text-stone-500" title="${esc(tip)}">${where}</span>` : '';
         const preview = c.preview ? `<span class="block truncate text-xs text-stone-500 md:hidden">${esc(c.preview)}</span>` : '';
         return `<a href="?id=${c.id}" data-chat="${c.id}" class="flex items-center gap-2 px-4 py-3 md:rounded-lg md:px-2 md:py-1.5 ${c.id === current && !selecting ? 'bg-stone-200 dark:bg-stone-800' : 'hover:bg-stone-100 dark:hover:bg-stone-900'} ${!run && !unread && c.id !== current ? 'md:text-stone-600 md:dark:text-stone-400' : ''}">
           ${box}<span class="min-w-0 flex-1"><span class="flex items-baseline gap-2"><span class="min-w-0 flex-1 truncate text-sm ${unread ? 'font-semibold' : ''}">${esc(c.title)}</span><span class="shrink-0 text-xs text-stone-500 tabular-nums">${ago(c.updated)}</span></span>${preview}${folder}</span>
@@ -377,7 +384,7 @@ const name = agentName();
         return;
       }
       $('title').textContent = chat.title; $('chat-menu').classList.remove('hidden'); $('archive-chat').textContent = chat.archived ? 'Restore' : 'Archive';
-      $('sub').textContent = $('sub-menu').textContent = `${chat.turns} message${chat.turns === 1 ? '' : 's'} · ${money(chat.costUsd)} total${chat.folder ? ` · 📁 ${chat.folder}` : ''}`;
+      $('sub').textContent = $('sub-menu').textContent = `${chat.turns} message${chat.turns === 1 ? '' : 's'} · ${money(chat.costUsd)} total${chat.folder ? ` · 📁 ${chat.folder}` : ''}${chat.dirs?.length ? ` · ＋ ${chat.dirs.map((d) => d.split(/[\\/]/).filter(Boolean).pop()).join(', ')}` : ''}`;
       $('side-chat').classList.toggle('hidden', !harnesses.find((h) => h.id === chat.harness)?.caps.fork || !chat.turns || !!chat.sideOf);
       $('fresh-chat').classList.toggle('hidden', !chat.turns || !!messages.at(-1)?.restart);
       syncPickers(chat);
@@ -506,6 +513,7 @@ const name = agentName();
       f.disabled = working() || (chat.turns > 0 && !!chat.sideOf);
       if (document.activeElement !== f) f.value = chat.folder ?? '';
       $('folder-clear').classList.toggle('hidden', f.disabled);
+      renderDirs(chat.dirs ?? []);
       const key = [chat.id, chat.harness, chat.model, chat.effort].join('|');
       if (key === pickerKey) return;
       pickerKey = key;
@@ -535,6 +543,23 @@ const name = agentName();
       if (!r.ok) toast((await r.json().catch(() => ({}))).error ?? 'Could not set the folder');
       await loadList(); renderThread();
     }
+    // Extra attached folders: listed with ✕ to remove, plus a box to add one. Works on a started chat too.
+    function renderDirs(dirs: string[]) {
+      $('dirs-list').innerHTML = dirs.map((d) => `<li class="flex items-center gap-1"><span class="min-w-0 flex-1 truncate" title="${esc(d)}">📁 ${esc(d.split(/[\\/]/).filter(Boolean).pop() ?? d)}</span><button type="button" class="dir-del px-1" data-dir="${esc(d)}" aria-label="Detach ${esc(d)}" title="Detach">✕</button></li>`).join('');
+    }
+    async function setDir(dir: string, attach: boolean) {
+      const id = attach ? await ensureChat() : current ?? pending;
+      if (!id) return;
+      const r = await fetch('/api/chats', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ action: attach ? 'attach' : 'unattach', id, dir }) });
+      const j = await r.json().catch(() => ({}));
+      if (!r.ok) return toast(j.error ?? 'Could not change attached folders');
+      renderDirs(j.chat?.dirs ?? []);
+      if (attach) ($('dir-add') as HTMLInputElement).value = '';
+      await loadList(); renderThread();
+    }
+    $('dir-add-btn').addEventListener('click', () => { const v = ($('dir-add') as HTMLInputElement).value.trim(); if (v) setDir(v, true); });
+    $('dir-add').addEventListener('keydown', (e) => { if ((e as KeyboardEvent).key === 'Enter') { e.preventDefault(); $('dir-add-btn').click(); } });
+    $('dirs-list').addEventListener('click', (e) => { const b = (e.target as Element).closest('.dir-del') as HTMLElement | null; if (b) setDir(b.dataset.dir!, false); });
     $('folder-clear').addEventListener('click', () => { field('folder').value = ''; field('folder').dispatchEvent(new Event('change', { bubbles: true })); });
     function fillPickers() {
       // Only harnesses switched on in Settings (Status page → Harnesses).

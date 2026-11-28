@@ -1,0 +1,869 @@
+---
+// Topics: PROTOTYPE, UI only. Everything on this page is sample data kept in the browser
+// (localStorage key "topics-proto-3"). Nothing is read from or written to the repo.
+// Plan: pages/topics-one-pager.html. Remove the sample data when the real store lands.
+//
+// Shape (agreed 2026-11-14): /topics opens the Desk (all topics, what needs you). A topic opens on a
+// brief with a chat that knows the topic. "Everything" is the raw tabs behind it. The three options
+// in the switcher are different takes on that topic page.
+import Layout from '../layouts/Layout.astro';
+---
+<Layout title="Koji · Topics" wide>
+  <header class="pagehead">
+    <h1>Topics</h1>
+    <span class="pill pill-waiting" title="Nothing here is saved to Koji's files yet">Prototype<span class="max-sm:hidden"> · sample data</span></span>
+    <span class="flex-1"></span>
+    <!-- Two ways to frame the page: the Desk as the front door, or a topic list down the left like the chat page -->
+    <div id="shell" role="group" aria-label="Page layout" class="flex shrink-0 rounded-lg bg-stone-200/60 p-0.5 text-xs font-medium dark:bg-stone-900"></div>
+    <button id="reset" class="btn hidden" title="Remove what you added and bring back the samples">Reset samples</button>
+    <button id="new" class="btn btn-primary shrink-0 whitespace-nowrap">+ New topic</button>
+  </header>
+
+  <section id="view"></section>
+
+  <dialog id="dlg" class="m-auto w-[min(92vw,26rem)] rounded-xl border border-stone-200 bg-white p-4 text-stone-900 backdrop:bg-black/50 dark:border-stone-800 dark:bg-stone-900 dark:text-stone-100">
+    <form method="dialog" id="dlg-form" class="space-y-3">
+      <h2 class="font-semibold">New topic</h2>
+      <input id="dlg-a" class="input" required placeholder="Name, e.g. Kitchen remodel" />
+      <input id="dlg-b" class="input" placeholder="What is it about? (optional)" />
+      <div class="flex justify-end gap-2">
+        <button type="button" id="dlg-cancel" class="btn">Cancel</button>
+        <button class="btn btn-primary">Add</button>
+      </div>
+    </form>
+  </dialog>
+
+  <script>
+    import { $, esc, toast } from '../scripts/ui';
+
+    type Row = { t: string; sub?: string; tag?: string };
+    type Post = { q: string; by: string; answers: number; open: boolean; suggested?: boolean };
+    type Topic = {
+      slug: string; name: string; about: string; stand: string; decisions: string[];
+      people: { name: string; role: 'owner' | 'editor' | 'viewer' }[];
+      sources: string[]; folders: Row[];
+      feed: (Row & { read: string })[]; chats: Row[]; todo: Row[];
+      pages: Row[]; notes: Row[]; files: Row[]; forum: Post[];
+    };
+
+    const SAMPLES: Topic[] = [
+      {
+        slug: 'home-solar', name: 'Home solar', about: 'Should we put panels on the roof, and who installs them?',
+        stand: 'Three quotes are in and quote #3 is the cheapest by $2,100. Payback now looks like 8 years. Nothing is signed. The HOA rules and the age of the roof are the two things that could still stop this.',
+        decisions: ['Battery or no battery? It adds about 4 years to the payback.', 'Replace the roof first? It has roughly 9 years left.'],
+        people: [{ name: 'You', role: 'owner' }, { name: 'Sam', role: 'viewer' }],
+        sources: ['Teams · #solar-quotes', 'Email · installer threads'],
+        folders: [{ t: '~/projects/solar-calc', sub: 'git · main · clean' }],
+        feed: [
+          { t: 'Teams · #solar-quotes', sub: '“Did anyone check if the HOA needs to approve panels?”', read: 'A question nobody answered yet.', tag: '2h ago' },
+          { t: 'Folder · solar-calc', sub: '4 commits on main', read: 'Payback estimate moved from 9 to 8 years.', tag: 'yesterday' },
+          { t: 'Email · installer threads', sub: 'Quote #3 arrived (PDF)', read: 'Saved to Resources. $2,100 under quote #2.', tag: '2 days ago' },
+        ],
+        chats: [{ t: 'Compare the three quotes', sub: 'last message today' }, { t: 'Battery or no battery', sub: '3 days ago' }],
+        todo: [{ t: 'Ask the HOA about panel rules', sub: 'for: you' }, { t: 'Check roof age against panel life', sub: 'for: koji' }],
+        pages: [{ t: 'solar-quotes-compare.html', sub: 'Sortable table of the three quotes' }, { t: 'payback-calculator.html', sub: 'Sliders for rate, size and loan' }],
+        notes: [{ t: 'net-metering-rules', sub: 'What the utility pays for power sent back' }, { t: 'panel-life-vs-roof-life', sub: 'Replace the roof first if it has under 10 years left' }],
+        files: [{ t: 'quote-3.pdf', sub: 'from email' }, { t: 'Utility rate sheet', sub: 'link' }],
+        forum: [
+          { q: 'Does the HOA need to approve panels?', by: 'Koji, from a Teams message', answers: 0, open: true, suggested: true },
+          { q: 'Is a battery worth it without outages?', by: 'Koji, from a chat', answers: 2, open: false },
+          { q: 'Which roof face gets the most sun?', by: 'Sam', answers: 1, open: true },
+        ],
+      },
+      {
+        slug: 'website-redesign', name: 'Website redesign', about: 'New landing page and docs for the spring launch.',
+        stand: 'The new hero section is built and waiting on review. The docs have not been started. The launch date has not moved.',
+        decisions: ['Pick a hero headline from the three options.', 'Keep or drop the pricing table on mobile.'],
+        people: [{ name: 'You', role: 'owner' }, { name: 'Alex', role: 'editor' }, { name: 'Sam', role: 'viewer' }],
+        sources: ['Teams · #website', 'GitHub · site repo'],
+        folders: [{ t: '~/code/site', sub: 'git · redesign · 3 files changed' }, { t: '~/code/docs', sub: 'git · main · clean' }],
+        feed: [
+          { t: 'GitHub · site repo', sub: 'PR: new hero section', read: 'Ready for review. Touches the nav too.', tag: '1h ago' },
+          { t: 'Teams · #website', sub: '“Can we drop the pricing table on mobile?”', read: 'A decision is needed.', tag: 'today' },
+        ],
+        chats: [{ t: 'Hero copy options', sub: 'last message yesterday' }],
+        todo: [{ t: 'Review the hero PR', sub: 'for: you' }],
+        pages: [{ t: 'landing-page-options.html', sub: 'Three layouts side by side' }],
+        notes: [{ t: 'launch-pages-need-one-ask', sub: 'One button per screen converts best' }],
+        files: [],
+        forum: [{ q: 'Do we keep the pricing table on mobile?', by: 'Alex', answers: 3, open: true }],
+      },
+      {
+        slug: 'japan-trip', name: 'Japan trip', about: 'Two weeks in spring. Flights, route, and what to book early.',
+        stand: 'Early days. One chat about the route and one note on rail passes. Nothing is booked.', decisions: [],
+        people: [{ name: 'You', role: 'owner' }],
+        sources: [], folders: [], feed: [],
+        chats: [{ t: 'Tokyo or Osaka first', sub: 'last week' }],
+        todo: [], pages: [], notes: [{ t: 'rail-pass-math', sub: 'The pass only pays off past three long rides' }], files: [], forum: [],
+      },
+    ];
+
+    // ---- State. Topics live in localStorage; the chat, the option and the filter are per visit. ----
+    const KEY = 'topics-proto-3';
+    try { localStorage.removeItem('topics-proto'); localStorage.removeItem('topics-proto-2'); } catch {}
+    const load = (): Topic[] => { try { return JSON.parse(localStorage.getItem(KEY) || '') as Topic[]; } catch { return structuredClone(SAMPLES); } };
+    let topics = load();
+    const save = () => localStorage.setItem(KEY, JSON.stringify(topics));
+    const notYet = (what: string) => toast(`Prototype: ${what} isn't wired up yet`);
+
+    const OPTS = ['Side by side', 'Launchpad', 'Threads', 'Notebook', 'Triage', 'Catch up', 'Mission control', 'Updates', 'Bento', 'Whiteboard'] as const;
+    type Opt = (typeof OPTS)[number];
+    const HINT: Record<Opt, string> = { 'Side by side': 'Brief on the left, chat on the right', Launchpad: 'Start from what you want to do', Threads: 'Questions, to-dos and chats as one list', Notebook: 'Sources you tick, chat, one-tap outputs', Triage: 'One key decides what gets in', 'Catch up': 'One card at a time, then you are done', 'Mission control': 'Every chat as a live tile', Updates: 'A dated update with a health colour', Bento: 'One screen of tiles', Whiteboard: 'Put things anywhere; lines join what relates; Koji answers on the board' };
+    let opt: Opt = OPTS.find((x) => x === localStorage.getItem('topics-opt')) ?? 'Side by side';
+    type Msg = { who: 'you' | 'koji'; text: string };
+    type Run = { title: string; msgs: Msg[]; model: string; working?: boolean };
+    // Many chats can run at once inside one topic. Each topic keeps its own set and its own open tab
+    // (at = -1 is the "new chat" screen). Chats never cross into another topic.
+    const runs: Record<string, { list: Run[]; at: number }> = {};
+    const MODELS = ['Claude Code · Fable · low', 'Claude Code · Opus · high', 'Claude Code · Haiku · xhigh', 'pi · local model'];
+    let pending = MODELS[0];
+    const set = (t: Topic) => (runs[t.slug] ??= { at: -1, list: t.chats.map((c, i) => ({ title: c.t, model: MODELS[i % 2], msgs: [{ who: 'koji' as const, text: `(Prototype.) The earlier messages of “${c.t}” would be here, ready to continue.` }] })) });
+    let tfilter = 'all';
+    let focusChat = false;
+
+    const EVERY = ['Feed', 'Chats', 'Resources', 'Questions', 'People'] as const;
+    // #                    -> Desk
+    // #home-solar          -> the topic page (brief + chat, in the chosen option)
+    // #home-solar/all/feed -> Everything: the raw tabs
+    const where = () => {
+      const [slug, all, tab] = location.hash.slice(1).split('/');
+      const topic = topics.find((x) => x.slug === slug);
+      return { topic, every: all === 'all', tab: EVERY.find((x) => x.toLowerCase() === tab) ?? 'Feed' };
+    };
+
+    // ---- Small pieces ----
+    const chip = (text: string, tone = 'pill-muted') => `<span class="pill ${tone}">${esc(text)}</span>`;
+    const h = (text: string) => `<h3 class="label mb-1 mt-5 first:mt-0">${esc(text)}</h3>`;
+    const link = 'text-sm font-medium text-amber-700 hover:underline dark:text-amber-400';
+    const row = (r: Row, act: string) => `
+      <button type="button" data-act="${esc(act)}" class="flex w-full items-baseline gap-2 py-2 text-left text-sm hover:text-amber-700 dark:hover:text-amber-400">
+        <span class="min-w-0 flex-1"><span class="block truncate">${esc(r.t)}</span>${r.sub ? `<span class="block truncate text-xs text-stone-500">${esc(r.sub)}</span>` : ''}</span>
+        ${r.tag ? `<span class="shrink-0 text-xs text-stone-500">${esc(r.tag)}</span>` : ''}
+      </button>`;
+    const box = (title: string, rows: string[], empty: string, add?: { label: string; act: string }) => `
+      <div class="card">
+        <h3 class="label mb-1">${esc(title)}</h3>
+        <div class="divide-y divide-stone-200 dark:divide-stone-800">${rows.join('') || `<p class="py-2 text-sm text-stone-500">${esc(empty)}</p>`}</div>
+        ${add ? `<button type="button" data-act="${esc(add.act)}" class="mt-2 ${link}">+ ${esc(add.label)}</button>` : ''}
+      </div>`;
+    const sourceCount = (t: Topic) => t.feed.length + t.chats.length + t.notes.length + t.pages.length + t.files.length;
+    const work = (seed: string, label = 'Work on this') => `<button type="button" data-act="chat:${esc(seed)}" class="ml-2 shrink-0 rounded-md bg-amber-500/15 px-2 py-0.5 text-xs font-medium whitespace-nowrap text-amber-700 hover:bg-amber-500/25 dark:text-amber-400">${label} →</button>`;
+
+    // ---- The chat that knows the topic: several running at once, with the normal chat's controls ----
+    const starters = (t: Topic) => ['Catch me up', ...t.decisions.slice(0, 2).map((d) => `Help me decide: ${d.split('?')[0]}?`), 'What is blocking this?'];
+    const knows = (t: Topic) => `
+      <details class="border-b border-stone-200 px-3 py-2 text-xs text-stone-500 dark:border-stone-800">
+        <summary class="cursor-pointer">Searches this topic first: ${sourceCount(t)} tagged sources${t.sources.length ? `, ${t.sources.length} connectors` : ''}${t.folders.length ? `, ${t.folders.length} folder${t.folders.length > 1 ? 's' : ''}` : ''}</summary>
+        <div class="mt-2 flex flex-wrap gap-1.5">
+          ${chip('The brief', 'pill-done')}${chip(`${t.notes.length} notes`, 'pill-done')}${chip(`${t.pages.length} pages`, 'pill-done')}${chip(`${t.chats.length} past chats`, 'pill-done')}
+          ${t.sources.map((s) => chip(s, 'pill-waiting')).join('')}${t.folders.map((f) => chip(`can work in ${f.t}`, 'pill-working')).join('')}
+        </div>
+        <p class="mt-2">Nothing is loaded up front. These are tagged to the topic, so Koji looks here first and files new things here. Green is notes and pages, amber is a connector's running copy, grey is a folder it can work in.</p>
+      </details>`;
+    const ICON = {
+      attach: '<svg viewBox="0 0 24 24" class="size-4.5" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 11.5l-8.6 8.6a5.5 5.5 0 0 1-7.8-7.8l8.6-8.6a3.7 3.7 0 0 1 5.2 5.2l-8.6 8.6a1.8 1.8 0 0 1-2.6-2.6l8-8" /></svg>',
+      mic: '<svg viewBox="0 0 24 24" class="size-4.5" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="3" width="6" height="11" rx="3" /><path d="M5 11a7 7 0 0 0 14 0M12 18v3" /></svg>',
+    };
+    const dot = '<span class="size-2 shrink-0 animate-pulse rounded-full bg-amber-500" title="Working"></span>';
+    const chatPanel = (t: Topic, tall: boolean | 'fill' = true) => {
+      const s = set(t), c = s.list[s.at], busy = s.list.filter((x) => x.working).length;
+      const tabCls = (on: boolean) => `flex shrink-0 items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-xs font-medium ${on ? 'bg-stone-200 dark:bg-stone-800' : 'text-stone-500 hover:bg-stone-100 dark:hover:bg-stone-800/60'}`;
+      return `<div id="chat" class="card flex flex-col p-0 ${tall === 'fill' ? 'min-h-0 flex-1' : tall ? 'lg:sticky lg:top-[calc(var(--nav)+1rem)] lg:h-[calc(100dvh-var(--nav)-2rem)]' : ''}">
+          <div class="flex items-center gap-2 border-b border-stone-200 px-3 py-2 text-xs text-stone-500 dark:border-stone-800">
+            <span class="flex-1 font-semibold text-stone-900 dark:text-stone-100">Chats in ${esc(t.name)}</span>
+            <span>${s.list.length} open${busy ? ` · ${busy} working` : ''}</span>
+          </div>
+          <!-- One tab per running chat. Only this topic's chats show here. -->
+          <div role="tablist" aria-label="Chats in this topic" class="flex items-center gap-1 overflow-x-auto border-b border-stone-200 p-1.5 dark:border-stone-800">
+            ${s.list.map((x, i) => `<span class="${tabCls(i === s.at)}">${x.working ? dot : ''}<button type="button" role="tab" aria-selected="${i === s.at}" data-act="run:${i}" class="max-w-36 truncate" title="${esc(x.title)}">${esc(x.title)}</button><button type="button" data-act="close:${i}" class="opacity-50 hover:opacity-100" aria-label="Close this chat" title="Close (the chat is kept under Everything)">×</button></span>`).join('')}
+            <button type="button" data-act="newchat:" class="${tabCls(s.at < 0)}" title="Start another chat in this topic">+ New</button>
+          </div>
+          ${knows(t)}
+          <div id="msgs" class="min-h-40 flex-1 space-y-2 overflow-y-auto p-3 text-sm">
+            ${c ? c.msgs.map((m) => `<div class="${m.who === 'you' ? 'ml-8 rounded-2xl bg-amber-500/15 px-3 py-2' : 'mr-8 rounded-2xl bg-stone-100 px-3 py-2 dark:bg-stone-800'}">${esc(m.text)}</div>`).join('') + (c.working ? `<div class="flex items-center gap-2 px-1 text-xs text-stone-500">${dot} Koji is working. Start another chat while this runs.</div>` : '')
+              : `<p class="text-stone-500">A new chat starts with the topic's tagged sources first in line. Try one:</p>
+                 <div class="flex flex-wrap gap-1.5">${starters(t).map((x) => `<button type="button" data-act="chat:${esc(x)}" class="rounded-full border border-stone-300 px-3 py-1 text-xs hover:bg-stone-100 dark:border-stone-700 dark:hover:bg-stone-800">${esc(x)}</button>`).join('')}</div>`}
+          </div>
+          <!-- Same controls as the normal chat: attach, voice, context meter, harness · model · effort, send -->
+          <form data-chat class="border-t border-stone-200 p-2 dark:border-stone-800">
+            <input id="chat-in" class="w-full bg-transparent px-2 py-1.5 text-base outline-none" placeholder="${c ? 'Reply…' : `Message Koji in ${esc(t.name)}… / for skills`}" autocomplete="off" />
+            <div class="flex items-center gap-1">
+              <button type="button" class="icon-btn" data-act="stub:Attaching files" aria-label="Attach files" title="Attach files">${ICON.attach}</button>
+              <button type="button" class="icon-btn" data-act="stub:Voice typing" aria-label="Voice typing" title="Voice typing">${ICON.mic}</button>
+              <span class="flex-1"></span>
+              <span class="px-1 text-[11px] tabular-nums text-stone-400 dark:text-stone-600" title="Context: how much of the model's memory this chat uses">${c ? Math.min(90, 8 + c.msgs.length * 3) : 6}%</span>
+              <button type="button" class="pick-pill max-w-40 truncate" data-act="model:" title="Harness, model, effort (tap to change; each chat keeps its own)">${esc(c?.model ?? pending)}</button>
+              <button class="send" aria-label="Send">↑</button>
+            </div>
+          </form>
+        </div>`;
+    };
+    // Send in the open chat, or start a new one (fresh, or when the "+ New" screen is showing).
+    function say(t: Topic, text: string, fresh = false) {
+      const s = set(t);
+      if (fresh || s.at < 0) { s.list.push({ title: text.slice(0, 40), msgs: [], model: pending }); s.at = s.list.length - 1; }
+      const c = s.list[s.at];
+      c.msgs.push({ who: 'you', text });
+      c.working = true;
+      focusChat = true; render();
+      const where = [...t.sources, ...t.folders.map((f) => f.t)].join(', ');
+      setTimeout(() => {
+        c.working = false;
+        c.msgs.push({ who: 'koji', text: `(Prototype reply.) For real, I'd answer this from the ${sourceCount(t)} sources in ${t.name}${where ? `, and I could search or work in: ${where}` : ''}. Anything worth keeping would be saved back to the topic.` });
+        render();
+      }, 6000);
+    }
+
+    // ---- Desk: every topic at once, sorted by what needs you. The front door. ----
+    const needs = (t: Topic) => t.decisions.length + t.forum.filter((p) => p.suggested).length + t.todo.filter((x) => x.sub === 'for: you').length;
+    const desk = () => {
+      const sorted = [...topics].sort((a, b) => needs(b) - needs(a));
+      const asks = sorted.flatMap((t) => [...t.decisions.map((d) => ({ t, text: d, kind: 'Decide' })), ...t.forum.filter((p) => p.suggested).map((p) => ({ t, text: p.q, kind: 'Keep or drop' })), ...t.todo.filter((x) => x.sub === 'for: you').map((x) => ({ t, text: x.t, kind: 'Do' }))]);
+      return `<div class="card mb-4">
+          <h3 class="label mb-1">Needs you · ${asks.length}</h3>
+          <div class="divide-y divide-stone-200 dark:divide-stone-800">${asks.map((x) => `
+            <a href="#${x.t.slug}" class="flex items-baseline gap-3 py-2 text-sm hover:text-amber-700 dark:hover:text-amber-400"><span class="pill pill-waiting">${x.kind}</span><span class="min-w-0 flex-1">${esc(x.text)}</span><span class="hidden shrink-0 text-xs text-stone-500 sm:inline">${esc(x.t.name)}</span></a>`).join('') || '<p class="py-2 text-sm text-stone-500">Nothing is waiting on you.</p>'}</div>
+        </div>
+        <div class="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">${sorted.map((t) => `
+          <a href="#${t.slug}" class="card block hover:border-amber-500/60">
+            <div class="flex items-start gap-2"><h3 class="min-w-0 flex-1 font-semibold">${esc(t.name)}</h3>${needs(t) ? chip(`${needs(t)} need you`, 'pill-waiting') : chip('Quiet')}</div>
+            <p class="mt-1 line-clamp-3 text-sm text-stone-500">${esc(t.stand || t.about)}</p>
+            <div class="mt-3 flex items-center gap-3 text-xs text-stone-500"><span>${t.feed.length} new</span><span>${t.chats.length} chats</span><span>${t.notes.length + t.pages.length} resources</span>
+              <span class="ml-auto flex -space-x-1.5">${t.people.map((p) => `<span class="grid size-6 place-items-center rounded-full bg-stone-200 text-[0.65rem] font-semibold ring-2 ring-white dark:bg-stone-700 dark:ring-stone-900">${esc(p.name[0])}</span>`).join('')}</span></div>
+          </a>`).join('')}
+          <button type="button" data-act="new:" class="grid min-h-28 place-items-center rounded-xl border border-dashed border-stone-300 text-sm font-medium text-stone-500 hover:border-amber-500/60 hover:text-amber-600 dark:border-stone-700">+ New topic</button>
+        </div>`;
+    };
+
+    // ---- The brief: Koji's written status page for one topic ----
+    const brief = (t: Topic, short = false) => {
+      const openQs = t.forum.filter((p) => p.open || p.suggested);
+      const li = (x: string) => `<li class="flex items-start py-1"><span class="min-w-0 flex-1">${x}</span>`;
+      return `<article class="card text-[0.95rem] leading-relaxed">
+          <p class="mb-3 text-xs text-stone-500">Written by Koji · updated this morning · ${sourceCount(t)} sources</p>
+          ${h('Where things stand')}<p>${esc(t.stand || 'Nothing to report yet. Connect a source or start a chat and Koji will write this.')}</p>
+          ${t.decisions.length ? h('Waiting on you') + '<ul>' + t.decisions.map((d) => li(esc(d)) + work(`Help me decide: ${d}`, 'Decide') + '</li>').join('') + '</ul>' : ''}
+          ${t.feed.length ? h('What changed since you looked') + '<ul>' + t.feed.map((f) => li(`${esc(f.read)} <span class="text-xs text-stone-500">· ${esc(f.t.split(' · ')[0])}</span>`) + work(`About this ${f.t.split(' · ')[0]} item: ${f.sub ?? ''}`, 'Dig in') + '</li>').join('') + '</ul>' : ''}
+          ${short ? '' : `
+          ${openQs.length ? h('Open questions') + '<ul>' + openQs.map((p) => li(esc(p.q)) + work(`Answer this question: ${p.q}`, 'Answer') + '</li>').join('') + '</ul>' : ''}
+          ${t.notes.length ? h('What we know') + '<ul>' + t.notes.map((n) => li(esc(n.sub ?? n.t)) + '</li>').join('') + '</ul>' : ''}`}
+          <p class="mt-4 border-t border-stone-200 pt-3 dark:border-stone-800"><a href="#${t.slug}/all/feed" class="${link}">Show me everything →</a></p>
+        </article>`;
+    };
+
+    // ---- Option 1, Side by side: read on the left, drive on the right ----
+    const sideBySide = (t: Topic) => `<div class="grid items-start gap-4 lg:grid-cols-[minmax(0,1fr)_24rem]">${brief(t)}${chatPanel(t)}</div>`;
+
+    // ---- Option 2, Launchpad: the first thing you see is "what do you want to do?" ----
+    const tile = (t: Topic, tab: string, n: number, sub: string) => `
+      <a href="#${t.slug}/all/${tab.toLowerCase()}" class="card block hover:border-amber-500/60"><span class="flex items-baseline gap-2"><span class="font-semibold">${tab}</span><span class="text-xs text-stone-500">${n}</span></span><span class="block truncate text-xs text-stone-500">${esc(sub)}</span></a>`;
+    const launchpad = (t: Topic) => `
+      <div class="mx-auto max-w-3xl">
+        ${set(t).at >= 0 ? chatPanel(t, false) : `
+        <div class="card">
+          <p class="mb-2 text-lg font-semibold">What do you want to do in ${esc(t.name)}?</p>
+          <form data-chat class="composer flex items-center gap-2 shadow-none"><input id="chat-in" class="min-w-0 flex-1 bg-transparent px-2.5 py-1.5 text-base outline-none" placeholder="Ask, decide, draft, or build something" autocomplete="off" /><button class="btn btn-primary rounded-full">Go</button></form>
+          <div class="mt-3 flex flex-wrap gap-1.5">${starters(t).map((s) => `<button type="button" data-act="chat:${esc(s)}" class="rounded-full border border-stone-300 px-3 py-1 text-xs hover:bg-stone-100 dark:border-stone-700 dark:hover:bg-stone-800">${esc(s)}</button>`).join('')}</div>
+          ${set(t).list.length ? `<div class="mt-3 flex flex-wrap items-center gap-1.5 text-xs text-stone-500"><span>Open chats:</span>${set(t).list.map((x, i) => `<button type="button" data-act="run:${i}" class="flex items-center gap-1.5 rounded-full bg-stone-200 px-2.5 py-1 font-medium text-stone-700 hover:bg-amber-500/25 dark:bg-stone-800 dark:text-stone-300">${x.working ? dot : ''}${esc(x.title)}</button>`).join('')}</div>` : ''}
+          <div class="mt-3 flex flex-wrap items-center gap-1.5 text-xs text-stone-500"><span>Searched first:</span>${chip(`${sourceCount(t)} sources`, 'pill-done')}${t.sources.map((s) => chip(s, 'pill-waiting')).join('')}${t.folders.map((f) => chip(f.t, 'pill-working')).join('')}</div>
+        </div>`}
+        <div class="my-4 grid grid-cols-2 gap-3 sm:grid-cols-4">
+          ${tile(t, 'Feed', t.feed.length, t.sources.join(', ') || 'No connectors')}
+          ${tile(t, 'Chats', t.chats.length, t.chats[0]?.t ?? 'None yet')}
+          ${tile(t, 'Resources', t.pages.length + t.notes.length + t.folders.length + t.files.length, 'Pages, notes, folders')}
+          ${tile(t, 'Questions', t.forum.length, `${t.forum.filter((p) => p.open).length} open`)}
+        </div>
+        ${brief(t, true)}
+      </div>`;
+
+    // ---- Option 3, Threads: a question, a to-do and a chat are one thing in different states ----
+    type Thread = { title: string; state: 'you' | 'koji' | 'open' | 'working' | 'suggested' | 'answered'; from: string; i?: number };
+    const STATE: Record<Thread['state'], [string, string]> = { you: ['Waiting on you', 'pill-waiting'], koji: ['Koji is on it', 'pill-working'], open: ['Open', 'pill-muted'], working: ['In progress', 'pill-working'], suggested: ['Suggested', 'pill-waiting'], answered: ['Answered', 'pill-done'] };
+    const threads = (t: Topic): Thread[] => [
+      ...t.decisions.map((d) => ({ title: d, state: 'you' as const, from: 'Decision' })),
+      ...t.todo.map((x) => ({ title: x.t, state: x.sub === 'for: you' ? 'you' as const : 'koji' as const, from: 'To do' })),
+      ...t.forum.map((p, i) => ({ title: p.q, state: p.suggested ? 'suggested' as const : p.open ? 'open' as const : 'answered' as const, from: `Question · ${p.by} · ${p.answers} answers`, i })),
+      ...t.chats.map((c) => ({ title: c.t, state: 'working' as const, from: `Chat · ${c.sub ?? ''}` })),
+    ];
+    const threadsView = (t: Topic) => {
+      const all = threads(t);
+      const filters: [string, string][] = [['all', 'All'], ['you', 'Waiting on you'], ['open', 'Open'], ['working', 'In progress'], ['answered', 'Answered']];
+      const match = (x: Thread) => tfilter === 'all' || x.state === tfilter || (tfilter === 'open' && x.state === 'suggested') || (tfilter === 'working' && x.state === 'koji');
+      const shown = all.filter(match);
+      return `<div class="grid items-start gap-4 lg:grid-cols-[minmax(0,1fr)_24rem]">
+        <div>
+          <div class="card mb-3 text-sm"><span class="label">Where things stand</span><p class="mt-1">${esc(t.stand)}</p><a href="#${t.slug}/all/feed" class="mt-2 inline-block ${link}">Show me everything →</a></div>
+          <form data-thread class="composer mb-3 flex items-center gap-2 shadow-none"><input class="min-w-0 flex-1 bg-transparent px-2.5 py-1.5 text-base outline-none" placeholder="Add a question, a to-do, or something to look into" autocomplete="off" /><button class="btn">Add</button></form>
+          <div class="mb-2 flex gap-1.5 overflow-x-auto">${filters.map(([k, label]) => `<button type="button" data-act="tfilter:${k}" class="pill px-3 py-1 ${k === tfilter ? 'bg-amber-500/25 text-amber-800 dark:text-amber-300' : 'pill-muted'}">${label}</button>`).join('')}</div>
+          <div class="card divide-y divide-stone-200 py-1 dark:divide-stone-800">${shown.map((x) => `
+            <div class="flex items-start gap-3 py-2.5 text-sm">
+              <div class="min-w-0 flex-1"><p class="font-medium">${esc(x.title)}</p><p class="truncate text-xs text-stone-500">${esc(x.from)}</p>
+                ${x.state === 'suggested' ? `<div class="mt-1.5 flex gap-2"><button type="button" class="btn btn-soft px-2 py-1 text-xs" data-act="keep:${x.i}">Keep</button><button type="button" class="btn px-2 py-1 text-xs" data-act="drop:${x.i}">Drop</button></div>` : ''}</div>
+              <span class="hidden sm:inline-flex">${chip(...STATE[x.state])}</span>
+              ${work(x.title, x.state === 'working' ? 'Continue' : 'Open')}
+            </div>`).join('') || '<p class="py-3 text-sm text-stone-500">Nothing here.</p>'}</div>
+        </div>
+        ${chatPanel(t)}
+      </div>`;
+    };
+
+    // ---- Everything: the raw tabs, one step behind the brief ----
+    const feedRow = (f: Topic['feed'][number]) => `
+      <div class="py-3 text-sm">
+        <div class="flex items-baseline gap-2"><span class="min-w-0 flex-1 truncate font-medium">${esc(f.t)}</span><span class="shrink-0 text-xs text-stone-500">${esc(f.tag ?? '')}</span></div>
+        <p class="text-stone-600 dark:text-stone-300">${esc(f.sub ?? '')}</p>
+        <p class="mt-1 text-xs text-stone-500">Koji's read: ${esc(f.read)}</p>
+        <div class="mt-2 flex flex-wrap gap-2">
+          <button type="button" class="btn btn-soft px-2 py-1 text-xs" data-act="ask:${esc(f.sub ?? f.t)}">Make it a question</button>
+          <button type="button" class="btn px-2 py-1 text-xs" data-act="chat:About this item: ${esc(f.sub ?? f.t)}">Chat about it</button>
+          <button type="button" class="btn px-2 py-1 text-xs" data-act="stub:Saving a feed item as a note">Save as note</button>
+        </div>
+      </div>`;
+    const postRow = (p: Post, i: number) => `
+      <div class="flex items-start gap-3 py-3 text-sm">
+        <div class="min-w-0 flex-1"><p class="font-medium">${esc(p.q)}</p><p class="text-xs text-stone-500">${esc(p.by)} · ${p.answers} answer${p.answers === 1 ? '' : 's'}</p>
+          ${p.suggested ? `<div class="mt-2 flex gap-2"><button type="button" class="btn btn-soft px-2 py-1 text-xs" data-act="keep:${i}">Keep</button><button type="button" class="btn px-2 py-1 text-xs" data-act="drop:${i}">Drop</button></div>` : ''}</div>
+        ${p.suggested ? chip('Suggested', 'pill-waiting') : p.open ? chip('Open', 'pill-working') : chip('Answered', 'pill-done')}
+      </div>`;
+    const panes: Record<(typeof EVERY)[number], (t: Topic) => string> = {
+      Feed: (t) => `<div class="card">
+          <div class="mb-1 flex flex-wrap items-center gap-2"><h3 class="label flex-1">What came in</h3>${t.sources.map((s) => chip(s)).join('')}
+            <button type="button" class="${link}" data-act="stub:Connecting a source">+ Connect</button></div>
+          <div class="divide-y divide-stone-200 dark:divide-stone-800">${t.feed.map(feedRow).join('') || '<p class="py-2 text-sm text-stone-500">No connectors yet. Connect Teams, email or a repo and what comes in shows here with a one-line read from Koji.</p>'}</div>
+        </div>`,
+      Chats: (t) => box('Chats in this topic', t.chats.map((c) => row(c, `resume:${c.t}`)), 'No chats yet.', { label: 'New chat in this topic', act: 'newchat:go' }),
+      Resources: (t) => `<div class="grid gap-3 lg:grid-cols-2">
+          ${box('Pages', t.pages.map((p) => row(p, 'stub:Opening a page')), 'No pages yet.')}
+          ${box('Notes', t.notes.map((p) => row(p, 'stub:Opening a note')), 'No notes tagged yet.')}
+          ${box('Folders and codebases', t.folders.map((p) => row(p, 'stub:Opening a folder chat or terminal')), 'No folders attached.', { label: 'Attach a folder', act: 'stub:Attaching a folder' })}
+          ${box('Files and links', t.files.map((p) => row(p, 'stub:Opening a file')), 'No files yet.', { label: 'Add a file or link', act: 'stub:Adding a file' })}
+        </div>`,
+      Questions: (t) => `<div class="card">
+          <div class="mb-1 flex items-center gap-2"><h3 class="label flex-1">Questions worth keeping</h3><button type="button" class="btn btn-soft px-2 py-1 text-xs" data-act="ask:">Ask a question</button></div>
+          <div class="divide-y divide-stone-200 dark:divide-stone-800">${t.forum.map(postRow).join('') || '<p class="py-2 text-sm text-stone-500">No questions yet. Ask one, or Koji will suggest some from your chats.</p>'}</div>
+        </div>`,
+      People: (t) => `<div class="card">
+          <h3 class="label mb-1">Who can see this topic</h3>
+          <div class="divide-y divide-stone-200 dark:divide-stone-800">${t.people.map((p) => `
+            <div class="flex items-center gap-3 py-2 text-sm"><span class="grid size-8 shrink-0 place-items-center rounded-full bg-stone-200 text-xs font-semibold dark:bg-stone-800">${esc(p.name[0])}</span>
+              <span class="min-w-0 flex-1">${esc(p.name)}<span class="block text-xs text-stone-500">${p.role === 'owner' ? 'Everything, including who gets in' : p.role === 'editor' ? 'Adds resources, questions and answers' : 'Reads the brief, resources and questions. Does not see your chats.'}</span></span>
+              ${chip(p.role, p.role === 'owner' ? 'pill-done' : 'pill-muted')}</div>`).join('')}</div>
+          <button type="button" data-act="stub:Adding a person" class="mt-2 ${link}">+ Add a person</button>
+        </div>`,
+    };
+    const everything = (t: Topic, tab: (typeof EVERY)[number]) => {
+      const count: Record<(typeof EVERY)[number], number> = { Feed: t.feed.length, Chats: t.chats.length, Questions: t.forum.length, People: t.people.length, Resources: t.pages.length + t.notes.length + t.folders.length + t.files.length };
+      return `<div role="tablist" class="mb-3 flex gap-1 overflow-x-auto border-b border-stone-200 dark:border-stone-800">
+          ${EVERY.map((x) => `<a role="tab" aria-selected="${x === tab}" href="#${t.slug}/all/${x.toLowerCase()}" class="-mb-px shrink-0 border-b-2 px-3 py-2 text-sm font-medium whitespace-nowrap ${x === tab ? 'border-amber-600 text-stone-900 dark:text-stone-100' : 'border-transparent text-stone-500 hover:text-stone-800 dark:hover:text-stone-200'}">${x}${count[x] ? `<span class="pl-1 text-xs opacity-60">${count[x]}</span>` : ''}</a>`).join('')}
+        </div>${panes[tab](t)}`;
+    };
+
+    // ==== Round 4: more options. Each one borrows from something shipping in the world (links in its take). ====
+    type View = (t: Topic) => string;
+    type Take = { score: number; good: string; weak: string; better: string; big: string; seen?: string };
+    const two = (left: string, right: string) => `<div class="grid items-start gap-4 lg:grid-cols-[minmax(0,1fr)_24rem]">${left}${right}</div>`;
+    const keycap = (k: string) => `<kbd class="rounded border border-stone-300 px-1.5 text-[0.7rem] font-semibold dark:border-stone-600">${k}</kbd>`;
+    const src = (name: string, url: string) => `<a href="${url}" target="_blank" rel="noopener" class="underline">${name}</a>`;
+    // Options with no chat column get the same chat as a drawer that slides in from the right.
+    let drawer = false;
+    addEventListener('hashchange', () => { drawer = false; });
+    const health = (t: Topic): [string, string] => !t.feed.length && !t.decisions.length ? ['No update', 'pill-muted'] : t.decisions.length >= 2 && t.forum.some((p) => p.suggested) ? ['At risk', 'pill-waiting'] : ['On track', 'pill-done'];
+
+    // 4. Notebook: sources on the left you can tick on and off, chat in the middle, one-tap outputs on the right.
+    const off: Record<string, Set<string>> = {};
+    const notebook: View = (t) => {
+      const o = (off[t.slug] ??= new Set());
+      const groups: [string, Row[]][] = [['Connectors', t.sources.map((s) => ({ t: s }))], ['Folders', t.folders], ['Notes', t.notes], ['Pages', t.pages], ['Files', t.files]];
+      const total = groups.reduce((n, g) => n + g[1].length, 0);
+      const outs = ['Brief', 'FAQ', 'Timeline', 'Decision memo', 'Audio recap', 'Slide page'];
+      return `<div class="grid items-start gap-4 lg:grid-cols-[15rem_minmax(0,1fr)_14rem]">
+        <div class="card text-sm"><div class="mb-1 flex items-baseline gap-2"><h3 class="label flex-1">Sources</h3><span class="text-xs text-stone-500">${total - o.size} of ${total} in use</span></div>
+          ${groups.filter((g) => g[1].length).map(([name, rows]) => `<p class="mt-2 text-xs text-stone-500">${name}</p>` + rows.map((r) => `<label class="flex items-center gap-2 py-1"><input type="checkbox" data-act="src:${esc(r.t)}" ${o.has(r.t) ? '' : 'checked'} /><span class="truncate">${esc(r.t)}</span></label>`).join('')).join('') || '<p class="py-2 text-stone-500">No sources yet.</p>'}
+          <button type="button" data-act="stub:Adding a source" class="mt-2 ${link}">+ Add source</button></div>
+        ${chatPanel(t)}
+        <div class="card text-sm"><h3 class="label mb-1">Studio</h3><p class="mb-2 text-xs text-stone-500">One tap makes it from the ticked sources.</p>
+          <div class="grid grid-cols-2 gap-2 lg:grid-cols-1">${outs.map((x) => `<button type="button" data-act="chat:Make a ${x.toLowerCase()} from the ticked sources" class="btn justify-start">${x}</button>`).join('')}</div>
+          ${t.pages.length ? `<p class="mt-3 text-xs text-stone-500">Made so far</p>${t.pages.map((p) => row(p, 'stub:Opening a page')).join('')}` : ''}</div>
+      </div>`;
+    };
+
+    // 5. Triage: what came in waits in a queue outside the topic. One key decides each item.
+    const done: Record<string, Set<number>> = {};
+    let tri = 0;
+    const queue = (t: Topic) => t.feed.map((f, i) => ({ f, i })).filter((x) => !(done[t.slug] ??= new Set()).has(x.i));
+    const TRI: [string, string, string][] = [['1', 'Accept', 'It becomes a thread in the topic'], ['2', 'Decline', 'Not useful. Koji learns from it'], ['3', 'Merge', 'Same as something we already have'], ['H', 'Snooze', 'Show it again tomorrow']];
+    const triage: View = (t) => {
+      const q = queue(t); tri = Math.max(0, Math.min(tri, q.length - 1)); const cur = q[tri];
+      return `<div class="grid items-start gap-4 lg:grid-cols-[18rem_minmax(0,1fr)]">
+        <div class="card p-1 text-sm"><p class="label px-3 py-2">Triage · ${q.length}</p>
+          ${q.map((x, n) => `<button type="button" data-act="tri:${n}" class="block w-full rounded-lg px-3 py-2 text-left ${n === tri ? 'bg-stone-200 dark:bg-stone-800' : 'hover:bg-stone-100 dark:hover:bg-stone-800/60'}"><span class="block truncate font-medium">${esc(x.f.sub ?? x.f.t)}</span><span class="block truncate text-xs text-stone-500">${esc(x.f.t)} · ${esc(x.f.tag ?? '')}</span></button>`).join('') || '<p class="px-3 pb-3 text-stone-500">Triage zero. Nothing is waiting.</p>'}</div>
+        <div class="card">${cur ? `
+          <p class="text-xs text-stone-500">${esc(cur.f.t)} · ${esc(cur.f.tag ?? '')}</p>
+          <p class="mt-2 text-lg font-medium">${esc(cur.f.sub ?? cur.f.t)}</p>
+          <p class="mt-3 rounded-lg bg-amber-500/10 px-3 py-2 text-sm"><b>Koji's read:</b> ${esc(cur.f.read)} I'd accept this one.</p>
+          <div class="mt-4 grid gap-2 sm:grid-cols-2">${TRI.map(([k, name, sub]) => `<button type="button" data-act="triage:${name}" class="btn justify-start gap-2 text-left">${keycap(k)}<span><span class="block">${name}</span><span class="block text-xs font-normal text-stone-500">${sub}</span></span></button>`).join('')}</div>
+          <p class="mt-3 text-xs text-stone-500">${keycap('J')} ${keycap('K')} move through the list. The number keys work too.</p>` : '<p class="text-sm text-stone-500">All clear. New items from the connectors land here first, so the topic itself stays clean.</p>'}</div>
+      </div>`;
+    };
+
+    // 6. Catch up: one thing at a time. A morning recap you flip through, then you're done.
+    let cu = 0;
+    const cuCards = (t: Topic) => [
+      ...t.feed.map((f) => ({ kind: f.t, title: f.read, body: f.sub ?? '', seed: `About this: ${f.sub ?? f.t}` })),
+      ...t.decisions.map((d) => ({ kind: 'Needs a decision', title: d, body: 'This is waiting on you.', seed: `Help me decide: ${d}` })),
+      ...t.forum.filter((p) => p.suggested).map((p) => ({ kind: 'Koji suggests a question', title: p.q, body: p.by, seed: `Answer this question: ${p.q}` })),
+    ];
+    const catchUp: View = (t) => {
+      const cs = cuCards(t); cu = Math.max(0, Math.min(cu, cs.length)); const c = cs[cu];
+      return `<div class="mx-auto max-w-xl">
+        <p class="mb-2 text-center text-sm text-stone-500">Morning recap · ${cs.length} things · about ${Math.max(1, Math.round(cs.length / 4))} minute</p>
+        <div class="mb-3 flex justify-center gap-1.5">${cs.map((_, i) => `<span class="h-1.5 w-8 rounded-full ${i < cu ? 'bg-amber-500' : i === cu ? 'bg-stone-500' : 'bg-stone-300 dark:bg-stone-700'}"></span>`).join('')}</div>
+        <div class="card flex min-h-64 flex-col p-6">${c ? `
+          <p class="text-xs font-semibold uppercase tracking-wide text-stone-500">${esc(c.kind)}</p>
+          <p class="mt-3 text-xl font-semibold leading-snug">${esc(c.title)}</p>
+          <p class="mt-2 flex-1 text-stone-500">${esc(c.body)}</p>
+          <div class="mt-4 flex flex-wrap gap-2"><button type="button" data-act="cu:prev" class="btn" ${cu ? '' : 'disabled'}>← Back</button><span class="flex-1"></span>
+            <button type="button" data-act="chat:${esc(c.seed)}" class="btn btn-soft">Chat about it</button><button type="button" data-act="cu:next" class="btn btn-primary">Got it →</button></div>` : `
+          <p class="m-auto text-center"><span class="block text-xl font-semibold">You're caught up on ${esc(t.name)}.</span><span class="mt-1 block text-sm text-stone-500">${cs.length ? 'Everything you skipped is still in the topic.' : 'Nothing new came in.'}</span>
+            <span class="mt-4 flex justify-center gap-2"><button type="button" data-act="cu:reset" class="btn">Start over</button><button type="button" data-act="newchat:" class="btn btn-primary">Start working</button></span></p>`}</div>
+        <p class="mt-2 text-center text-xs text-stone-500">${keycap('←')} ${keycap('→')} flip cards. On a phone, swipe.</p>
+      </div>`;
+    };
+
+    // 7. Mission control: every chat in the topic is a live tile. The ones that need you come first.
+    const mission: View = (t) => {
+      const s = set(t);
+      const state = (x: Run, i: number): [string, string, number] => x.working ? ['Working', 'pill-working', 1] : i % 2 === 0 ? ['Needs you', 'pill-waiting', 0] : ['Done', 'pill-done', 2];
+      const tiles = s.list.map((x, i) => ({ x, i, st: state(x, i) })).sort((a, b) => a.st[2] - b.st[2]);
+      return two(`<div>
+          <p class="mb-2 text-sm text-stone-500">${s.list.length} chats · ${tiles.filter((k) => k.st[2] === 0).length} need you · ${tiles.filter((k) => k.st[2] === 1).length} working</p>
+          <div class="grid gap-3 sm:grid-cols-2">${tiles.map(({ x, i, st }) => `
+            <div class="card flex flex-col text-sm ${i === s.at ? 'border-amber-500/70' : ''}">
+              <div class="flex items-center gap-2">${x.working ? dot : ''}<span class="min-w-0 flex-1 truncate font-semibold">${esc(x.title)}</span>${chip(st[0], st[1])}</div>
+              <p class="mt-1 line-clamp-2 flex-1 text-xs text-stone-500">${esc(x.msgs.at(-1)?.text ?? 'No messages yet.')}</p>
+              <p class="mt-2 truncate text-xs text-stone-500">${esc(x.model)}${t.folders[0] ? ` · own copy of ${esc(t.folders[0].t)}` : ''}</p>
+              <div class="mt-2 flex gap-2"><button type="button" data-act="run:${i}" class="btn btn-soft px-2 py-1 text-xs">Open</button>${t.folders[0] ? '<button type="button" data-act="stub:Reviewing what a chat changed" class="btn px-2 py-1 text-xs">Review changes</button>' : ''}<button type="button" data-act="close:${i}" class="btn px-2 py-1 text-xs">Stop</button></div>
+            </div>`).join('')}
+            <button type="button" data-act="newchat:" class="grid min-h-28 place-items-center rounded-xl border border-dashed border-stone-300 text-sm font-medium text-stone-500 hover:border-amber-500/60 hover:text-amber-600 dark:border-stone-700">+ New chat</button>
+          </div></div>`, chatPanel(t));
+    };
+
+    // 8. Updates: Koji posts a dated update with a health colour. The page is the history of the topic.
+    const updates: View = (t) => {
+      const [hl, tone] = health(t);
+      const past: [string, string, string, string][] = [['This week', hl, tone, t.stand], ['Last week', 'On track', 'pill-done', 'Slower week. One chat, nothing decided. No new sources.'], ['Two weeks ago', 'On track', 'pill-done', 'Topic started. First sources connected and the first notes written.']];
+      return two(`<div>
+          <div class="card mb-4 flex flex-wrap items-center gap-3"><span class="pill ${tone} px-3 py-1 text-sm">${hl}</span><span class="min-w-0 flex-1 text-sm text-stone-500">Koji posts an update every Friday, or when the health changes.</span><button type="button" data-act="chat:Write this week's update for ${esc(t.name)}" class="btn">Write one now</button></div>
+          <div class="relative ml-2 space-y-4 border-l border-stone-300 pl-5 dark:border-stone-700">${past.map(([when, h2, tn, text], i) => `
+            <div class="relative"><span class="absolute -left-[1.6rem] top-1.5 size-2.5 rounded-full ring-4 ring-stone-50 dark:ring-stone-950 ${tn === 'pill-done' ? 'bg-emerald-500' : tn === 'pill-waiting' ? 'bg-amber-500' : 'bg-stone-400'}"></span>
+              <div class="card text-sm"><div class="mb-1 flex items-center gap-2"><span class="flex-1 font-semibold">${when}</span>${chip(h2, tn)}</div>
+                <p>${esc(text || 'No update yet.')}</p>
+                ${i === 0 && t.feed.length ? `<ul class="mt-2 list-disc pl-5 text-stone-600 dark:text-stone-300">${t.feed.map((f) => `<li>${esc(f.read)}</li>`).join('')}</ul>` : ''}
+                <div class="mt-2 flex gap-3 text-xs font-medium text-stone-500"><button type="button" class="hover:text-amber-600" data-act="chat:About the ${when.toLowerCase()} update: what changed and why?">Ask about this</button><button type="button" class="hover:text-amber-600" data-act="stub:Replying to an update">Reply</button></div></div></div>`).join('')}</div>
+        </div>`, chatPanel(t));
+    };
+
+    // 9. Bento: one screen of tiles. The size of a tile says how much it matters.
+    const bento: View = (t) => {
+      const s = set(t), [hl, tone] = health(t);
+      const tileCls = 'card block text-left text-sm hover:border-amber-500/60';
+      return `<div class="grid auto-rows-[minmax(6.5rem,auto)] gap-3 sm:grid-cols-2 lg:grid-cols-4">
+        <div class="card sm:col-span-2 lg:row-span-2"><div class="mb-2 flex items-center gap-2"><h3 class="label flex-1">Where things stand</h3>${chip(hl, tone)}</div><p class="leading-relaxed">${esc(t.stand || 'Nothing yet.')}</p></div>
+        <div class="card sm:col-span-2"><h3 class="label mb-1">Needs you · ${t.decisions.length}</h3>${t.decisions.map((d) => `<div class="flex items-start py-1 text-sm"><span class="min-w-0 flex-1">${esc(d)}</span>${work(`Help me decide: ${d}`, 'Decide')}</div>`).join('') || '<p class="text-sm text-stone-500">Nothing.</p>'}</div>
+        <div class="card lg:row-span-2"><h3 class="label mb-1">Chats · ${s.list.length}</h3>${s.list.map((x, i) => `<button type="button" data-act="run:${i}" class="flex w-full items-center gap-2 py-1 text-left text-sm hover:text-amber-600">${x.working ? dot : ''}<span class="truncate">${esc(x.title)}</span></button>`).join('')}<button type="button" data-act="newchat:" class="mt-1 ${link}">+ New chat</button></div>
+        <button type="button" data-act="chat:Catch me up" class="${tileCls} bg-amber-500/10"><span class="block text-base font-semibold">Catch me up</span><span class="text-xs text-stone-500">One tap, one summary</span></button>
+        <a href="#${t.slug}/all/feed" class="${tileCls} sm:col-span-2"><h3 class="label mb-1">Came in · ${t.feed.length}</h3>${t.feed.slice(0, 2).map((f) => `<p class="truncate py-0.5">${esc(f.read)} <span class="text-xs text-stone-500">· ${esc(f.t.split(' · ')[0])}</span></p>`).join('') || '<p class="text-stone-500">No connectors yet.</p>'}</a>
+        <a href="#${t.slug}/all/resources" class="${tileCls}"><span class="block text-2xl font-semibold">${t.notes.length + t.pages.length + t.files.length}</span><span class="text-xs text-stone-500">notes, pages and files</span></a>
+        <a href="#${t.slug}/all/questions" class="${tileCls}"><span class="block text-2xl font-semibold">${t.forum.filter((p) => p.open).length}</span><span class="text-xs text-stone-500">open questions</span></a>
+        <a href="#${t.slug}/all/people" class="${tileCls}"><span class="flex -space-x-1.5">${t.people.map((p) => `<span class="grid size-8 place-items-center rounded-full bg-stone-200 text-xs font-semibold ring-2 ring-white dark:bg-stone-700 dark:ring-stone-900">${esc(p.name[0])}</span>`).join('')}</span><span class="mt-1 block text-xs text-stone-500">${t.people.length} with access</span></a>
+        <button type="button" data-act="stub:Connecting a source" class="${tileCls}"><span class="block font-semibold">+ Connect</span><span class="text-xs text-stone-500">${t.sources.length} connectors, ${t.folders.length} folders</span></button>
+      </div>`;
+    };
+
+    // Whiteboard: a free-form surface, closer to a Figma board than a diagram. Things sit wherever they are put and
+    // lines join the ones that relate. Only what Koji manages lives in a box. The board is an input: put something
+    // on it and Koji comes over, reads it, links it to what it relates to, and answers on the board itself.
+    type Item = { id: string; kind: 'msg' | 'sticky' | 'page' | 'file' | 'q' | 'koji' | 'task'; x: number; y: number; w: number; h: number; title: string; sub?: string; box?: string; by?: 'you'; status?: 'looking'; cap?: string; seed?: string; rot?: number };
+    type Board = { items: Item[]; links: [string, string][]; cur: { x: number; y: number }; full: boolean; mark: { x: number; y: number } | null; linking: string | null };
+    const BW = 1600, BH = 900;
+    // The only boxes on the board, and both are Koji's.
+    const BOXES = [
+      { name: 'Just in', x: 36, y: 70, w: 320, h: 250, hint: 'New from the connectors. Not placed yet.' },
+      { name: 'Koji is working on', x: 36, y: 390, w: 320, h: 300, hint: 'Its own jobs. It adds and clears these.' },
+    ];
+    const inBox = (items: Item[], name: string) => { const f = BOXES.find((k) => k.name === name)!; return { x: f.x + 16, y: Math.max(f.y + 16, ...items.filter((i) => i.box === name).map((i) => i.y + i.h + 12)) }; };
+    const STOP = new Set('about with from this that have does what which your into their there been will were they them than then when need needs first under after before saved came since still left last most over anyone check years year roughly adds table three options'.split(' '));
+    const words = (s: string) => new Set((s.toLowerCase().match(/[a-z]{4,}/g) ?? []).map((w) => w.replace(/s$/, '')).filter((w) => !STOP.has(w)));
+    const overlap = (a: Item, c: Item) => { const w = words(a.title); let n = 0; for (const x of words(c.title)) if (w.has(x)) n++; return n; };
+    const free = (i: Item) => i.kind !== 'koji' && i.kind !== 'task' && !i.box;
+    const related = (b: Board, it: Item) => b.items.filter((o) => o !== it && free(o)).map((o) => ({ o, n: overlap(it, o) })).sort((a, c) => c.n - a.n).find((x) => x.n > 0)?.o;
+    // Nudge a spot down (then right) until nothing else is under it.
+    const clearSpot = (b: Board, x: number, y: number, w: number, h: number) => {
+      const hit = () => b.items.some((i) => x < i.x + i.w + 12 && x + w + 12 > i.x && y < i.y + i.h + 28 && y + h + 28 > i.y);
+      for (let n = 0; n < 40 && hit(); n++) { y += 36; if (y > BH - h - 60) { y = 90; x += 80; } }
+      return { x: Math.min(x, BW - w - 20), y };
+    };
+    const boards: Record<string, Board> = {};
+    const lay = (t: Topic): Board => {
+      const items: Item[] = []; let n = 0;
+      // A loose scatter: a rough home for each kind of thing, with a little jitter so nothing lines up like a table.
+      const jit = (i: number, by: number) => ((i * 53 + by * 31) % 7 - 3) * 6;
+      const put = (kind: Item['kind'], x: number, y: number, w: number, h: number, title: string, sub: string | undefined, seed: string, extra: Partial<Item> = {}) => items.push({ id: `i${n}`, kind, x: x + jit(n, 1), y: y + jit(n, 2), w, h, title, sub, seed, ...extra }) && n++;
+      t.feed.forEach((f, i) => { const seed = `About this: ${f.sub ?? f.t}`, sub = `${f.t} · ${f.tag ?? ''}`;
+        if (i === 0) { const at = inBox(items, 'Just in'); items.push({ id: `i${n++}`, kind: 'msg', w: 288, h: 96, title: f.sub ?? f.t, sub, seed, box: 'Just in', ...at }); }
+        else put('msg', 430 + (i % 2) * 40, 90 + (i - 1) * 170, 280, 96, f.sub ?? f.t, sub, seed); });
+      t.files.forEach((x, i) => put('file', 440 + i * 30, 470 + i * 70, 240, 44, x.t, x.sub, `What is in ${x.t}?`));
+      t.notes.forEach((x, i) => put('sticky', 800 + (i % 2) * 190, 250 + Math.floor(i / 2) * 150 + (i % 2) * 30, 150, 112, x.sub ?? x.t, undefined, `Tell me more about: ${x.t}`, { rot: i % 2 ? 2 : -2 }));
+      t.pages.forEach((x, i) => put('page', 760 + (i % 2) * 200, 560 + (i % 2) * 40 + Math.floor(i / 2) * 170, 150, 132, x.t, x.sub, `Explain ${x.t}`));
+      t.forum.filter((p) => p.open || p.suggested).forEach((p, i) => put('q', 1170 + (i % 2) * 60, 80 + i * 130, 260, 84, p.q, p.suggested ? 'Suggested by Koji' : p.by, `Answer this question: ${p.q}`));
+      t.decisions.forEach((d, i) => put('sticky', 1200 + (i % 2) * 150, 470 + i * 150, 200, 104, d, 'Decision for you', `Help me decide: ${d}`, { rot: i % 2 ? -2 : 1 }));
+      [...t.todo.filter((x) => x.sub === 'for: koji').map((x) => x.t), ...set(t).list.filter((x) => x.working).map((x) => `Chat: ${x.title}`)].forEach((title) => { const at = inBox(items, 'Koji is working on'); items.push({ id: `i${n++}`, kind: 'task', w: 288, h: 52, title, box: 'Koji is working on', ...at }); });
+      // Lines: join things that are about the same subject, two lines per thing at most so it stays readable.
+      const links: [string, string][] = [], deg: Record<string, number> = {};
+      const fr = items.filter(free);
+      for (let i = 0; i < fr.length; i++) for (let j = i + 1; j < fr.length; j++) if (fr[i].kind !== fr[j].kind && overlap(fr[i], fr[j]) && (deg[fr[i].id] ?? 0) < 2 && (deg[fr[j].id] ?? 0) < 2) { links.push([fr[i].id, fr[j].id]); deg[fr[i].id] = (deg[fr[i].id] ?? 0) + 1; deg[fr[j].id] = (deg[fr[j].id] ?? 0) + 1; }
+      return { items, links, cur: { x: 300, y: 30 }, full: false, mark: null, linking: null };
+    };
+    const boardOf = (t: Topic) => (boards[t.slug] ??= lay(t));
+
+    const ITEM: Record<Item['kind'], (i: Item) => string> = {
+      msg: (i) => `<div class="rounded-lg border border-stone-200 bg-white p-2.5 shadow-sm dark:border-stone-700 dark:bg-stone-900"><p class="truncate text-[0.7rem] text-stone-500">${esc(i.sub ?? '')}</p><p class="mt-1 line-clamp-3 text-sm">${esc(i.title)}</p></div>`,
+      sticky: (i) => `<div class="rounded-sm ${i.by ? 'bg-sky-200' : i.sub ? 'bg-rose-200' : 'bg-amber-200'} p-2.5 text-stone-900 shadow-md" style="min-height:${i.h - 20}px">${i.sub ? `<p class="text-[0.65rem] font-semibold uppercase tracking-wide opacity-60">${esc(i.sub)}</p>` : ''}<p class="line-clamp-4 text-sm leading-snug">${esc(i.title)}</p></div>`,
+      page: (i) => `<p class="mb-1 truncate text-[0.7rem] text-stone-500">${esc(i.title)}</p><div class="overflow-hidden rounded border border-stone-300 bg-white shadow-sm dark:border-stone-600 dark:bg-stone-800"><div class="flex gap-1 border-b border-stone-200 p-1.5 dark:border-stone-700"><i class="size-1.5 rounded-full bg-stone-300"></i><i class="size-1.5 rounded-full bg-stone-300"></i><i class="size-1.5 rounded-full bg-stone-300"></i></div><div class="space-y-1.5 p-2"><div class="h-2 w-2/3 rounded bg-stone-300 dark:bg-stone-600"></div><div class="h-1.5 rounded bg-stone-200 dark:bg-stone-700"></div><div class="h-1.5 w-5/6 rounded bg-stone-200 dark:bg-stone-700"></div><div class="h-8 rounded bg-amber-500/25"></div><div class="h-1.5 w-1/2 rounded bg-stone-200 dark:bg-stone-700"></div></div></div>`,
+      file: (i) => `<div class="flex items-center gap-2 rounded-lg border border-stone-200 bg-white px-2.5 py-2 text-sm shadow-sm dark:border-stone-700 dark:bg-stone-900"><span>📄</span><span class="min-w-0 flex-1 truncate">${esc(i.title)}</span><span class="shrink-0 text-xs text-stone-500">${esc(i.sub ?? '')}</span></div>`,
+      q: (i) => `<div class="flex gap-2 rounded-lg border border-stone-200 bg-white p-2.5 shadow-sm dark:border-stone-700 dark:bg-stone-900"><span class="grid size-5 shrink-0 place-items-center rounded-full bg-stone-200 text-xs font-bold dark:bg-stone-700">?</span><span class="min-w-0"><span class="line-clamp-2 block text-sm">${esc(i.title)}</span><span class="block truncate text-[0.7rem] text-stone-500">${esc(i.sub ?? '')}</span></span></div>`,
+      koji: (i) => `<div class="rounded-lg border border-amber-500/60 bg-amber-50 p-2.5 shadow-sm dark:bg-stone-900"><p class="text-[0.65rem] font-semibold uppercase tracking-wide text-amber-700 dark:text-amber-400">Koji</p><p class="mt-0.5 text-sm">${esc(i.title)}</p></div>`,
+      task: (i) => `<div class="flex items-center gap-2 rounded-lg bg-white px-2.5 py-2 text-sm dark:bg-stone-900"><span class="size-2 shrink-0 animate-pulse rounded-full bg-amber-500"></span><span class="line-clamp-2">${esc(i.title)}</span></div>`,
+    };
+    const KCUR = '<svg viewBox="0 0 16 16" class="size-4 text-amber-500" fill="currentColor"><path d="M2 1l11 6-5 1.5L6 14z"/></svg><span class="-mt-1 ml-3 block w-fit rounded-full bg-amber-500 px-2 py-0.5 text-[0.65rem] font-semibold text-white">Koji</span>';
+    const mid = (i: Item) => [i.x + i.w / 2, i.y + Math.min(i.h, 110) / 2];
+    const wire = (a: Item, c: Item) => { const [x1, y1] = mid(a), [x2, y2] = mid(c); return `M${x1} ${y1} Q ${(x1 + x2) / 2} ${(y1 + y2) / 2 - Math.min(50, Math.abs(x2 - x1) / 6)} ${x2} ${y2}`; };
+    const whiteboard: View = (t) => {
+      const b = boardOf(t), by = (id: string) => b.items.find((i) => i.id === id);
+      const tool = 'rounded-lg px-2.5 py-1.5 text-xs font-medium whitespace-nowrap text-stone-600 hover:bg-stone-100 dark:text-stone-300 dark:hover:bg-stone-800';
+      const hov = 'rounded-full bg-stone-900 px-2 py-0.5 text-[0.65rem] font-medium text-white dark:bg-stone-100 dark:text-stone-900';
+      const waiting = b.items.filter((i) => i.box === 'Just in').length;
+      return `<div class="${b.full ? 'fixed inset-0 z-40 bg-stone-100 dark:bg-stone-950' : shell === 'sidebar' ? 'relative' : 'relative left-1/2 w-[calc(100vw-2rem)] -translate-x-1/2'}">
+        <div id="board" class="overflow-auto ${b.full ? 'h-full' : 'h-[72vh] rounded-xl border border-stone-200 dark:border-stone-800'} bg-stone-100 dark:bg-stone-950">
+          <div id="surface" class="relative ${b.linking ? 'cursor-crosshair' : ''}" style="width:${BW}px;height:${BH}px;background-image:radial-gradient(circle,rgb(120 113 108 / .28) 1px,transparent 1px);background-size:20px 20px">
+            ${BOXES.map((f) => `<div class="pointer-events-none absolute rounded-xl border border-dashed border-stone-400/60 bg-stone-200/40 dark:border-stone-600/60 dark:bg-stone-900/40" style="left:${f.x}px;top:${f.y}px;width:${f.w}px;height:${f.h}px"></div>
+              <div class="pointer-events-none absolute flex items-center gap-1.5" style="left:${f.x + 4}px;top:${f.y - 24}px;width:${f.w}px"><span class="grid size-4 shrink-0 place-items-center rounded-full bg-amber-500 text-[0.6rem] font-bold text-white">K</span><span class="text-xs font-semibold text-stone-500">${f.name}</span><span class="truncate text-[0.7rem] text-stone-400">${f.hint}</span></div>`).join('')}
+            <svg id="wires" class="absolute inset-0 text-amber-500" width="${BW}" height="${BH}" fill="none" style="pointer-events:none">${b.links.map(([x, y], n) => { const a = by(x), c = by(y); if (!a || !c) return ''; const d = wire(a, c);
+              return `<path data-w="${x} ${y}" d="${d}" stroke="currentColor" stroke-opacity=".65" stroke-width="1.5" /><path data-w="${x} ${y}" data-act="board:unlink:${n}" d="${d}" stroke="transparent" stroke-width="14" style="pointer-events:stroke;cursor:pointer"><title>Click to remove this line</title></path>`; }).join('')}</svg>
+            ${b.items.map((i) => `<div data-item="${i.id}" class="group absolute ${b.linking ? '' : 'cursor-grab'} touch-none select-none ${i.status ? 'animate-pulse' : ''} ${b.linking === i.id ? 'rounded-lg ring-2 ring-amber-500 ring-offset-2 ring-offset-stone-100 dark:ring-offset-stone-950' : ''}" style="left:${i.x}px;top:${i.y}px;width:${i.w}px${i.rot ? `;transform:rotate(${i.rot}deg)` : ''}">
+                ${ITEM[i.kind](i)}
+                ${i.status ? '<p class="mt-1 text-[0.7rem] font-medium text-amber-600">Koji is reading this…</p>' : i.cap ? `<p class="mt-1 flex items-start gap-1 text-[0.7rem] text-stone-500"><span class="grid size-4 shrink-0 place-items-center rounded-full bg-amber-500 text-[0.6rem] font-bold text-white">K</span>${esc(i.cap)}</p>` : ''}
+                ${i.kind === 'koji' || i.kind === 'task' || i.status || b.linking ? '' : `<span class="absolute -top-3 right-0 hidden gap-1 group-hover:flex"><button type="button" data-act="board:link:${i.id}" class="${hov}" title="Draw a line from this to something else">Link</button><button type="button" data-act="chat:${esc(i.seed ?? `About this: ${i.title}`)}" class="${hov}">Ask Koji</button></span>`}
+              </div>`).join('')}
+            ${b.mark ? `<div class="pointer-events-none absolute flex items-center gap-1 text-xs font-medium text-amber-600" style="left:${b.mark.x - 7}px;top:${b.mark.y - 10}px"><span class="text-lg leading-none">+</span> the next thing lands here</div>` : ''}
+            <div id="kcur" class="pointer-events-none absolute z-20" style="left:${b.cur.x}px;top:${b.cur.y}px;transition:left .9s ease,top .9s ease">${KCUR}</div>
+          </div>
+        </div>
+        <!-- The toolbar floats over the board, like a design tool's -->
+        <div class="absolute inset-x-0 bottom-3 z-30 mx-auto flex w-fit max-w-[calc(100%-1.5rem)] items-center gap-1 overflow-x-auto rounded-2xl border border-stone-200 bg-white p-1.5 shadow-xl dark:border-stone-700 dark:bg-stone-900">
+          ${b.linking ? `<span class="px-2 text-sm">Click another thing to draw a line to it</span><button type="button" data-act="board:nolink" class="${tool}">Cancel</button>` : `
+          <form data-board class="flex items-center gap-1"><input class="w-40 bg-transparent px-2 py-1 text-sm outline-none sm:w-72" placeholder="Add a note, a link, a question…" autocomplete="off" /><button class="btn btn-primary px-3 py-1.5 text-xs">Add</button></form>
+          <span class="mx-1 h-5 w-px shrink-0 bg-stone-200 dark:bg-stone-700"></span>
+          <button type="button" data-act="board:sort" class="${tool}" ${waiting ? '' : 'disabled'} title="Koji takes what is in Just in and puts each thing next to what it relates to">Place what's new${waiting ? ` (${waiting})` : ''}</button>
+          <button type="button" data-act="board:full" class="${tool}">${b.full ? 'Exit full screen' : 'Full screen'}</button>
+          <button type="button" data-act="board:reset" class="${tool}" title="Put the board back how it started">Reset</button>`}
+        </div>
+      </div>
+      <p class="mt-2 text-xs text-stone-500">Drag anything, anywhere. Click an empty spot to choose where the next thing lands. Hover a thing to link it or ask about it; click a line to remove it. The two dashed boxes are Koji's.</p>`;
+    };
+    // Move one thing on screen without redrawing the board, so the move animates.
+    const glide = (i: Item) => { const el = document.querySelector<HTMLElement>(`[data-item="${i.id}"]`); if (el) { el.style.transition = 'left .7s ease, top .7s ease'; el.style.left = `${i.x}px`; el.style.top = `${i.y}px`; } };
+    const point = (b: Board, x: number, y: number) => { b.cur = { x, y }; const c = document.getElementById('kcur'); if (c) { c.style.left = `${x}px`; c.style.top = `${y}px`; } };
+    const short = (s: string) => s.length > 34 ? s.slice(0, 32) + '…' : s;
+    const join = (b: Board, a: Item, c: Item) => { if (!b.links.some(([x, y]) => (x === a.id && y === c.id) || (x === c.id && y === a.id))) b.links.push([a.id, c.id]); };
+    // The loop: you put a thing down, Koji's cursor comes over, it reads, then it links it and answers right there.
+    // Your thing stays where you put it.
+    function boardAdd(t: Topic, text: string) {
+      const b = boardOf(t), isFile = /^https?:\/\/|\.\w{2,4}$/.test(text), sc = document.getElementById('board');
+      const mine = b.items.filter((i) => i.by).length;
+      const at = b.mark ?? { x: Math.max(400, (sc?.scrollLeft ?? 0) + (sc?.clientWidth ?? 0) / 2 - 130) + (mine % 4) * 36, y: Math.max(90, (sc?.scrollTop ?? 0) + (sc?.clientHeight ?? 0) / 2 - 80) + (mine % 4) * 36 };
+      const it: Item = { id: `n${Date.now()}`, kind: isFile ? 'file' : 'sticky', by: 'you', w: isFile ? 260 : 190, h: isFile ? 44 : 96, title: text, status: 'looking', ...(b.mark ? { x: Math.min(at.x, BW - 280), y: Math.min(at.y, BH - 200) } : clearSpot(b, at.x, at.y, isFile ? 260 : 260, 110)) };
+      b.mark = null; b.items.push(it); render();
+      setTimeout(() => point(b, it.x + it.w - 30, it.y + 20), 60);
+      setTimeout(() => {
+        if (!b.items.includes(it)) return;
+        delete it.status;
+        const rel = related(b, it); if (rel) join(b, it, rel);
+        const tail = rel ? ` Linked to “${short(rel.title)}”.` : ' Nothing here relates to it yet.';
+        if (text.endsWith('?')) {
+          it.kind = 'q'; it.w = 260; it.h = 84; it.sub = 'You'; it.cap = `Opened as a question.${tail}`; addQuestion(t, text);
+          const reply: Item = { id: `k${Date.now()}`, kind: 'koji', w: 240, h: 84, title: `I'll look through the ${sourceCount(t)} sources here and answer on this card.`, ...clearSpot(b, it.x + 40, it.y + 130, 240, 84) };
+          b.items.push(reply); join(b, it, reply);
+          const job = inBox(b.items, 'Koji is working on'); b.items.push({ id: `t${Date.now()}`, kind: 'task', w: 288, h: 52, title: `Answer: ${short(text)}`, box: 'Koji is working on', ...job });
+        }
+        else it.cap = `${isFile ? 'Read.' : 'Noted.'}${tail}`;
+        render();
+      }, 2300);
+    }
+    function boardAct(arg: string, t: Topic): boolean {
+      const b = boardOf(t), [cmd, id] = arg.split(':');
+      if (cmd === 'full') b.full = !b.full;
+      else if (cmd === 'reset') delete boards[t.slug];
+      else if (cmd === 'link') b.linking = id;
+      else if (cmd === 'nolink') b.linking = null;
+      else if (cmd === 'unlink') { const [gone] = b.links.splice(+id, 1); render(); toast('Line removed', { label: 'Undo', run: () => { b.links.push(gone); render(); } }); return true; }
+      else if (cmd === 'sort') {
+        // Koji empties its own inbox: each new thing goes next to what it relates to, with a line.
+        const fresh = b.items.filter((i) => i.box === 'Just in');
+        fresh.forEach((i, n) => { delete i.box; const rel = related(b, i);
+          i.x = rel ? Math.max(400, Math.min(rel.x - i.w - 40, BW - i.w - 20)) : 440 + n * 40; i.y = rel ? Math.max(80, rel.y + 30 + n * 20) : 700 + n * 20;
+          if (rel) join(b, i, rel); i.cap = rel ? `Placed by Koji, next to “${short(rel.title)}”.` : 'Placed by Koji. Nothing relates to it yet.'; glide(i); point(b, i.x + i.w - 30, i.y + 20); });
+        setTimeout(render, 800); if (fresh.length) toast(`Koji placed ${fresh.length} new thing${fresh.length > 1 ? 's' : ''}`); return true;
+      }
+      return false;
+    }
+    // Dragging, with the lines following along.
+    let drag: { it: Item; el: HTMLElement; sx: number; sy: number; ox: number; oy: number } | null = null;
+    $('view').addEventListener('pointerdown', (e) => {
+      const tg = e.target as HTMLElement, el = tg.closest<HTMLElement>('[data-item]'), { topic } = where();
+      if (!el || !topic || tg.closest('[data-act]')) return;
+      const b = boardOf(topic), it = b.items.find((i) => i.id === el.dataset.item); if (!it) return;
+      if (b.linking) { const from = b.items.find((i) => i.id === b.linking); b.linking = null; if (from && from !== it) { join(b, from, it); toast('Linked. Koji will treat these as related.'); } render(); return; }
+      drag = { it, el, sx: e.clientX, sy: e.clientY, ox: it.x, oy: it.y };
+      el.setPointerCapture?.(e.pointerId); el.style.transition = ''; el.style.zIndex = '10'; el.classList.replace('cursor-grab', 'cursor-grabbing');
+    });
+    $('view').addEventListener('pointermove', (e) => {
+      if (!drag) return;
+      const { it, el } = drag, { topic } = where();
+      it.x = Math.max(0, Math.min(BW - it.w, drag.ox + e.clientX - drag.sx)); it.y = Math.max(0, Math.min(BH - 40, drag.oy + e.clientY - drag.sy));
+      el.style.left = `${it.x}px`; el.style.top = `${it.y}px`;
+      if (!topic) return;
+      const b = boardOf(topic);
+      document.querySelectorAll<SVGPathElement>('#wires path').forEach((p) => { const [x, y] = (p.dataset.w ?? '').split(' '); if (x !== it.id && y !== it.id) return; const a = b.items.find((i) => i.id === x), c = b.items.find((i) => i.id === y); if (a && c) p.setAttribute('d', wire(a, c)); });
+    });
+    const drop = () => {
+      if (!drag) return;
+      const { it } = drag; drag = null;
+      // Pulling something out of one of Koji's boxes means you placed it yourself.
+      const f = BOXES.find((k) => k.name === it.box), [cx, cy] = mid(it);
+      if (f && (cx < f.x || cx > f.x + f.w || cy < f.y || cy > f.y + f.h)) { delete it.box; if (it.kind !== 'task') it.cap = 'You placed this.'; }
+      render();
+    };
+    $('view').addEventListener('pointerup', drop);
+    $('view').addEventListener('pointercancel', drop);
+    // A click on empty board picks where the next thing lands.
+    $('view').addEventListener('click', (e) => {
+      const tg = e.target as HTMLElement, { topic } = where();
+      if (!topic || tg.id !== 'surface') return;
+      const b = boardOf(topic); if (b.linking) { b.linking = null; render(); return; }
+      b.mark = { x: (e as MouseEvent).offsetX, y: (e as MouseEvent).offsetY }; render();
+      document.querySelector<HTMLInputElement>('form[data-board] input')?.focus({ preventScroll: true });
+    });
+    $('view').addEventListener('submit', (e) => {
+      const f = e.target as HTMLFormElement, { topic } = where();
+      if (!topic || !f.matches('[data-board]')) return;
+      e.preventDefault(); const text = f.querySelector('input')!.value.trim(); if (text) boardAdd(topic, text);
+    });
+
+    const MORE_VIEWS: Record<string, View> = { Whiteboard: whiteboard, Notebook: notebook, Triage: triage, 'Catch up': catchUp, 'Mission control': mission, Updates: updates, Bento: bento };
+
+    const MORE_TAKES: Record<string, Take> = {
+      Whiteboard: { score: 82, seen: `${src('FigJam AI', 'https://help.figma.com/hc/en-us/articles/18711926790423')}: select stickies and it sorts them into a new section, or writes a summary as a new object on the board. You ask each time; nothing I found reacts on its own when you add something.`,
+        good: 'Where you put a thing means something, and it stays there. Lines show what relates to what. The answer shows up next to the thing you added, so there is no separate place to go and ask.', weak: 'It needs a big screen, so it is desktop only. A phone gets one of the other layouts and never sees the board. With a few hundred things it needs zoom and a way to fold areas away.',
+        better: 'Zoom and pan, real page previews, paste an image or drop a file, and a label on each line saying why the two are linked ("answers", "came from", "contradicts").',
+        big: 'Koji works the board while you are away. You come back to find last night\'s messages placed next to what they relate to, a draft page sitting beside the question that prompted it, and pins where it needs you. Where things sit teaches it too: pull two things together and it learns they belong together. With other people on the topic, everyone and Koji share one surface, each with a cursor.' },
+      Notebook: { score: 83, seen: `${src('NotebookLM', 'https://blog.google/technology/google-labs/notebooklm-new-features-december-2024/')}: three panels (Sources, Chat, Studio). The side panels shrink to a rail when you want room.`,
+        good: 'You see and control exactly what the chat knows. Ticking a source off is the simplest "scope" control there is. The Studio makes outputs one tap.', weak: 'No status read. It is a workbench, so it says nothing about where the topic stands until you ask.',
+        better: 'Studio outputs save as pages in the topic. Side panels collapse to icons. Citations in a reply highlight the source on the left.',
+        big: 'Sources are live, not uploads: a ticked Teams channel or repo is always current through the running copy. The Studio offers what this topic needs today ("3 new quotes came in, rebuild the comparison?") and rebuilds stale pages on its own.' },
+      Triage: { score: 81, seen: `${src('Linear Triage', 'https://linear.app/docs/triage')}: new items wait in a separate queue. One key each: 1 accept, 2 decline, 3 duplicate, H snooze.`,
+        good: 'Keeps the topic clean. Nothing from a connector enters until someone says yes, and each decision is one key.', weak: 'It is a chore if the queue is long, and it is a desktop pattern. It covers only what comes in, not the rest of the topic.',
+        better: 'Koji pre-sorts and shows its pick, so most items are one "yes". Batch-accept everything Koji is sure about.',
+        big: 'Koji does the triage and you audit it. Every decline teaches it what this topic does not care about, so the queue shrinks every week until only the truly unclear items reach you. This is also the right gate for the running copy: raw stays raw until it passes triage.' },
+      'Catch up': { score: 79, seen: `Slack ${src('Recap and Catch Up', 'https://slack.com/help/articles/25076892548883-Guide-to-AI-features-in-Slack')}: a recap is built each morning, each item shows its sources, and on mobile you swipe through unreads one at a time.`,
+        good: 'The best phone experience of the set. One thing on screen, one decision, and a clear end ("you are caught up").', weak: 'Linear. Poor for digging or for doing work, so it is a mode, not a home.',
+        better: 'Swipe gestures, and a "since Tuesday" picker. Skipped cards go to a "later" pile.',
+        big: 'The recap is spoken. A two-minute audio brief across all topics for the drive in, and you answer the decisions by voice. Koji acts on them before you sit down.' },
+      'Mission control': { score: 87, seen: `${src('Conductor', 'https://www.conductor.build/')}, the Cursor agents window and others: one screen for many agents running in parallel, each in its own copy of the repo, with a review step per agent. (Mostly vendor pages, so treat the details loosely.)`,
+        good: 'Built for exactly what you asked: many chats in one topic, and you can see which are working, done, or stuck on you without opening any.', weak: 'Only earns its space when several chats run. With one chat it is an empty grid.',
+        better: 'Each tile streams its last line live. A chat that touches code gets its own worktree, and "Review changes" shows the diff.',
+        big: 'You stop starting chats one at a time. Say "work the open threads" and Koji fans out a chat per thread, each on the right model, and you review a wall of finished work. One prompt can also go to several models at once and you keep the best answer.' },
+      Updates: { score: 80, seen: `${src('Linear project updates', 'https://linear.app/docs/project-updates')}: each update is On track, At risk, or Off track. They roll up as coloured dots, and gray means nobody has posted lately.`,
+        good: 'One word tells you how a topic is doing, and the history shows how it got here. The Desk can show the dot for every topic.', weak: 'A feed of reports is for reading. It suits a manager view more than a place to work.',
+        better: 'The health dot goes on every Desk card whichever layout wins. Updates go out as a push.',
+        big: 'Koji sets the health from evidence and says why: "At risk, because the HOA question has sat open for 9 days". It names the one action that would turn it green, and offers to do it.' },
+      Bento: { score: 72, seen: 'Bento grids are a common dashboard pattern: tiles of different sizes, where size carries importance. The advice I found says to use it for a home screen only. (Thin sources here: general design guides, nothing from a product team.)',
+        good: 'The whole topic in one glance on a desktop, and it stacks cleanly on a phone. Each tile is a door to a main area.', weak: 'Dashboards drift into showing counts nobody acts on. It is less focused than the brief.',
+        better: 'Only tiles you can act on. Drop the count tiles unless the number changed.',
+        big: 'The tiles rearrange by what matters today. On a quiet day the brief fills the screen. When four chats are running, mission control takes over. One page that reshapes itself around the state of the topic.' },
+    };
+
+    function moreAct(kind: string, arg: string, t: Topic): boolean {
+      if (kind === 'resume' || kind === 'newchat' || kind === 'run' || kind === 'chat') { drawer = true; return false; }
+      if (kind === 'drawer') drawer = false;
+      else if (kind === 'src') { const o = (off[t.slug] ??= new Set()); o.has(arg) ? o.delete(arg) : o.add(arg); }
+      else if (kind === 'tri') tri = +arg;
+      else if (kind === 'triage') {
+        const cur = queue(t)[tri]; if (!cur) return true;
+        done[t.slug].add(cur.i);
+        if (arg === 'Accept') addQuestion(t, (cur.f.sub ?? cur.f.t).replace(/^“|”$/g, ''));
+        toast(arg === 'Accept' ? 'Accepted as an open thread' : arg === 'Snooze' ? 'Snoozed until tomorrow' : arg === 'Merge' ? 'Merged' : 'Declined', { label: 'Undo', run: () => { done[t.slug].delete(cur.i); if (arg === 'Accept') { t.forum.shift(); save(); } render(); } });
+      }
+      else if (kind === 'cu') cu = arg === 'reset' ? 0 : cu + (arg === 'next' ? 1 : -1);
+      else if (kind === 'board') { if (boardAct(arg, t)) return true; }
+      else return false;
+      render(); return true;
+    }
+    // Keys: [ and ] flip options. Triage: 1 2 3 H, J K. Catch up: arrows.
+    addEventListener('keydown', (e) => {
+      const { topic, every } = where();
+      if (!topic || every || e.metaKey || e.ctrlKey || e.altKey || (e.target as HTMLElement).closest('input, textarea, select, dialog')) return;
+      const k = e.key.toLowerCase();
+      if (k === '[' || k === ']') { const list = optsNow(); opt = list[(Math.max(0, list.indexOf(opt)) + (k === ']' ? 1 : list.length - 1)) % list.length]; localStorage.setItem('topics-opt', opt); drawer = false; render(); }
+      else if (opt === 'Triage') { const a = ({ '1': 'Accept', '2': 'Decline', '3': 'Merge', h: 'Snooze' } as Record<string, string>)[k]; if (a) moreAct('triage', a, topic); else if (k === 'j') moreAct('tri', String(tri + 1), topic); else if (k === 'k') moreAct('tri', String(tri - 1), topic); }
+      else if (opt === 'Catch up') { if (k === 'arrowright') moreAct('cu', 'next', topic); else if (k === 'arrowleft') moreAct('cu', 'prev', topic); }
+    });
+
+    // ---- Koji's take on each option ----
+    const TAKES: Record<string, Take> = {
+      'Side by side': { score: 84, good: 'Read and drive in one screen. Every line of the brief has a button that starts the chat on that exact thing.', weak: 'On a phone the chat drops below the brief, so it is a scroll or a tap away. Two columns compete for attention.',
+        better: 'The chat panel collapses to a bar. On a phone it is a button that slides the chat up over the brief.',
+        big: 'The brief and the chat are one loop. You decide something in the chat and the brief rewrites that line in front of you, with the decision logged. The page is always the current truth and the chat is how you change it.' },
+      Launchpad: { score: 78, good: 'Fastest path to work. One box, this topic is searched first, and the suggestions come from what is actually open.', weak: 'The status is pushed down the page, so it is weaker as a "where are we" read.',
+        better: 'Suggestions that are specific actions: "Draft the HOA email", "Review the hero PR in ~/code/site".',
+        big: 'Koji shows up with the work already started. Each suggestion has a draft, a diff or a comparison behind it that ran overnight, so you approve or steer in place of starting from zero.' },
+      Threads: { score: 88, good: 'One box, not three. A forum question, an inbox to-do and a chat are the same thing in different states, and each one opens as a chat.', weak: 'A long list needs good sorting. A quick chat with no goal has to count as a thread too, or it gets lost.',
+        better: 'Group by state, show who each thread is waiting on, and let a thread close with a one-line answer.',
+        big: 'Every thread ends as knowledge. When one is answered, Koji writes the answer into a note and the brief, and the thread folds away. Ask the same thing six months later and the answer is already there. The topic gets smarter every time someone uses it.' },
+    };
+    const take = (s: Opt) => {
+      const k = TAKES[s] ?? MORE_TAKES[s];
+      const line = (label: string, text: string, tone = '') => `<div class="gap-3 py-2 sm:flex"><dt class="w-28 shrink-0 text-xs font-semibold uppercase tracking-wide ${tone || 'text-stone-500'}">${label}</dt><dd class="text-sm">${text}</dd></div>`;
+      return `<details class="card mt-6" open>
+          <summary class="flex cursor-pointer items-center gap-2 text-sm font-semibold"><span class="flex-1">Koji's take on “${s}”</span><span class="pill pill-muted">${k.score} / 100 today</span></summary>
+          <dl class="mt-2 divide-y divide-stone-200 dark:divide-stone-800">${k.seen ? line('Seen in', k.seen) : ''}${line('Good at', k.good)}${line('Weak at', k.weak)}${line('Next step', k.better)}${line('100x', k.big, 'text-amber-700 dark:text-amber-400')}</dl>
+        </details>`;
+    };
+
+    // ---- Render ----
+    // The page shell. "desk": the Desk is the front door and a topic takes the whole column. "sidebar": a topic list
+    // down the left, like the chat page, and the page uses the full window width. On a phone the list is its own
+    // screen and a topic has a back link, also like chat.
+    let shell: 'desk' | 'sidebar' = localStorage.getItem('topics-shell') === 'sidebar' ? 'sidebar' : 'desk';
+    function paint(html: string, topic?: Topic) {
+      const side = shell === 'sidebar', main = document.querySelector('main');
+      main?.classList.toggle('max-w-6xl', !side); main?.classList.toggle('max-w-none', side);
+      $('new').classList.toggle('hidden', side);
+      $('shell').innerHTML = (['desk', 'sidebar'] as const).map((x) => `<button type="button" data-shell="${x}" aria-pressed="${x === shell}" title="${x === 'desk' ? 'All topics as cards first, then a topic fills the page' : 'Topics listed down the left, full width'}" class="rounded-md px-2.5 py-1 ${x === shell ? 'bg-white shadow-sm dark:bg-stone-700' : 'text-stone-500'}">${x === 'desk' ? 'Desk' : 'Sidebar'}</button>`).join('');
+      if (!side) { $('view').innerHTML = html; return; }
+      const dotCls = (t: Topic) => { const tone = health(t)[1]; return tone === 'pill-done' ? 'bg-emerald-500' : tone === 'pill-waiting' ? 'bg-amber-500' : 'bg-stone-400'; };
+      $('view').innerHTML = `<div class="md:grid md:grid-cols-[240px_minmax(0,1fr)] md:gap-6">
+          <aside class="${topic ? 'hidden md:block' : ''} md:sticky md:top-16 md:max-h-[calc(100dvh-5rem)] md:self-start md:overflow-y-auto">
+            <button type="button" data-act="new:" class="btn btn-soft mb-2 w-full">+ New topic</button>
+            <nav aria-label="Topics" class="-mx-4 divide-y divide-stone-200 md:mx-0 md:space-y-0.5 md:divide-y-0 dark:divide-stone-800">
+              <a href="#" class="side max-md:hidden!" ${topic ? '' : 'aria-current="true"'}><span class="flex-1">Overview</span><span class="text-xs opacity-60">${topics.length}</span></a>
+              ${[...topics].sort((a, b) => needs(b) - needs(a)).map((t) => `<a href="#${t.slug}" class="side max-md:rounded-none! max-md:px-4! max-md:py-3!" ${t === topic ? 'aria-current="true"' : ''} title="${esc(t.about)}">
+                <span class="size-2 shrink-0 rounded-full ${dotCls(t)}" title="${health(t)[0]}"></span>
+                <span class="min-w-0 flex-1"><span class="block truncate">${esc(t.name)}</span><span class="block truncate text-xs font-normal text-stone-500 md:hidden">${esc(t.about)}</span></span>
+                ${needs(t) ? `<span class="pill pill-waiting px-1.5" title="Things waiting on you">${needs(t)}</span>` : ''}</a>`).join('')}
+            </nav>
+          </aside>
+          <section class="${topic ? '' : 'hidden md:block'} min-w-0">${html}</section>
+        </div>`;
+    }
+    $('shell').addEventListener('click', (e) => { const b = (e.target as HTMLElement).closest<HTMLElement>('[data-shell]'); if (!b) return; shell = b.dataset.shell as typeof shell; localStorage.setItem('topics-shell', shell); render(); });
+    const DESKTOP_ONLY: Opt[] = ['Whiteboard'];
+    const wideScreen = matchMedia('(min-width: 1024px)');
+    const optsNow = () => OPTS.filter((x) => wideScreen.matches || !DESKTOP_ONLY.includes(x));
+    wideScreen.addEventListener('change', () => render());
+    function render() {
+      const { topic, every, tab } = where();
+      $('reset').classList.toggle('hidden', !localStorage.getItem(KEY));
+      if (!topic) { paint(desk()); return; }
+      // The whiteboard needs room, so it is offered on desktop-size windows only. A narrow window that had it
+      // picked falls back to the first option and keeps the choice for when the window is wide again.
+      const opts = optsNow(), cur: Opt = opts.includes(opt) ? opt : opts[0];
+      const sc0 = document.getElementById('board'), sl = sc0?.scrollLeft ?? 0, st = sc0?.scrollTop ?? 0;
+      const typed = (document.getElementById('chat-in') as HTMLInputElement | null)?.value ?? '';
+      const hadFocus = document.activeElement?.id === 'chat-in';
+      const body = every ? '' : cur === 'Side by side' ? sideBySide(topic) : cur === 'Launchpad' ? launchpad(topic) : cur === 'Threads' ? threadsView(topic) : MORE_VIEWS[cur](topic);
+      // No chat box in this option? The same chat slides in from the right when you open one.
+      const side = !every && drawer && !body.includes('id="chat-in"') ? `
+        <div class="fixed inset-y-0 right-0 z-30 flex w-full max-w-md flex-col gap-2 border-l border-stone-200 bg-stone-50 p-3 pt-[calc(var(--nav)+0.75rem)] shadow-2xl dark:border-stone-800 dark:bg-stone-950">
+          <button type="button" data-act="drawer:" class="self-end text-sm text-stone-500 hover:underline">Close ✕</button>${chatPanel(topic, 'fill')}</div>` : '';
+      const html = `
+        <div class="mb-3 flex flex-wrap items-start gap-x-4 gap-y-2">
+          <div class="min-w-0 flex-1">
+            <p class="text-sm text-stone-500"><a href="#" class="hover:underline">‹ All topics</a>${every ? ` · <a href="#${topic.slug}" class="hover:underline">${esc(topic.name)}</a> · Everything` : ''}</p>
+            <h2 class="text-xl font-semibold">${esc(topic.name)}</h2>
+            <p class="text-sm text-stone-500">${esc(topic.about)}</p>
+            <div class="mt-2 flex flex-wrap gap-1.5">${topic.people.map((p) => chip(p.role === 'owner' ? `${p.name} · owner` : p.name, 'pill-done')).join('')}${topic.sources.map((s) => chip(s)).join('')}${topic.folders.map((f) => chip(f.t)).join('')}</div>
+          </div>
+          <button type="button" data-act="newchat:go" class="btn btn-primary shrink-0">Chat with this topic</button>
+        </div>
+        ${every ? everything(topic, tab) : `
+        <div role="tablist" aria-label="Prototype option" class="mb-1 flex items-center gap-1 overflow-x-auto rounded-xl bg-stone-200/60 p-1 dark:bg-stone-900">
+          ${opts.map((x, i) => `<button type="button" role="tab" aria-selected="${x === cur}" data-act="opt:${x}" title="${HINT[x]}" class="shrink-0 rounded-lg px-3 py-1.5 text-sm font-medium whitespace-nowrap ${x === cur ? 'bg-white shadow-sm dark:bg-stone-700' : 'text-stone-500 hover:text-stone-800 dark:hover:text-stone-200'}">${i + 1}. ${x}</button>`).join('')}
+        </div>
+        <p class="mb-4 px-1 text-xs text-stone-500">${opts.indexOf(cur) + 1} of ${opts.length} · ${HINT[cur]} · <kbd>[</kbd> and <kbd>]</kbd> flip through them${wideScreen.matches ? '' : ' · the Whiteboard option shows on a desktop-size window only'}</p>
+        ${body}
+        ${take(cur)}`}${side}`;
+      paint(html, topic);
+      const sc1 = document.getElementById('board'); if (sc1 && sc0) { sc1.scrollLeft = sl; sc1.scrollTop = st; }
+      const m = document.getElementById('msgs'); if (m) m.scrollTop = m.scrollHeight;
+      const box = document.getElementById('chat-in') as HTMLInputElement | null;
+      if (box && typed && !focusChat) box.value = typed;
+      if (box && hadFocus) box.focus({ preventScroll: true });
+      if (focusChat) { focusChat = false; const i = document.getElementById('chat-in'); i?.focus({ preventScroll: true }); document.getElementById('chat')?.scrollIntoView({ block: 'nearest', behavior: 'smooth' }); }
+    }
+
+    // ---- Actions ----
+    const dlg = $('dlg') as HTMLDialogElement;
+    const a = $('dlg-a') as HTMLInputElement, b = $('dlg-b') as HTMLInputElement;
+    const newTopic = () => { a.value = b.value = ''; dlg.showModal(); a.focus(); };
+    $('new').addEventListener('click', newTopic);
+    $('dlg-cancel').addEventListener('click', () => dlg.close());
+    $('dlg-form').addEventListener('submit', () => {
+      const name = a.value.trim(); if (!name) return;
+      let slug = name.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || 'topic';
+      while (topics.some((t) => t.slug === slug)) slug += '-2';
+      topics.push({ slug, name, about: b.value.trim() || 'No description yet.', stand: '', decisions: [], people: [{ name: 'You', role: 'owner' }], sources: [], folders: [], feed: [], chats: [], todo: [], pages: [], notes: [], files: [], forum: [] });
+      save(); location.hash = slug;
+      toast('Topic added (kept in this browser only)');
+    });
+    $('reset').addEventListener('click', () => { localStorage.removeItem(KEY); topics = load(); for (const k in runs) delete runs[k]; location.hash = ''; render(); toast('Samples restored'); });
+
+    // From Everything, a chat action goes back to the topic page, where the chat lives.
+    const toTopic = (t: Topic) => { const to = `#${t.slug}`; if (location.hash !== to) { history.pushState(null, '', to); } };
+    const addQuestion = (t: Topic, q: string) => { t.forum.unshift({ q, by: 'You', answers: 0, open: true }); save(); };
+
+    $('view').addEventListener('click', (e) => {
+      const el = (e.target as HTMLElement).closest<HTMLElement>('[data-act]');
+      if (!el) return;
+      const act = el.dataset.act!, i = act.indexOf(':'), kind = act.slice(0, i), arg = act.slice(i + 1);
+      if (kind === 'new') return newTopic();
+      const { topic } = where();
+      if (!topic) return;
+      if (moreAct(kind, arg, topic)) return;
+      if (kind === 'stub') notYet(arg.toLowerCase());
+      else if (kind === 'opt') { drawer = false; opt = arg as Opt; localStorage.setItem('topics-opt', opt); render(); }
+      else if (kind === 'tfilter') { tfilter = arg; render(); }
+      else if (kind === 'chat') { toTopic(topic); say(topic, arg, true); }
+      else if (kind === 'resume') { toTopic(topic); const s = set(topic); let at = s.list.findIndex((x) => x.title === arg); if (at < 0) at = s.list.push({ title: arg, model: pending, msgs: [] }) - 1; s.at = at; focusChat = true; render(); }
+      else if (kind === 'newchat') { toTopic(topic); set(topic).at = -1; focusChat = true; render(); }
+      else if (kind === 'run') { set(topic).at = +arg; focusChat = true; render(); }
+      else if (kind === 'close') { const s = set(topic), [gone] = s.list.splice(+arg, 1), was = s.at; s.at = s.at === +arg ? -1 : s.at > +arg ? s.at - 1 : s.at; render(); toast('Chat closed', { label: 'Undo', run: () => { s.list.splice(+arg, 0, gone); s.at = was; render(); } }); }
+      else if (kind === 'model') { const c = set(topic).list[set(topic).at]; const next = MODELS[(MODELS.indexOf(c?.model ?? pending) + 1) % MODELS.length]; if (c) c.model = next; else pending = next; render(); }
+      else if (kind === 'ask') { const q = prompt('Your question', arg.replace(/^“|”$/g, '')); if (q?.trim()) { addQuestion(topic, q.trim()); location.hash = `${topic.slug}/all/questions`; render(); } }
+      else if (kind === 'keep') { topic.forum[+arg].suggested = false; save(); render(); toast('Kept as an open question'); }
+      else if (kind === 'drop') { const [p] = topic.forum.splice(+arg, 1); save(); render(); toast('Dropped', { label: 'Undo', run: () => { topic.forum.splice(+arg, 0, p); save(); render(); } }); }
+    });
+    $('view').addEventListener('submit', (e) => {
+      const f = e.target as HTMLFormElement, { topic } = where();
+      const input = f.querySelector('input');
+      if (!topic || !input || !(f.matches('[data-chat]') || f.matches('[data-thread]'))) return;
+      e.preventDefault();
+      const text = input.value.trim(); if (!text) return;
+      if (f.matches('[data-chat]')) say(topic, text);
+      else { addQuestion(topic, text); tfilter = 'all'; render(); toast('Added as an open thread'); }
+    });
+
+    addEventListener('hashchange', render);
+    render();
+  </script>
+</Layout>

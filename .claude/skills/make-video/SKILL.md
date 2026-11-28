@@ -14,6 +14,9 @@ this stack: `pages/ai-video-music-2026.html`. Copy the teaser folder as the star
 
 ## Steps
 
+0. **Long job?** Anything past about a minute, narrated, or a full lemo-opuscar film runs longer than a
+   chat reply's 30 minutes. In the app, file it as a `for: koji` inbox task (see `AGENTS.md`) and say so;
+   don't start it in the chat. On 11-17 a 4-minute recap hit the limit twice before it finished.
 1. **Project.** Copy `downloads/video/koji-v2-teaser/` to `downloads/video/<name>/`, drop its
    `takes/`, `music.wav` and mp4. Read that folder's `AGENTS.md` first: HyperFrames wants its
    own skills invoked before you touch `index.html`.
@@ -25,6 +28,19 @@ this stack: `pages/ai-video-music-2026.html`. Copy the teaser folder as the star
    Different seed, different take. Listen before committing to one.
 4. **Fit the track.** `python fit_music.py takes/<file>.wav [offset]` starts on the first kick,
    cuts to 15 s, fades out and masters to -14 LUFS into `music.wav`. Change the 15 if the video is longer.
+4b. **Narration (optional, $0).** Skip it for music-only videos. Scripts in `narration/` are copied from
+   lemo-opuscar (MIT, credit in each header). One-time setup: `python -m venv downloads/tools/narration-venv`, then
+   `downloads/tools/narration-venv/Scripts/python.exe -m pip install kokoro-onnx faster-whisper "av<19" soundfile soxr numpy`
+   (`bin/python` on macOS/Linux), and put `kokoro-v1.0.onnx` + `voices-v1.0.bin` (~350 MB, kokoro-onnx GitHub releases,
+   `model-files-v1.0`) in `downloads/tools/kokoro/`. Then, with that Python as `$PY` and `N=.claude/skills/make-video/narration`:
+   1. Write `lines.json`: `[{"id":"intro","text":"...","voice":"bm_george","speed":0.95}]`.
+   2. `$PY $N/tts.py lines.json voices/` writes `voices/<id>.wav` and `dur.json` (use the durations to time scenes).
+   3. `$PY $N/asr_check.py lines.json voices/` reads each line back with whisper (exit 1 = words differ). Names and symbols
+      ("Koji", "$0") need an `"asr"` field with the spelling whisper hears, or write the line plainly ("for free").
+   4. `sh $N/mix_voice.sh music.wav voices/intro.wav mix.wav 1` ducks the music 8 dB, starts the voice at 1 s, masters to about -14 LUFS.
+   5. After step 5 (render), mux: `ffmpeg -i video.mp4 -i mix.wav -map 0:v -map 1:a -c:v copy -c:a aac -shortest out.mp4`.
+   Tested 2026-11-17: 5 s line, whisper matched word for word, ~5 s to speak on CPU. Test clip: `downloads/video/narration-test.mp4`.
+   I can't hear it: whisper only proves the words, not the taste. Ask the user to listen.
 5. **Render.** `npm run render`. Check frames with the contact sheet and `snapshots/` before calling it done.
 6. **Tell the user the exact path** of the mp4, per `brain/user.md`.
 

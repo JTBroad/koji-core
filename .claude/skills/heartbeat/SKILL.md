@@ -70,4 +70,7 @@ That note is this instance's own list (a weekly watch on a repo, a feed to skim)
   - step done and another task is ready right now → `0` (the app starts the next beat within a minute, up to 6 in a row)
   - mid-task with a clear next step → soon (0.5–2)
   - waiting on the user → when they're likely to have answered (6–12, after quiet hours)
+  - waiting on a running job (a recording, download, render) → when it should end (stream length, ETA), not every
+    half hour. "Still running" is not progress: no update on the item, no commit. Why: four beats in a row
+    once only logged "recording still active".
   - nothing actionable → longer (24–48)

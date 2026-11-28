@@ -1,12 +1,27 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import { KOJI_HOME } from './paths';
+import { KOJI_HOME, STATE_DIR } from './paths';
 
+type Root = { dir: string; label: string };
 // The folders the Files page can browse. Both are gitignored: big files live here, not in git.
-export const ROOTS: Record<string, { dir: string; label: string }> = {
+const BUILT_IN: Record<string, Root> = {
   downloads: { dir: path.join(KOJI_HOME, 'downloads'), label: 'Downloads' },
   uploads: { dir: path.join(KOJI_HOME, 'archive', 'uploads'), label: 'Chat uploads' },
 };
+
+// Extra folders for this machine only, from state/file-roots.json (gitignored, so paths never reach copies):
+//   { "clips": { "dir": "D:/videos/clips", "label": "Video clips" } }
+// Read on every call, so adding or removing one needs no rebuild. Delete the entry to hide the folder again.
+export function roots(): Record<string, Root> {
+  let extra: Record<string, Root> = {};
+  try { extra = JSON.parse(fs.readFileSync(path.join(STATE_DIR, 'file-roots.json'), 'utf8')); } catch {}
+  const out = { ...BUILT_IN };
+  for (const [name, r] of Object.entries(extra)) {
+    if (!BUILT_IN[name] && /^[\w-]+$/.test(name) && typeof r?.dir === 'string' && path.isAbsolute(r.dir) && fs.existsSync(r.dir))
+      out[name] = { dir: r.dir, label: typeof r.label === 'string' ? r.label : name };
+  }
+  return out;
+}
 
 export type Kind = 'dir' | 'audio' | 'video' | 'image' | 'pdf' | 'text' | 'other';
 export type Entry = { name: string; kind: Kind; size: number; modified: string };
@@ -27,7 +42,7 @@ export function typeOf(name: string): [Kind, string] {
 // "downloads/music/Artist - Album" -> absolute path, or null if it leaves its root (.., symlinks).
 export function resolve(rel: string): string | null {
   const [root, ...rest] = rel.split('/').filter(Boolean);
-  const base = ROOTS[root]?.dir;
+  const base = roots()[root]?.dir;
   if (!base || rest.some((s) => s === '..' || s === '.')) return null;
   const abs = path.join(base, ...rest);
   try {

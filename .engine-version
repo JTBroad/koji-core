@@ -1,8 +1,8 @@
 {
-  "source": "9866da42643c2ef99abdbc05c97c2e8931069686",
+  "source": "8d6b3c28ccebfc0f4257109198dd5d9c6319ab6b",
   "url": "https://github.com/JTBroad/koji-core",
-  "version": "v0.1.6",
-  "date": "2026-11-20",
+  "version": "v0.1.7",
+  "date": "2026-11-28",
   "seed": {
     "brain/soul.md": "4dbb3628adaeb7c9244974a8cdf29fe9bccbbf59",
     "brain/voice.md": "7f0c4b035151291371412f77afd4b3ccb7da7068"

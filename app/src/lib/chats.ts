@@ -25,6 +25,7 @@ export interface ChatMeta {
   turns: number;
   costUsd: number;
   folder?: string; // workspace folder: the chat runs there (its skills and instructions load) with Koji's identity added. Unset = Koji's own folder.
+  dirs?: string[]; // extra folders the chat can read and edit (each run gets --add-dir). Can change any time.
   openedFrom?: string; // the chat whose agent opened this one (app/new-chat.mjs); the page jumps there once
   sideOf?: string; // a side chat: its first turn forks this chat's session, so it knows the context but the main chat never sees it
   fresh?: string; // after a move: the session id for the next run in the new folder (the chat id is taken by the old folder's session)
@@ -32,7 +33,8 @@ export interface ChatMeta {
   harnessSession?: string; // legacy: Codex's own session id, from before `sessions`
   // One session per harness that has run this chat, so switching back resumes natively.
   // upTo = how many archive messages that harness had seen when its last turn ended.
-  sessions?: Partial<Record<HarnessId, { id: string; upTo: number }>>;
+  // total = the running cost the harness reported at the end of that session's last turn (Claude only, see priorTotal).
+  sessions?: Partial<Record<HarnessId, { id: string; upTo: number; total?: number }>>;
 }
 
 export interface ChatMessage {
@@ -113,6 +115,7 @@ export function createSideChat(main: ChatMeta): ChatMeta {
   const meta: ChatMeta = {
     id: crypto.randomUUID(), title: `Side: ${main.title}`, harness: main.harness, model: main.model, effort: main.effort,
     created: now, updated: now, turns: 0, costUsd: 0, sideOf: main.id, ...(main.folder ? { folder: main.folder } : {}),
+    ...(main.dirs?.length ? { dirs: main.dirs } : {}),
   };
   saveMeta(meta);
   return meta;
@@ -134,7 +137,7 @@ export function forkSource(meta: ChatMeta, h: HarnessId): string | undefined {
 }
 
 /** This harness's session on the chat, or null if it hasn't seen the chat yet. Older chats only had their first harness. */
-export function sessionOf(meta: ChatMeta, h: HarnessId): { id: string; upTo: number } | null {
+export function sessionOf(meta: ChatMeta, h: HarnessId): { id: string; upTo: number; total?: number } | null {
   const s = meta.sessions?.[h];
   if (s) return s;
   return !meta.sessions && h === meta.harness && meta.turns > 0 ? { id: meta.harnessSession ?? meta.id, upTo: Infinity } : null;
@@ -151,14 +154,28 @@ export function clearPendingMove(id: string) {
   saveMeta(rest);
 }
 
+/** The running cost a resumed session starts from. Claude's result reports the whole session's total, earlier turns
+ *  included (also after a fork), so a reply's own cost is its total minus this. Chats from before `total` was kept
+ *  stored that raw total on each reply, so the last one stands in. 0 for a new session. */
+export function priorTotal(meta: ChatMeta, h: HarnessId): number {
+  const s = sessionOf(meta, h);
+  const from = s ? meta : meta.sideOf ? getChat(meta.sideOf) : null;
+  const ses = s ?? (from ? sessionOf(from, h) : null);
+  if (!from || !ses) return 0;
+  if (typeof ses.total === 'number') return ses.total;
+  const last = readMessages(from.id).filter((m) => m.role === 'assistant' && m.harness === h && typeof m.costUsd === 'number').pop();
+  return last?.costUsd ?? 0;
+}
+
 /** Record that harness `h` has seen the chat up to now. `sessionId` is only given when the harness picks its own (Codex). */
-export function markSeen(id: string, h: HarnessId, sessionId?: string) {
+export function markSeen(id: string, h: HarnessId, sessionId?: string, total?: number) {
   const meta = getChat(id);
   if (!meta) return;
   if (meta.pendingMove) return; // the run that just ended was in the old folder: the new folder's session starts clean
   const had = sessionOf(meta, h);
   const sessions = { ...meta.sessions };
-  sessions[h] = { id: sessionId ?? had?.id ?? sessionIdFor(meta), upTo: readMessages(id).length };
+  const keep = total ?? had?.total;
+  sessions[h] = { id: sessionId ?? had?.id ?? sessionIdFor(meta), upTo: readMessages(id).length, ...(typeof keep === 'number' ? { total: keep } : {}) };
   saveMeta({ ...meta, sessions });
 }
 
@@ -180,6 +197,18 @@ export function setChatFolder(id: string, folder: string | null): ChatMeta | nul
   if (!meta || meta.turns > 0) return null;
   const { folder: _old, ...rest } = meta;
   saveMeta(folder ? { ...rest, folder } : rest);
+  return getChat(id);
+}
+
+/** Attach (add) or detach (remove) an extra folder. Works any time: the next run gets it with --add-dir. */
+export function setChatDir(id: string, dir: string, attach: boolean): ChatMeta | null {
+  const meta = getChat(id);
+  if (!meta) return null;
+  const same = (d: string) => d.toLowerCase() === dir.toLowerCase(); // Windows paths are case-insensitive
+  const dirs = (meta.dirs ?? []).filter((d) => !same(d));
+  if (attach) dirs.push(dir);
+  const { dirs: _d, ...rest } = meta;
+  saveMeta(dirs.length ? { ...rest, dirs } : rest);
   return getChat(id);
 }
 

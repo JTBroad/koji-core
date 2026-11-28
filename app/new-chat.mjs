@@ -2,6 +2,8 @@
 // It starts in the same harness, model and effort as the chat it runs in (KOJI_CHAT), and prints the new chat's URL.
 // The page shows a toast and jumps to it. `--here --folder <path>` moves the chat you're in instead: its next
 // message starts a fresh session in that folder, with the chat so far as a handoff.
+// `--attach <path>` / `--detach <path>` add or remove an extra folder on the chat you're in: it stays in its folder,
+// and from the next message it can also read and edit that one (the page lists it under "Also attached").
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -23,6 +25,11 @@ if (at >= 0 && !args[at + 1]) {
   console.error('--folder needs a path.');
   process.exit(1);
 }
+const attachAt = args.findIndex((a) => a === '--attach' || a === '--detach');
+if (attachAt >= 0 && !args[attachAt + 1]) {
+  console.error(`${args[attachAt]} needs a path.`);
+  process.exit(1);
+}
 const here = args.includes('--here');
 if (here && at < 0) {
   console.error('--here needs --folder <path>: where to move this chat.');
@@ -38,12 +45,27 @@ try {
     bundle: true, platform: 'node', format: 'esm', outfile: out, logLevel: 'silent',
     banner: { js: "import { createRequire as __cr } from 'node:module'; const require = __cr(import.meta.url);" },
   });
-  const { getChat, createChat, moveChat, checkFolder } = await import(pathToFileURL(out).href);
+  const { getChat, createChat, moveChat, checkFolder, setChatDir } = await import(pathToFileURL(out).href);
 
   const source = getChat(from);
   if (!source) {
     console.error(`No chat ${from} to start from.`);
     process.exit(1);
+  }
+  if (attachAt >= 0) {
+    const attach = args[attachAt] === '--attach';
+    let dir = args[attachAt + 1];
+    if (attach) {
+      const f = checkFolder(dir);
+      if ('error' in f) {
+        console.error(f.error);
+        process.exit(1);
+      }
+      dir = f.folder;
+    }
+    const chat = setChatDir(from, path.resolve(dir), attach);
+    console.log(`${attach ? 'Attached' : 'Detached'} ${dir}. Attached now: ${chat.dirs?.join(', ') || 'none'}. Takes effect on the next message.`);
+    process.exit(0);
   }
   let folder;
   if (at >= 0) {

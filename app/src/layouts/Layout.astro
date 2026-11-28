@@ -11,12 +11,14 @@ const links = [
   { href: '/', label: 'Status' },
   { href: '/inbox', label: 'Inbox' },
   { href: '/chat', label: 'Chat' },
+  { href: '/topics', label: 'Topics' },
   { href: '/memory', label: 'Memory' },
   { href: '/files', label: 'Files' },
   { href: '/terminal', label: 'Terminal' },
 ];
 const isHere = (href: string) => (href === '/' ? here === '/' : here.startsWith(href));
-const current = links.find((l) => isHere(l.href));
+// Pages outside the menu (like /send) still name themselves in the bar, from their title ("Koji · Send answers").
+const current = links.find((l) => isHere(l.href)) ?? (raw.includes(' · ') ? { label: raw.split(' · ').pop()! } : undefined);
 ---
 <!doctype html>
 <html lang="en">

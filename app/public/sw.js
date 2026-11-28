@@ -12,15 +12,17 @@ self.addEventListener('push', (e) => {
     badge: '/badge.png', // Android draws this one in the status bar, so it is white on transparent
     tag: d.item || 'koji', // a newer notification with the same tag replaces the old one
     vibrate: [100, 60, 100],
-    actions: d.item ? [{ action: 'done', title: 'Done' }] : [],
+    // An item that asks a question (choices) gets Later, so one tap parks it instead of closing it unanswered.
+    actions: d.item ? [d.choices ? { action: 'later', title: 'Later' } : { action: 'done', title: 'Done' }] : [],
     data: { url: d.url || '/', item: d.item },
   }));
 });
 
 self.addEventListener('notificationclick', (e) => {
   e.notification.close();
-  if (e.action === 'done' && e.notification.data?.item) {
-    e.waitUntil(fetch('/api/inbox', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ action: 'change', slug: e.notification.data.item, status: 'done' }) }));
+  if ((e.action === 'done' || e.action === 'later') && e.notification.data?.item) {
+    const change = e.action === 'done' ? { status: 'done' } : { status: 'later', update: 'parked from phone.' };
+    e.waitUntil(fetch('/api/inbox', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ action: 'change', slug: e.notification.data.item, ...change }) }));
     return;
   }
   const url = new URL(e.notification.data?.url || '/', self.location.origin).href;

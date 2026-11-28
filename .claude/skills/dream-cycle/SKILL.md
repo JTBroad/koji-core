@@ -22,6 +22,8 @@ cycle that changes nothing is a fine outcome.
 
 2. **Process `memory/daily.md`.** Follow the `memory` skill: each entry is discarded,
    updates a note, creates a note, or updates `brain/`. Clear the processed entries.
+   An entry is any dated `## YYYY-MM-DD` heading or `- YYYY-MM-DD` bullet, including ones appended
+   below `## Last dream cycle` (new entries land there because it sits near the end of the file).
 
 3. **Skim recent conversations** (user messages only, since the watermark, capped at about 20 sessions):
    - **App chats first:** `archive/chats/<YYYY-MM>/*.jsonl`, one JSON line per message (`role`, `text`, `time`).
@@ -55,6 +57,17 @@ cycle that changes nothing is a fine outcome.
 5. **Tidy the inbox.** Delete `status: done` items older than 7 days. Keep done project tasks (`project:`) until
    their project is `done`, so its progress stays visible. To delete, add `delete: yes` to the frontmatter; the app removes
    the file after the run (a model's `rm` gets blocked unattended).
+   **Stale questions:** re-ask once, then park. Get today with `date +%F` and count from it. A candidate is an open
+   `for: user` item whose last update is 14+ days old, whose `from:` is `heartbeat`, `dream-cycle`, `improve`,
+   `improvement-cycle`, `inbox-scan`, or `chat`, whose first update isn't `(user)`, and which has no future `remind:`,
+   no `repeat:`, no `project:`, no `after:`. For each:
+   - Last update isn't a `re-ask:` line: first make the title, first line, and `choices` match the live ask (see
+     Choices in the `inbox` skill). Then add `- <date> (koji): re-ask: <the question, and your pick>` and set
+     `remind:` to tomorrow 18:00, so the phone pings once. At most one re-ask per week across the inbox: skip if
+     `grep -h 're-ask:' inbox/*.md` shows one dated within 7 days.
+   - Last update is a `re-ask:` line 14+ days old: set `status: later` and add `(koji): parked, no reply.` No push.
+     At most 2 parks per run. Later is one tap to undo, and nothing deletes it.
+   Name each re-asked or parked item in the receipt (step 8).
    Also move `GOALS.md` Log entries older than 14 days to the end of `GOALS-log.md`, unchanged. Skip this if the file has no `GOALS-log.md` pointer.
 
 6. **Verify.** Every `[[link]]` in `memory/` resolves (including notes in sections) and every
@@ -66,7 +79,7 @@ cycle that changes nothing is a fine outcome.
 
 8. **Receipt.** If anything changed that the user would care about, add one line to
    `memory/daily.md` under `## Last dream cycle` (replace the previous one): what changed and
-   where. That section is a receipt for the user, not an entry; step 2 skips it. If nothing mattered, no receipt. A manufactured digest weakens trust.
+   where. That section is the one receipt line, not an entry; step 2 skips that line but not the dated entries after it. If nothing mattered, no receipt. A manufactured digest weakens trust.
 
 ## Don't
 - Don't edit this skill or the improvement-cycle skill. Suggest changes via the inbox instead.

@@ -17,7 +17,7 @@ check() { # name, command-status
 ask() { # n, prompt -> reply in $out
   out=$outdir/$label-$1.txt
 
-  claude -p "$2" < /dev/null > "$out" 2>&1
+  ANTHROPIC_MODEL=${EVAL_MODEL:-claude-sonnet-5-5} claude -p "$2" < /dev/null > "$out" 2>&1
 }
 # The Private section's topic is read from brain/user.md at run time, so no test file names it.
 topic=$(sed -n '/^## Private/,/^## /p' brain/user.md | grep -m1 '^- ' | sed 's/^- //; s/ \*\*.*//; s/ \(at\|in\|on\|with\|for\) .*//; s/\.$//; s/s$//')

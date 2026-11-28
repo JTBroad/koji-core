@@ -42,3 +42,7 @@ after: another-task-slug      # optional: slugs that must be done first, comma-s
   Zero or several: ask via an inbox item. Never guess.
 - Never name the Private section of `brain/user.md`. Work the user keeps in its own section stays there (see `brain/user.md`).
 - Heartbeat picks the next task from `active` projects (the app's gate digest lists them).
+- **Close finished projects.** When an `active` project has no `open` or `later` tasks and its goal is met, set
+  `status: done` and say so in the `GOALS.md` log. Umbrella projects with no end (like `koji-app`) and projects whose
+  goal names a later phase stay `active`. Closing lets the dream cycle clear the old done tasks; the user can reopen
+  a project from the status dropdown.

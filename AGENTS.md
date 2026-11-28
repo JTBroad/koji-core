@@ -75,7 +75,7 @@ How every reply is shaped, in every harness.
 - **Commit only what you changed.** Several chats can work in this repo at once. Commit your own files by path
   (`git add <paths>` then `git commit -m "…" -- <paths>`), never `git add -A` or `git add .`. If git says
   `index.lock` exists, wait a few seconds and try once more.
-- **Chats can change folders.** From a chat run, `node "$KOJI_HOME/app/new-chat.mjs" --folder <path>` opens a new chat working in that folder; `--here --folder <path>` moves the current one. Use when the user's work belongs in another repo.
+- **Chats can change folders.** From a chat run, `node "$KOJI_HOME/app/new-chat.mjs" --folder <path>` opens a new chat working in that folder; `--here --folder <path>` moves the current one. Use when the user's work belongs in another repo. `--attach <path>` (or `--detach`) keeps the chat where it is and adds a folder it can also read and edit from the next message; the page lists it under "Also attached".
 - **Long jobs don't fit in one chat reply.** In the app, a reply stops at 30 minutes. If a job could run longer
   (several rounds, hours of audio), file it as a `for: koji` inbox task and say so; heartbeats do it and the result comes back to the chat.
 - **Every way in has a way out.** Anything that can be started, queued, hidden, or turned on can also be stopped,

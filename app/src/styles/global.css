@@ -69,8 +69,8 @@
 .md h1, .md h2, .md h3 { @apply mt-3 font-semibold; }
 .md ul { @apply list-disc pl-5; }
 .md ol { @apply list-decimal pl-5; }
-.md a { @apply text-amber-700 underline dark:text-amber-500; }
-.md code { @apply rounded bg-stone-100 px-1 py-0.5 text-[0.85em] dark:bg-stone-800; }
+.md a { @apply text-amber-700 underline dark:text-amber-500; overflow-wrap: anywhere; }
+.md code { @apply rounded bg-stone-100 px-1 py-0.5 text-[0.85em] dark:bg-stone-800; overflow-wrap: anywhere; }
 .md pre { @apply overflow-auto rounded-lg bg-stone-100 p-3 dark:bg-stone-800; }
 .md pre code { @apply bg-transparent p-0; }
 .code-copy { @apply absolute right-1.5 top-1.5 grid size-7 place-items-center rounded-md bg-stone-100/90 text-stone-500 hover:text-stone-900 dark:bg-stone-800/90 dark:hover:text-stone-100; }

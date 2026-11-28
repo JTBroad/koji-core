@@ -118,10 +118,12 @@ export function buildDigest(): string {
     const g = fs.readFileSync(path.join(KOJI_HOME, 'GOALS.md'), 'utf8');
     const section = g.split(/^## The Goals\s*$/m)[1]?.split(/^## /m)[0] ?? '';
     // Goals may be "1. **Bold**" or plain "- text" bullets; the gate has no tools, so it only sees what lands here.
-    goals = [...section.matchAll(/^(?:\d+\.|[-*])\s+(.+)$/gm)].map((m) => {
+    // A goal marked "(closed <date>)" is finished: leave it out, but keep the others' numbers (items cite them).
+    goals = [...section.matchAll(/^(?:\d+\.|[-*])\s+(.+)$/gm)].flatMap((m, n) => {
+      if (/\(closed \d{4}-\d{2}-\d{2}/.test(m[1])) return [];
       const bold = m[1].match(/\*\*(.+?)\*\*/);
       const t = (bold ? bold[1] : m[1]).replace(/`/g, '').trim();
-      return t.length > 160 ? t.slice(0, 157) + '...' : t;
+      return [`${n + 1}) ${t.length > 160 ? t.slice(0, 157) + '...' : t}`];
     });
   } catch { /* none */ }
   // Active projects and their next task (oldest open item of the project that isn't blocked).
@@ -154,7 +156,7 @@ export function buildDigest(): string {
       return `- [${i.for === 'user' ? 'waiting on user' : 'for Koji'}, ${daysSince(i.created)} d old${i.from ? ', ' + i.from + ' task' : ''}${hold ? ', parked: ' + hold : ''}] ${i.title} (inbox/${i.slug}.md) | last (${who}): ${note}`;
     }),
     `Koji's own open tasks (from: heartbeat): ${ownOpen} of max 3.`,
-    `Agreed goals (GOALS.md): ${goals.length ? goals.map((g, i) => `${i + 1}) ${g}`).join(' ') : 'see GOALS.md'}.`,
+    `Agreed goals (GOALS.md): ${goals.length ? goals.join(' ') : 'see GOALS.md'}.`,
     `Active projects with a next task (projects/): ${projects.length ? projects.join('; ') : 'none'}.`,
     `Items filed by heartbeat today: ${nudgesToday}.`,
     `daily.md open captures: ${daily.length}${daily.length ? ' (' + daily.slice(-3).join('; ') + ')' : ''}.`,
@@ -186,6 +188,13 @@ export function parseGate(text: string): { decision: 'ok' | 'do'; intent?: strin
   const intents = [...text.matchAll(/^\s*DO:(?!\s*none\b)\s*(.+)$/gim)].map((m) => m[1].trim()).slice(0, MAX_PARALLEL);
   const next = parseNext(text);
   return intents.length ? { decision: 'do', intent: intents[0], intents, ...next } : { decision: 'ok', intents, ...next };
+}
+
+/** True when a DO line names inbox items and every one is open, waiting on the user, with no reply yet. The gate model
+ *  sometimes picks these against its rules; a beat on one can only repeat the question. */
+export function waitsOnUser(intent: string, items: InboxItem[] = listInbox()): boolean {
+  const named = [...intent.matchAll(/inbox\/([a-z0-9-]+)\.md/g)].map((m) => items.find((i) => i.slug === m[1]));
+  return named.length > 0 && named.every((i) => i?.status === 'open' && i.for === 'user' && !/\(user\)/.test(i.updates[i.updates.length - 1] ?? ''));
 }
 
 /** "NEXT: 6 check whether the budget got answered" -> hours + reason. */
