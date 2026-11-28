@@ -115,7 +115,7 @@ const name = agentName();
 
   <script>
     import { $, esc, ago, toast, postJson, onChange, AGENT, type Caps } from '../scripts/ui';
-    import { effortOptions, modelLabel, modelOptions, pickModel } from '../scripts/picker';
+    import { effortOptions, modelLabel, modelOptions, pickModel, placePanel } from '../scripts/picker';
     import { line, mountAttach, mountMic } from '../scripts/composer';
     import { fallbackFor } from '../lib/fallback';
     import { openPageViewer } from '../scripts/page-viewer';
@@ -589,6 +589,7 @@ const name = agentName();
     }
     function togglePanel(open = $('pick-panel').classList.contains('hidden')) {
       $('pick-panel').classList.toggle('hidden', !open);
+      if (open) placePanel($('pick-toggle'), $('pick-panel'));
       $('pick-toggle').setAttribute('aria-expanded', String(open));
     }
     $('pick-toggle').addEventListener('click', () => togglePanel());

@@ -9,6 +9,22 @@ export const EFFORTS = ['low', 'medium', 'high', 'xhigh', 'max'];
 /** "claude-sonnet-5-5" → "Sonnet 5.5" (other models as they are). */
 export const modelLabel = (m: string) => m.replace(/^claude-([a-z]+)-(\d+)-(\d+)$/, (_, f, a, b) => `${f[0].toUpperCase()}${f.slice(1)} ${a}.${b}`);
 
+/**
+ * Open an upward panel where it fits. A new chat's composer sits high on a phone, so a tall panel opening up runs off
+ * the top: flip it below the toggle when there's more room there, and cap its height so it scrolls instead of clipping.
+ */
+export function placePanel(toggle: HTMLElement, panel: HTMLElement) {
+  const r = toggle.getBoundingClientRect();
+  const top = document.querySelector('header.subhead')?.getBoundingClientRect().bottom ?? 0;
+  const above = r.top - Math.max(top, 0) - 16, below = innerHeight - r.bottom - 16;
+  panel.style.maxHeight = '';
+  const down = panel.scrollHeight > above && below > above;
+  panel.classList.toggle('bottom-full', !down); panel.classList.toggle('mb-2', !down);
+  panel.classList.toggle('top-full', down); panel.classList.toggle('mt-2', down);
+  panel.classList.add('overflow-y-auto');
+  panel.style.maxHeight = `${Math.max(down ? below : above, 160)}px`;
+}
+
 /** First of `prefer` that's in `list`, else the Sonnet, else the first model. */
 export const pickModel = (list: string[], ...prefer: string[]) => prefer.find((x) => list.includes(x)) ?? list.find((x) => x.startsWith('claude-sonnet-')) ?? list[0];
 
@@ -74,7 +90,7 @@ export function mountPicker(root: HTMLElement, o: {
   };
   models(); pill();
 
-  const open = (on = panel.classList.contains('hidden')) => { panel.classList.toggle('hidden', !on); toggle.setAttribute('aria-expanded', String(on)); };
+  const open = (on = panel.classList.contains('hidden')) => { panel.classList.toggle('hidden', !on); if (on && o.up) placePanel(toggle, panel); toggle.setAttribute('aria-expanded', String(on)); };
   toggle.addEventListener('click', () => open());
   document.addEventListener('click', (ev) => { if (!root.contains(ev.target as Node)) open(false); });
   document.addEventListener('keydown', (ev) => { if (ev.key === 'Escape') open(false); });

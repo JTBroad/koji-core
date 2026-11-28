@@ -22,7 +22,7 @@ import { sendDueReminders, dueScheduled, scheduledStarted } from './reminders';
 import { cleanWorkpads } from './workpads';
 import { autoUpdate } from './engineupdate';
 import { watchLogin } from './authalert';
-import { ADAPTERS, LIMIT_TEXT, unusable, spawnTarget, type HarnessId, type RunSpec } from './harnesses';
+import { ADAPTERS, LIMIT_TEXT, unusable, spawnTarget, type HarnessId, type RunSpec, type Parsed } from './harnesses';
 import { loadHeartbeat, saveHeartbeat, scheduleNext, chainNext, MAX_PARALLEL, readyItems, buildDigest, gatePrompt, beatPrompt, parseGate, waitsOnUser, parseNext, isQuiet, GATE_SYSTEM } from './heartbeat';
 
 // The loop engine: runs one job at a time and a clock that starts cycles when they're due.
@@ -417,6 +417,7 @@ ${handoff!.prompt}` : handoff!.prompt) : named(prompt), // prompts and digests s
     // One launch per attempt. A harness that refuses --effort for a model gets one more try without it.
     let retried = false;
     let effortRefused = false;
+    let denyRetries = 0;
     const launch = (command: string, argv: string[]) => {
     let buf = '';
     const child = crossSpawn(command, argv, {
@@ -464,6 +465,16 @@ ${handoff!.prompt}` : handoff!.prompt) : named(prompt), // prompts and digests s
         effort = null;
         run.effort = null;
         const again = spawnTarget(adapter.cmd, adapter.command({ ...spec, effort: null }));
+        launch(again.cmd, again.args);
+        return;
+      }
+      // The harness ended its turn on a denied tool (Antigravity does): resume the same session with a nudge, twice at most.
+      const d = done as Parsed['done'] | null;
+      if (d?.retry && d.sessionId && denyRetries < 2 && !cur.stopReason) {
+        denyRetries++;
+        addLine(`${adapter.label} ended its turn on a denied tool; resuming it (${denyRetries}/2).`);
+        done = null;
+        const again = spawnTarget(adapter.cmd, adapter.command({ ...spec, effort, prompt: d.retry, systemPrompt: undefined, session: { id: d.sessionId, first: false } }));
         launch(again.cmd, again.args);
         return;
       }

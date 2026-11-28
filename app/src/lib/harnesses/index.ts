@@ -96,7 +96,7 @@ export interface RunSpec {
 export interface Parsed {
   delta?: string;
   line?: string;
-  done?: { ok: boolean; costUsd: number | null; text: string; sessionId?: string; ctx?: number }; // ctx: tokens the model read this turn (Claude chats only)
+  done?: { ok: boolean; costUsd: number | null; text: string; sessionId?: string; ctx?: number; retry?: string }; // ctx: tokens the model read this turn (Claude chats only). retry: resume the session with this prompt (the turn ended on a denied tool)
   usage?: Usage; // a fresh subscription-usage reading (Claude Code reports one every run)
   limit?: { resetsAt: string | null }; // the harness says it is out of usage (and when it comes back, if known)
 }
@@ -326,15 +326,36 @@ const codex: Adapter = {
 // Antigravity CLI (`agy`, Google): `-p --output-format stream-json`. Checked on agy 1.5.18. Runs on your Google
 // login; reports tokens, not dollars. Loads AGENTS.md and .agents/skills on its own. Like Codex it picks its own
 // session id (conversation_id), so the app stores it after turn one and resumes with `--conversation <id>`.
-// Tools: workspace files are allowed by default; a shell command or URL not in `permissions.allow` is denied in print
-// mode (and the turn ends there). Deny beats allow, so tools 'none' denies everything that writes or reaches out.
+// Tools: since agy 1.5.19 even workspace file writes need `write_file(...)` in `permissions.allow`. A shell command or URL
+// not in the allow list is denied in print mode and the turn ends there, so the app resumes it with a nudge (see retry).
+// Deny beats allow, so tools 'none' denies everything that writes or reaches out. (`--mode auto`, agy's sandboxed shell,
+// needs Windows 11 24H2+, so it isn't used.)
 // The Windows installer doesn't put agy on PATH, so use its default install spot when it's there.
 const AGY_WIN = path.join(process.env.LOCALAPPDATA ?? '', 'agy', 'bin', 'agy.exe');
 const AGY_CMD = process.platform === 'win32' && process.env.LOCALAPPDATA && fs.existsSync(AGY_WIN) ? AGY_WIN : 'agy';
 // Windows shells need regex grants (a plain prefix needs an exact match there); this form works on every OS.
+// Rules match the whole command line. Unquoted, ARGS bars ; & | ` $ < > ( ) and newlines so a granted command can't
+// chain, redirect or run a subcommand (PowerShell runs "(...)" in an argument). Quoted text may hold those, since both
+// sh and PowerShell take them literally there: '...' anything but ', "..." anything but " $ ` (which still expand).
+// PowerShell also reads curly quotes (‘ ’ ‚ ‛ “ ” „) as quotes, so they're barred everywhere to keep both readings in step.
+// So rg -i "geek|protection" memory/ works. (Checked on agy 1.5.18: "Get-ChildItem x; date" is denied by a rule built this way.)
+// On Windows agy runs PowerShell, so the read-only PowerShell names are granted next to their Unix ones.
+const AGY_ARGS = '( ([^;&|`$<>()"\'‘’‚‛“”„\\r\\n]|"[^"`$‘’‚‛“”„\\r\\n]*"|\'[^\'‘’‚‛“”„\\r\\n]*\')*)?';
+const AGY_READ = ['ls', 'dir', 'cat', 'type', 'date', 'grep', 'rg', 'pwd', 'Get-ChildItem', 'Get-Content', 'Get-Item', 'Get-Date', 'Get-Location', 'Test-Path', 'Select-String'];
 const AGY_ALLOW = [
-  'command(regex:git (add|commit|log|status|diff|rm)( .*)?)', 'command(regex:(ls|date|grep)( .*)?)', 'command(regex:node app/ask\\.mjs( .*)?)',
+  `command(regex:git (add|commit|log|status|diff|rm|show)${AGY_ARGS})`,
+  `command(regex:(${AGY_READ.join('|')})${AGY_ARGS})`,
+  `command(regex:node app/(ask|up|new-chat)\\.mjs${AGY_ARGS})`,
 ];
+// Chats (tools 'scan') may also save a file from the web into downloads/, in exactly this form and nothing else
+// (no upload flags, no other folder).
+const AGY_FETCH = 'command(regex:curl(\\.exe)? -s?L -o "?downloads[/\\\\][^ ";&|`$<>]+"? "?https?://[^ ";&|`$<>]+"?)';
+const AGY_GUIDE = (scan: boolean) => [
+  'Antigravity note: a shell command that is not on the allowed list is denied, and a denied command ends your turn.',
+  `Allowed commands, one per call, with no ; & | \` $ < > ( ) outside quotes (inside '...' they are fine, e.g. rg -i 'a|b' memory/): git add/commit/log/status/diff/rm/show, ${AGY_READ.join(', ')}, node app/ask.mjs, node app/up.mjs, node app/new-chat.mjs.`,
+  ...(scan ? ['To save a file from the web: curl -L -o downloads/<name> <url> (exactly that form).'] : []),
+  'For anything else, use your file tools (view, write, search) instead of the shell.',
+].join('\n');
 const AGY_DENY_ALL = ['write_file(*)', 'command(*)', 'read_url(*)', 'execute_url(*)', 'mcp(*)'];
 const AGY_EFFORTS = ['low', 'medium', 'high', 'xhigh', 'max'];
 
@@ -384,16 +405,18 @@ function agyEffort(model: string, effort: string | null): string | null {
 
 const agy: Adapter = {
   label: 'Antigravity',
-  note: 'Google login (Gemini and a few other models). Shows tokens, not cost. Allowed: files, search, git add/commit/log, web lookups.',
+  note: 'Google login (Gemini and a few other models). Shows tokens, not cost. Allowed: files, search, read-only shell, git add/commit/log, web lookups, saving a download.',
   caps: { dollarCap: false, allowlist: true, web: true, resume: true, images: false, limits: null, fork: false },
   cmd: AGY_CMD,
   get models() { return Object.keys(agyTable()); },
   command: (r) => {
     const effort = agyEffort(r.model, r.effort);
     const perms = r.tools === 'none' ? { deny: AGY_DENY_ALL }
-      : { allow: [...AGY_ALLOW, ...(r.tools === 'scan' ? ['read_url(*)'] : [])], deny: ['execute_url(*)', 'mcp(*)'] };
+      : { allow: ['write_file(*)', ...AGY_ALLOW, ...(r.tools === 'scan' ? ['read_url(*)', AGY_FETCH] : [])], deny: ['execute_url(*)', 'mcp(*)'] };
+    // Tell it what the shell allows up front: a guess that gets denied ends the turn with nothing said.
+    const prompt = r.tools === 'none' ? withSystem(r) : withSystem({ ...r, systemPrompt: [r.systemPrompt, AGY_GUIDE(r.tools === 'scan')].filter(Boolean).join('\n\n') });
     return [
-      '-p', withSystem(r), '--output-format', 'stream-json', '--model', r.model,
+      '-p', prompt, '--output-format', 'stream-json', '--model', r.model,
       ...(effort ? ['--effort', effort] : []),
       '--settings', JSON.stringify({ permissions: perms }),
       ...(r.session && !r.session.first ? ['--conversation', r.session.id] : []),
@@ -413,23 +436,32 @@ const agy: Adapter = {
         st.text = (st.text ?? '') + delta;
         return st.chat ? { delta } : {};
       }
+      if ((s.step_type === 'agent_response' && s.text_delta?.trim()) || (s.step_type === 'tool' && s.state === 'DONE')) st.deniedLast = false;
       if (s.step_type === 'tool' && s.state === 'ACTIVE' && s.tool_name && s.tool_name !== 'update_steps') {
         const a = s.tool_info?.parameters ?? {};
         const what = a.Path ?? a.CommandLine ?? a.Query ?? a.Url ?? a.Pattern ?? '';
         return { line: `→ ${s.tool_name}${what ? ': ' + short(what) : ''}` };
       }
+      if (s.state === 'ERROR' && /permission check failed/.test(s.tool_info?.error?.message ?? '')) { st.deniedCmd = s.tool_info?.parameters?.CommandLine ?? s.tool_name; st.deniedLast = true; }
       if (s.state === 'ERROR') return { line: `error: ${short(s.tool_info?.error?.message ?? s.error ?? 'step failed', 200)}` };
       return {};
     }
     if (d.event === 'result') {
       const res = d.result ?? {};
       // response is the last message only: a chat keeps everything it streamed, a cycle keeps the final answer.
-      const text = String((st.chat ? st.text : res.response) || res.response || st.text || '').trim();
+      let text = String((st.chat ? st.text : res.response) || res.response || st.text || '').trim();
       const u = res.usage;
       const denied = (res.denied_actions ?? []).map((x: any) => x.display_name ?? x.action).join(', ');
+      // A denied command ends agy's turn, often before it says anything. Say why instead of failing blank.
+      if (!text && denied) text = `Antigravity stopped: it tried to run ${st.deniedCmd ? '`' + short(st.deniedCmd, 200) + '`' : 'a command'}, which isn't on its allowed list. Say "try again" and it will pick another way, or use Claude Code for this one.`;
+      // The turn ended on a denial: ask the engine to resume it once more with a pointer to what is allowed.
+      const what = st.deniedCmd ? '`' + short(st.deniedCmd, 200) + '`' : 'a tool';
+      const retry = denied && st.deniedLast ? `The app denied ${what}: it is not on the allowed list. Don't try it again or work around it with another shell command. Use your file tools (view, write, edit, search) or an allowed command from the note, and finish the task you were given.` : undefined;
+      st.deniedLast = false;
       const line = [u ? `${u.total_tokens ?? 0} tokens` : '', denied ? `denied: ${denied}` : '', res.error ? `error: ${short(res.error, 200)}` : ''].filter(Boolean).join(' · ') || undefined;
-      if (!st.chat && text) return { line: short(text, 160), done: { ok: res.status === 'SUCCESS' && !!text, costUsd: null, text, sessionId: res.conversation_id || st.conv } };
-      return { line, done: { ok: res.status === 'SUCCESS' && !!text, costUsd: null, text, sessionId: res.conversation_id || st.conv } };
+      const done = { ok: res.status === 'SUCCESS' && !!text, costUsd: null, text, sessionId: res.conversation_id || st.conv, retry };
+      if (!st.chat && text) return { line: short(text, 160), done };
+      return { line, done };
     }
     return {};
   },
