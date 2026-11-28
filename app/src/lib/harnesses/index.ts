@@ -15,8 +15,8 @@ import { routerModels, learnModel, canonicalModel } from '../models';
 // and turns the harness's JSON output into: streamed text (delta), activity lines, and the final reply.
 // Which ones the user can pick is a setting (control.harnesses); Claude Code is on by default.
 
-export type HarnessId = 'claude' | 'copilot' | 'pi' | 'codex';
-export const HARNESS_IDS: HarnessId[] = ['claude', 'copilot', 'pi', 'codex'];
+export type HarnessId = 'claude' | 'copilot' | 'pi' | 'codex' | 'agy';
+export const HARNESS_IDS: HarnessId[] = ['claude', 'copilot', 'pi', 'codex', 'agy'];
 
 /** Fallback only, used until the live list below has been read once (v1.0.89). */
 const COPILOT_FALLBACK = [
@@ -323,7 +323,119 @@ const codex: Adapter = {
   },
 };
 
-export const ADAPTERS: Record<HarnessId, Adapter> = { claude, copilot, pi, codex };
+// Antigravity CLI (`agy`, Google): `-p --output-format stream-json`. Checked on agy 1.5.18. Runs on your Google
+// login; reports tokens, not dollars. Loads AGENTS.md and .agents/skills on its own. Like Codex it picks its own
+// session id (conversation_id), so the app stores it after turn one and resumes with `--conversation <id>`.
+// Tools: workspace files are allowed by default; a shell command or URL not in `permissions.allow` is denied in print
+// mode (and the turn ends there). Deny beats allow, so tools 'none' denies everything that writes or reaches out.
+// The Windows installer doesn't put agy on PATH, so use its default install spot when it's there.
+const AGY_WIN = path.join(process.env.LOCALAPPDATA ?? '', 'agy', 'bin', 'agy.exe');
+const AGY_CMD = process.platform === 'win32' && process.env.LOCALAPPDATA && fs.existsSync(AGY_WIN) ? AGY_WIN : 'agy';
+// Windows shells need regex grants (a plain prefix needs an exact match there); this form works on every OS.
+const AGY_ALLOW = [
+  'command(regex:git (add|commit|log|status|diff|rm)( .*)?)', 'command(regex:(ls|date|grep)( .*)?)', 'command(regex:node app/ask\\.mjs( .*)?)',
+];
+const AGY_DENY_ALL = ['write_file(*)', 'command(*)', 'read_url(*)', 'execute_url(*)', 'mcp(*)'];
+const AGY_EFFORTS = ['low', 'medium', 'high', 'xhigh', 'max'];
+
+/** agy's live models (`agy models`: "<id>\t<label>" lines). Ids end in an effort ("-high"); the app shows the base
+ *  model and passes --effort (a suffixed id plus --effort is an error). Cached like Copilot's list. */
+const AGY_CACHE = path.join(STATE_DIR, 'agy-models.json');
+const AGY_FALLBACK: Record<string, string[]> = {
+  'gemini-4-hydrogen': ['low', 'medium', 'high', 'xhigh'], 'gemini-3.8-flash': ['low', 'medium', 'high'],
+  'claude-opus-4-6-thinking': [], 'claude-sonnet-4-6': [], 'gpt-oss-120b': ['medium'],
+};
+let agyLive = readJson<{ at: number; models: Record<string, string[]> } | null>(AGY_CACHE, null);
+let agyFetching = false;
+let agyFetchedThisRun = false;
+function refreshAgyModels() {
+  if (agyFetching || (agyFetchedThisRun && agyLive && Date.now() - agyLive.at < COPILOT_TTL)) return;
+  agyFetching = agyFetchedThisRun = true;
+  let p: ReturnType<typeof spawnChild>;
+  try { p = spawnChild(AGY_CMD, ['models'], { windowsHide: true, stdio: ['ignore', 'pipe', 'ignore'] }); } catch { agyFetching = false; return; }
+  let out = '';
+  const timer = setTimeout(() => p.kill(), 60_000);
+  p.on('error', () => { clearTimeout(timer); agyFetching = false; });
+  p.stdout?.on('data', (d) => { out += d; });
+  p.on('close', () => {
+    clearTimeout(timer);
+    agyFetching = false;
+    const models: Record<string, string[]> = {};
+    for (const line of out.split('\n')) {
+      const id = line.split('\t')[0]?.trim();
+      if (!id || !line.includes('\t')) continue;
+      const m = id.match(/^(.+)-(low|medium|high|xhigh|max)$/);
+      const base = m ? m[1] : id;
+      (models[base] ??= []).push(...(m ? [m[2]] : []));
+    }
+    if (Object.keys(models).length) { agyLive = { at: Date.now(), models }; try { writeJson(AGY_CACHE, agyLive); } catch {} }
+  });
+}
+const agyTable = () => { refreshAgyModels(); return agyLive?.models ?? AGY_FALLBACK; };
+
+/** The effort to pass: the one asked for if the model has it, else the nearest it has; none if it takes none. */
+function agyEffort(model: string, effort: string | null): string | null {
+  const has = agyTable()[model] ?? [];
+  if (!effort || !has.length) return null;
+  if (has.includes(effort)) return effort;
+  const want = AGY_EFFORTS.indexOf(effort);
+  return [...has].sort((a, b) => Math.abs(AGY_EFFORTS.indexOf(a) - want) - Math.abs(AGY_EFFORTS.indexOf(b) - want))[0];
+}
+
+const agy: Adapter = {
+  label: 'Antigravity',
+  note: 'Google login (Gemini and a few other models). Shows tokens, not cost. Allowed: files, search, git add/commit/log, web lookups.',
+  caps: { dollarCap: false, allowlist: true, web: true, resume: true, images: false, limits: null, fork: false },
+  cmd: AGY_CMD,
+  get models() { return Object.keys(agyTable()); },
+  command: (r) => {
+    const effort = agyEffort(r.model, r.effort);
+    const perms = r.tools === 'none' ? { deny: AGY_DENY_ALL }
+      : { allow: [...AGY_ALLOW, ...(r.tools === 'scan' ? ['read_url(*)'] : [])], deny: ['execute_url(*)', 'mcp(*)'] };
+    return [
+      '-p', withSystem(r), '--output-format', 'stream-json', '--model', r.model,
+      ...(effort ? ['--effort', effort] : []),
+      '--settings', JSON.stringify({ permissions: perms }),
+      ...(r.session && !r.session.first ? ['--conversation', r.session.id] : []),
+      ...(r.addDirs ?? []).flatMap((d) => ['--add-dir', d]),
+    ];
+  },
+  parse(raw, st) {
+    const d = json(raw);
+    if (!d) return {};
+    if (d.event === 'init') st.conv = d.conversation_id;
+    const s = d.step_update;
+    if (d.event === 'step_update' && s) {
+      if (s.step_type === 'agent_response' && s.text_delta) {
+        // Each reply step is its own message (text between tool calls): keep a blank line between them.
+        const delta = (st.text?.trim() && st.step !== s.step_index ? '\n\n' : '') + s.text_delta;
+        st.step = s.step_index;
+        st.text = (st.text ?? '') + delta;
+        return st.chat ? { delta } : {};
+      }
+      if (s.step_type === 'tool' && s.state === 'ACTIVE' && s.tool_name && s.tool_name !== 'update_steps') {
+        const a = s.tool_info?.parameters ?? {};
+        const what = a.Path ?? a.CommandLine ?? a.Query ?? a.Url ?? a.Pattern ?? '';
+        return { line: `→ ${s.tool_name}${what ? ': ' + short(what) : ''}` };
+      }
+      if (s.state === 'ERROR') return { line: `error: ${short(s.tool_info?.error?.message ?? s.error ?? 'step failed', 200)}` };
+      return {};
+    }
+    if (d.event === 'result') {
+      const res = d.result ?? {};
+      // response is the last message only: a chat keeps everything it streamed, a cycle keeps the final answer.
+      const text = String((st.chat ? st.text : res.response) || res.response || st.text || '').trim();
+      const u = res.usage;
+      const denied = (res.denied_actions ?? []).map((x: any) => x.display_name ?? x.action).join(', ');
+      const line = [u ? `${u.total_tokens ?? 0} tokens` : '', denied ? `denied: ${denied}` : '', res.error ? `error: ${short(res.error, 200)}` : ''].filter(Boolean).join(' · ') || undefined;
+      if (!st.chat && text) return { line: short(text, 160), done: { ok: res.status === 'SUCCESS' && !!text, costUsd: null, text, sessionId: res.conversation_id || st.conv } };
+      return { line, done: { ok: res.status === 'SUCCESS' && !!text, costUsd: null, text, sessionId: res.conversation_id || st.conv } };
+    }
+    return {};
+  },
+};
+
+export const ADAPTERS: Record<HarnessId, Adapter> = { claude, copilot, pi, codex, agy };
 
 /**
  * What to actually spawn. On Windows, npm installs CLIs as `.cmd` shims, and cmd.exe cuts arguments

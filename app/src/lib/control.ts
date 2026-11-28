@@ -87,7 +87,7 @@ export const DEFAULTS: Control = {
   monthlyCapUsd: null,
   archiveWarnMB: 100,
   maxChats: 3,
-  harnesses: { claude: true, copilot: false, pi: false, codex: false },
+  harnesses: { claude: true, copilot: false, pi: false, codex: false, agy: false },
   // Cadence, models and effort match the main Koji's tuned settings; the per-run caps stay so a new copy can't overspend.
   dream: { harness: 'claude', model: 'claude-sonnet-5-5', effort: 'high', everyHours: 24, maxUsd: 0.5, maxMinutes: 20 },
   improve: { harness: 'claude', model: 'claude-opus-5-5', effort: 'medium', everyHours: 12, maxUsd: 1, maxMinutes: 30 },
