@@ -12,15 +12,24 @@ const BUILT_IN: Record<string, Root> = {
 // Extra folders for this machine only, from state/file-roots.json (gitignored, so paths never reach copies):
 //   { "clips": { "dir": "D:/videos/clips", "label": "Video clips" } }
 // Read on every call, so adding or removing one needs no rebuild. Delete the entry to hide the folder again.
-export function roots(): Record<string, Root> {
+function extraRoots(): [string, Root][] {
   let extra: Record<string, Root> = {};
   try { extra = JSON.parse(fs.readFileSync(path.join(STATE_DIR, 'file-roots.json'), 'utf8')); } catch {}
+  return Object.entries(extra)
+    .filter(([name, r]) => !BUILT_IN[name] && /^[\w-]+$/.test(name) && typeof r?.dir === 'string' && path.isAbsolute(r.dir))
+    .map(([name, r]) => [name, { dir: r.dir, label: typeof r.label === 'string' ? r.label : name }]);
+}
+
+export function roots(): Record<string, Root> {
   const out = { ...BUILT_IN };
-  for (const [name, r] of Object.entries(extra)) {
-    if (!BUILT_IN[name] && /^[\w-]+$/.test(name) && typeof r?.dir === 'string' && path.isAbsolute(r.dir) && fs.existsSync(r.dir))
-      out[name] = { dir: r.dir, label: typeof r.label === 'string' ? r.label : name };
-  }
+  for (const [name, r] of extraRoots()) if (fs.existsSync(r.dir)) out[name] = r;
   return out;
+}
+
+// Extra folders whose path doesn't exist (e.g. still the other machine's drive after a move). The Files page lists them
+// so a wrong path shows up instead of the folder silently vanishing.
+export function missingRoots(): Root[] {
+  return extraRoots().filter(([, r]) => !fs.existsSync(r.dir)).map(([, r]) => r);
 }
 
 export type Kind = 'dir' | 'audio' | 'video' | 'image' | 'pdf' | 'text' | 'other';

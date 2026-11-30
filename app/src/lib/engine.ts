@@ -22,6 +22,8 @@ import { sendDueReminders, dueScheduled, scheduledStarted } from './reminders';
 import { cleanWorkpads } from './workpads';
 import { autoUpdate } from './engineupdate';
 import { watchLogin } from './authalert';
+import { startTimers } from './timers';
+import { holdAwake } from './awake';
 import { ADAPTERS, LIMIT_TEXT, unusable, spawnTarget, type HarnessId, type RunSpec, type Parsed } from './harnesses';
 import { loadHeartbeat, saveHeartbeat, scheduleNext, chainNext, MAX_PARALLEL, readyItems, buildDigest, gatePrompt, beatPrompt, parseGate, waitsOnUser, parseNext, isQuiet, GATE_SYSTEM } from './heartbeat';
 
@@ -209,6 +211,7 @@ class Engine extends EventEmitter {
     this.sweepDeletes(); // items marked while the app was down
     setTimeout(() => this.tick(), 30_000); // catch up shortly after boot
     this.timer = setInterval(() => this.tick(), TICK_MS);
+    startTimers(); // script timers: their own plain clock, no model calls (see timers.ts)
   }
 
   /** When a cycle last *succeeded*: newest of its last commit and its last successful run. */
@@ -379,6 +382,7 @@ ${handoff!.prompt}` : handoff!.prompt) : named(prompt), // prompts and digests s
     const run: Run = { id, job, trigger, harness: s.harness, model: s.model, effort, started: started.toISOString(), logFile: path.relative(KOJI_HOME, logFile) };
     const cur: Current = { run, log: [], stopReason: null };
     this.active.set(id, cur);
+    holdAwake(true);
     this.scanItems = job === 'scan' ? opts.items ?? [] : [];
     this.scanDirty.clear();
     if (job === 'scan') {
@@ -576,6 +580,7 @@ ${handoff!.prompt}` : handoff!.prompt) : named(prompt), // prompts and digests s
         saveScanState(st);
       }
       this.active.delete(id);
+      holdAwake(this.active.size > 0);
       this.sweepDeletes();
       if (!this.active.size) this.flushPending();
       if (this.draining && !this.active.size) process.exit(0);

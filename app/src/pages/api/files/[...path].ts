@@ -1,7 +1,7 @@
 import type { APIRoute } from 'astro';
 import fs from 'node:fs';
 import { Readable } from 'node:stream';
-import { list, resolve, typeOf, roots } from '../../../lib/files';
+import { list, resolve, typeOf, roots, missingRoots } from '../../../lib/files';
 
 const json = (o: unknown, status = 200) => new Response(JSON.stringify(o), { status, headers: { 'content-type': 'application/json' } });
 
@@ -10,7 +10,7 @@ const json = (o: unknown, status = 200) => new Response(JSON.stringify(o), { sta
 export const GET: APIRoute = ({ url, request }) => {
   let rel = '';
   try { rel = url.pathname.replace(/^\/api\/files\/?/, '').split('/').map(decodeURIComponent).join('/'); } catch { return json({ error: 'Bad path.' }, 400); }
-  if (!rel) return json({ entries: Object.entries(roots()).map(([name, r]) => ({ name, label: r.label, kind: 'dir', size: 0, modified: '' })) });
+  if (!rel) return json({ entries: Object.entries(roots()).map(([name, r]) => ({ name, label: r.label, kind: 'dir', size: 0, modified: '' })), missing: missingRoots() });
   const abs = resolve(rel);
   const st = abs ? fs.statSync(abs) : null;
   if (abs && st?.isDirectory()) return json({ entries: list(abs) });

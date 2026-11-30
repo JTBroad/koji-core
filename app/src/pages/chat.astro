@@ -41,14 +41,20 @@ const name = agentName();
         </div>
         <!-- One "⋯" menu keeps the title's row free (the phone cut titles short); on phones it also holds the message count and cost -->
         <div id="chat-menu" class="relative ml-auto hidden shrink-0">
-          <button type="button" id="menu-toggle" class="icon-btn" aria-label="Chat actions" aria-expanded="false" title="Rename, archive, delete"><svg viewBox="0 0 24 24" class="size-5" fill="currentColor" aria-hidden="true"><circle cx="5" cy="12" r="1.6" /><circle cx="12" cy="12" r="1.6" /><circle cx="19" cy="12" r="1.6" /></svg></button>
+          <button type="button" id="menu-toggle" class="icon-btn" aria-label="Chat actions" aria-expanded="false" title="Folders, rename, archive, delete"><svg viewBox="0 0 24 24" class="size-5" fill="currentColor" aria-hidden="true"><circle cx="5" cy="12" r="1.6" /><circle cx="12" cy="12" r="1.6" /><circle cx="19" cy="12" r="1.6" /></svg></button>
           <div id="menu-panel" class="absolute right-0 top-full z-40 mt-1 hidden w-40 rounded-xl border border-stone-200 bg-white py-1 text-sm shadow-lg dark:border-stone-700 dark:bg-stone-900">
             <p id="sub-menu" class="mb-1 border-b border-stone-200 px-3 pb-2 pt-1 text-xs text-stone-500 md:hidden dark:border-stone-800"></p>
             <button type="button" id="side-chat" class="menu-item hidden" title="Ask a quick question that knows this chat, without adding to it">Side question</button>
             <button type="button" id="fresh-chat" class="menu-item hidden" title="Keep this chat, but start a new session: the next reply gets a short catch-up instead of re-reading everything">Fresh start</button>
+            <button type="button" id="folders-open" class="menu-item" title="The folder this chat works in, and extra folders it can also read and edit">Folders…</button>
             <button type="button" id="rename-chat" class="menu-item" title="Rename this chat (empty name = automatic name)">Rename</button>
             <button type="button" id="archive-chat" class="menu-item" title="Hide this chat from the list (nothing is deleted)">Archive</button>
             <button type="button" id="delete-chat" class="menu-item text-red-600 dark:text-red-400" title="Delete this chat and its uploads">Delete</button>
+          </div>
+          <!-- Folders live here, not in the model picker: where a chat works is a chat setting, not a model choice. The inputs stay in the composer form via form="composer". -->
+          <div id="folders-panel" class="absolute right-0 top-full z-40 mt-1 hidden w-72 max-w-[calc(100vw-2rem)] space-y-2 rounded-2xl border border-stone-200 bg-white p-3 text-xs text-stone-500 shadow-lg dark:border-stone-700 dark:bg-stone-900">
+            <label id="folder-row" class="block" title="A folder (like a repo) for this chat to work in. Its skills and instructions load, with Koji's identity added. Empty = Koji's own folder. Changing it on a started chat moves the chat: the next message starts a fresh session there.">Folder<span class="mt-1 flex gap-1"><input name="folder" form="composer" type="text" list="folder-suggestions" placeholder="Koji's own folder" class="pick block w-full" autocomplete="off" spellcheck="false" /><datalist id="folder-suggestions"></datalist><button type="button" id="folder-clear" class="px-1" aria-label="Clear folder" title="Back to Koji's own folder">✕</button></span></label>
+            <div id="dirs-row" title="Extra folders this chat can also read and edit, next to its main one. Add or remove any time; the next message gets them.">Also attached<ul id="dirs-list" class="mt-1 space-y-1 empty:hidden"></ul><span class="mt-1 flex gap-1"><input id="dir-add" form="composer" type="text" placeholder="Add a folder path" class="pick block w-full" autocomplete="off" spellcheck="false" /><button type="button" id="dir-add-btn" class="px-1" aria-label="Attach folder" title="Attach this folder">＋</button></span></div>
           </div>
         </div>
       </header>
@@ -95,14 +101,11 @@ const name = agentName();
             <span id="meter" class="hidden shrink-0 max-sm:hidden items-center gap-1.5 px-1 text-[11px] tabular-nums text-stone-400 dark:text-stone-600" title="Context: how much of the model's memory this chat uses"><span class="h-1 w-8 overflow-hidden rounded-full max-sm:hidden bg-stone-200 dark:bg-stone-800"><span id="meter-fill" class="block h-full rounded-full bg-stone-400 dark:bg-stone-500"></span></span><span id="meter-text"></span></span>
             <div id="pickers" class="relative min-w-0">
               <button type="button" id="pick-toggle" class="pick-pill max-w-full truncate" aria-expanded="false" title="Harness, model, effort"></button>
-              <div id="pick-panel" class="absolute bottom-full right-0 z-10 mb-2 hidden w-64 max-w-[calc(100vw-3rem)] space-y-2 rounded-2xl border border-stone-200 bg-white p-3 text-xs text-stone-500 shadow-lg dark:border-stone-700 dark:bg-stone-900">
-                <p id="ctx-line" class="hidden tabular-nums sm:hidden"></p>
-                <label class="block">Harness<select name="harness" class="pick mt-1 block w-full"></select></label>
-                <label class="block">Model<select name="model" class="pick mt-1 block w-full"></select></label>
-                <label id="effort-row" class="block">Effort<select name="effort" class="pick mt-1 block w-full"></select></label>
-                <p id="harness-note" class="empty:hidden"></p>
-                <label id="folder-row" class="block" title="A folder (like a repo) for this chat to work in. Its skills and instructions load, with Koji's identity added. Empty = Koji's own folder. Changing it on a started chat moves the chat: the next message starts a fresh session there.">Folder<span class="mt-1 flex gap-1"><input name="folder" type="text" list="folder-suggestions" placeholder="Koji's own folder" class="pick block w-full" autocomplete="off" spellcheck="false" /><datalist id="folder-suggestions"></datalist><button type="button" id="folder-clear" class="px-1" aria-label="Clear folder" title="Back to Koji's own folder">✕</button></span></label>
-                <div id="dirs-row" title="Extra folders this chat can also read and edit, next to its main one. Add or remove any time; the next message gets them.">Also attached<ul id="dirs-list" class="mt-1 space-y-1 empty:hidden"></ul><span class="mt-1 flex gap-1"><input id="dir-add" type="text" placeholder="Add a folder path" class="pick block w-full" autocomplete="off" spellcheck="false" /><button type="button" id="dir-add-btn" class="px-1" aria-label="Attach folder" title="Attach this folder">＋</button></span></div>
+              <div id="pick-panel" class="absolute bottom-full right-0 z-10 mb-2 hidden w-[22rem] max-w-[calc(100vw-2rem)] overflow-hidden rounded-2xl border border-stone-200 bg-white text-xs text-stone-500 shadow-lg dark:border-stone-700 dark:bg-stone-900">
+                <!-- The selects hold the state (switching, new chats and the pill read them); the list view draws over them -->
+                <div class="hidden"><select name="harness"></select><select name="model"></select><span id="effort-row"><select name="effort"></select></span></div>
+                <div id="pick-list"></div>
+                <div class="pl-foot"><p id="ctx-line" class="hidden tabular-nums"></p><p id="harness-note" class="empty:hidden"></p></div>
               </div>
             </div>
             <button id="send" type="submit" class="send" aria-label="Send">↑</button>
@@ -115,7 +118,7 @@ const name = agentName();
 
   <script>
     import { $, esc, ago, toast, postJson, onChange, AGENT, type Caps } from '../scripts/ui';
-    import { effortOptions, modelLabel, modelOptions, pickModel, placePanel } from '../scripts/picker';
+    import { drawPickList, focusPick, effortOptions, effortWord, harnessMark, modelLabel, modelOptions, pickModel, placePanel } from '../scripts/picker';
     import { line, mountAttach, mountMic } from '../scripts/composer';
     import { fallbackFor } from '../lib/fallback';
     import { openPageViewer } from '../scripts/page-viewer';
@@ -184,6 +187,7 @@ const name = agentName();
       $('bulk-count').textContent = `${picked.size} selected`;
       $('bulk-archive').textContent = showArchived ? 'Restore' : 'Archive';
       ($('bulk-archive') as HTMLButtonElement).disabled = ($('bulk-delete') as HTMLButtonElement).disabled = !picked.size;
+      const defHarness = harnesses.find((x) => x.enabled)?.id; // a new chat's harness; rows only mark the ones that differ
       $('list').innerHTML = shownChats().map((c) => {
         const run = busy.replying.includes(c.id);
         const unread = !run && c.id !== current && seen[c.id] && c.updated > seen[c.id];
@@ -200,7 +204,7 @@ const name = agentName();
         const folder = where ? `<span class="block truncate text-xs text-stone-500" title="${esc(tip)}">${where}</span>` : '';
         const preview = c.preview ? `<span class="block truncate text-xs text-stone-500 md:hidden">${esc(c.preview)}</span>` : '';
         return `<a href="?id=${c.id}" data-chat="${c.id}" class="flex items-center gap-2 px-4 py-3 md:rounded-lg md:px-2 md:py-1.5 ${c.id === current && !selecting ? 'bg-stone-200 dark:bg-stone-800' : 'hover:bg-stone-100 dark:hover:bg-stone-900'} ${!run && !unread && c.id !== current ? 'md:text-stone-600 md:dark:text-stone-400' : ''}">
-          ${box}<span class="min-w-0 flex-1"><span class="flex items-baseline gap-2"><span class="min-w-0 flex-1 truncate text-sm ${unread ? 'font-semibold' : ''}">${esc(c.title)}</span><span class="shrink-0 text-xs text-stone-500 tabular-nums">${ago(c.updated)}</span></span>${preview}${folder}</span>
+          ${box}<span class="min-w-0 flex-1"><span class="flex items-baseline gap-2">${c.harness !== defHarness && harnessMark(c.harness) ? `<span class="shrink-0 self-center" title="${esc(label(c.harness))}">${harnessMark(c.harness)}</span>` : ''}<span class="min-w-0 flex-1 truncate text-sm ${unread ? 'font-semibold' : ''}">${esc(c.title)}</span><span class="shrink-0 text-xs text-stone-500 tabular-nums">${ago(c.updated)}</span></span>${preview}${folder}</span>
           ${dot}</a>`;
       }).join('') || `<p class="px-4 text-sm text-stone-500 md:px-2">${query ? 'No chats match.' : showArchived ? 'Nothing archived.' : 'No chats yet.'}</p>`;
     }
@@ -241,13 +245,14 @@ const name = agentName();
       const min = minimized.has(key);
       // Header actions are icons (title and aria-label carry the words), so the file name gets the row
       const ib = (attrs: string, title: string, icon: string, tag = 'button') => `<${tag} ${tag === 'button' ? 'type="button" ' : ''}${attrs} class="icon-act" title="${title}" aria-label="${title}">${icon}</${tag}>`;
-      return `<div class="mt-3 overflow-hidden rounded-2xl border border-stone-200 dark:border-stone-800">
+      // Capped at 3xl on desktop (it ran the whole column); the frame fades at the bottom so a cut line reads as "more below", not a bug
+      return `<div class="mt-3 overflow-hidden rounded-2xl border border-stone-200 md:max-w-3xl dark:border-stone-800">
         <div class="flex items-center gap-0.5 py-0.5 pl-3 pr-1 text-xs text-stone-500"><span class="mr-auto truncate">pages/${slug}.html</span>
           ${ib(`data-card="${key}"`, min ? 'Show' : 'Minimize', min ? ICON.show : ICON.hide)}
           ${min ? ib(`data-zoom="${slug}"`, 'Full screen', ICON.full) : ''}
           ${ib(`href="/pages/${slug}" target="_blank" rel="noopener"`, 'Open full', ICON.open, 'a')}</div>
-        ${min ? '' : `<iframe src="/pages/${slug}" sandbox="allow-scripts" loading="lazy" referrerpolicy="no-referrer" title="pages/${slug}.html" class="block h-[40vh] max-h-80 min-h-48 w-full border-0 border-t border-stone-200 dark:border-stone-800"></iframe>
-        <button type="button" data-zoom="${slug}" class="flex w-full items-center justify-center gap-1.5 border-t [&>svg]:size-3.5 border-stone-200 py-2 text-xs text-stone-500 hover:bg-stone-100 hover:text-stone-800 dark:border-stone-800 dark:hover:bg-stone-900 dark:hover:text-stone-200">${ICON.full}Tap to expand</button>`}</div>`;
+        ${min ? '' : `<iframe src="/pages/${slug}" sandbox="allow-scripts" loading="lazy" referrerpolicy="no-referrer" title="pages/${slug}.html" class="block h-[40vh] max-h-80 min-h-48 w-full border-0 border-t border-stone-200 [mask-image:linear-gradient(to_bottom,black_80%,transparent)] dark:border-stone-800"></iframe>
+        <button type="button" data-zoom="${slug}" class="flex w-full items-center justify-center gap-1.5 border-t [&>svg]:size-3.5 border-stone-200 py-2 text-xs text-stone-500 hover:bg-stone-100 hover:text-stone-800 dark:border-stone-800 dark:hover:bg-stone-900 dark:hover:text-stone-200">${ICON.full}<span><span class="pointer-fine:hidden">Tap</span><span class="pointer-coarse:hidden">Click</span> to expand</span></button>`}</div>`;
     }
 
     // Full screen: a second copy of the page in the shared viewer (scripts/page-viewer.ts).
@@ -377,13 +382,15 @@ const name = agentName();
       $('starters').classList.toggle('hidden', !!chat);
       if (!chat) {
         renderStarters();
-        $('title').textContent = 'New chat'; $('chat-menu').classList.add('hidden');
+        $('title').textContent = 'New chat'; $('chat-menu').classList.remove('hidden');
+        for (const b of ['side-chat', 'fresh-chat', 'rename-chat', 'archive-chat', 'delete-chat']) $(b).classList.add('hidden');
         $('sub').textContent = '';
         field('folder').disabled = false;
         $('thread').innerHTML = ''; $('meter').classList.add('hidden'); $('meter').classList.remove('flex');
         return;
       }
-      $('title').textContent = chat.title; $('chat-menu').classList.remove('hidden'); $('archive-chat').textContent = chat.archived ? 'Restore' : 'Archive';
+      $('title').textContent = chat.title; $('chat-menu').classList.remove('hidden');
+      for (const b of ['rename-chat', 'archive-chat', 'delete-chat']) $(b).classList.remove('hidden'); $('archive-chat').textContent = chat.archived ? 'Restore' : 'Archive';
       $('sub').textContent = $('sub-menu').textContent = `${chat.turns} message${chat.turns === 1 ? '' : 's'} · ${money(chat.costUsd)} total${chat.folder ? ` · 📁 ${chat.folder}` : ''}${chat.dirs?.length ? ` · ＋ ${chat.dirs.map((d) => d.split(/[\\/]/).filter(Boolean).pop()).join(', ')}` : ''}`;
       $('side-chat').classList.toggle('hidden', !harnesses.find((h) => h.id === chat.harness)?.caps.fork || !chat.turns || !!chat.sideOf);
       $('fresh-chat').classList.toggle('hidden', !chat.turns || !!messages.at(-1)?.restart);
@@ -435,7 +442,8 @@ const name = agentName();
       const pct = Math.min(1, ctx! / limit);
       const k = (n: number) => (n >= 1_000_000 ? `${+(n / 1_000_000).toFixed(1)}M` : `${Math.round(n / 1000)}K`);
       $('meter-text').textContent = `${k(ctx!)} / ${k(limit)}`;
-      // Phones keep the button row clear: the meter shows there only near the limit; otherwise it's a line in the picker panel.
+      // The button row stays clear: the meter shows there only from half full (phones: 70%); the picker's footer always has the line.
+      $('meter').classList.toggle('hidden', pct < 0.5); $('meter').classList.toggle('flex', pct >= 0.5);
       $('meter').classList.toggle('max-sm:hidden', pct < 0.7);
       $('ctx-line').textContent = `Context ${k(ctx!)} / ${k(limit)}`;
       const fill = $('meter-fill');
@@ -583,13 +591,20 @@ const name = agentName();
       const m = field('model').value;
       const effort = modelEffort[m] === null ? '' : field('effort').value;
       const folder = field('folder').value.trim().split(/[\\/]/).filter(Boolean).pop();
-      const cap = (w: string) => w === 'xhigh' ? 'Extra High' : w[0].toUpperCase() + w.slice(1);
-      const where = [folder && '📁 ' + folder, label(field('harness').value)].filter(Boolean).join(' · ');
-      $('pick-toggle').innerHTML = (where ? `<span class="max-sm:hidden">${esc(where)} · </span>` : '') + esc(modelLabel(m)) + (effort ? ` <span class="text-stone-400 dark:text-stone-500">${esc(cap(effort))}</span>` : '') + ' <svg viewBox="0 0 24 24" class="inline size-3.5 align-[-2px] opacity-60" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6" /></svg>';
+      // The harness is a small mark, not its name (the name is in the panel's tabs and the tooltip); an unknown one falls back to its name
+      const h = field('harness').value, mark = harnessMark(h);
+      $('pick-toggle').title = `${label(h)} · ${modelLabel(m)}${effort ? ' ' + effortWord(effort) : ''}: change harness, model, effort`;
+      $('pick-toggle').innerHTML = (folder ? `<span class="max-sm:hidden">📁 ${esc(folder)} · </span>` : '') + (mark ? mark + ' ' : `<span class="max-sm:hidden">${esc(label(h))} · </span>`) + esc(modelLabel(m)) + (effort ? ` <span class="text-stone-400 dark:text-stone-500">${esc(effortWord(effort))}</span>` : '') + ' <svg viewBox="0 0 24 24" class="inline size-3.5 align-[-2px] opacity-60" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6" /></svg>';
+      drawPick();
+    }
+    // Picking a harness or model keeps the panel open (so the effort is one more tap); picking an effort closes it
+    function drawPick() {
+      drawPickList($('pick-list'), { harness: field('harness'), model: field('model'), effort: field('effort') }, modelEffort[field('model').value], (k) => { if (k === 'effort') togglePanel(false); });
     }
     function togglePanel(open = $('pick-panel').classList.contains('hidden')) {
       $('pick-panel').classList.toggle('hidden', !open);
-      if (open) placePanel($('pick-toggle'), $('pick-panel'));
+      // The panel hangs right-aligned from the pill, which sits left of Send: on a phone, cap it so it can't run off the left edge
+      if (open) { drawPick(); $('pick-panel').style.maxWidth = `${$('pickers').getBoundingClientRect().right - 12}px`; placePanel($('pick-toggle'), $('pick-panel')); focusPick($('pick-list')); }
       $('pick-toggle').setAttribute('aria-expanded', String(open));
     }
     $('pick-toggle').addEventListener('click', () => togglePanel());
@@ -598,22 +613,26 @@ const name = agentName();
       $('menu-panel').classList.toggle('hidden', !open);
       $('menu-toggle').setAttribute('aria-expanded', String(open));
     }
-    $('menu-toggle').addEventListener('click', () => toggleMenu());
-    // Any pick inside the menu (or a click elsewhere) closes it
-    document.addEventListener('click', (e) => { const t = e.target as Element; if (!t.closest('#chat-menu') || t.closest('.menu-item')) toggleMenu(false); });
-    document.addEventListener('keydown', (e) => { if (e.key === 'Escape') { togglePanel(false); toggleMenu(false); } });
+    function toggleFolders(open = $('folders-panel').classList.contains('hidden')) { $('folders-panel').classList.toggle('hidden', !open); }
+    $('menu-toggle').addEventListener('click', () => { toggleFolders(false); toggleMenu(); });
+    $('folders-open').addEventListener('click', () => toggleFolders(true));
+    // Any pick inside the menu (or a click elsewhere) closes it; a click outside the header's menu area closes Folders too
+    document.addEventListener('click', (e) => { const t = e.target as Element; if (!t.closest('#chat-menu') || t.closest('.menu-item')) toggleMenu(false); if (!t.closest('#chat-menu')) toggleFolders(false); });
+    document.addEventListener('keydown', (e) => { if (e.key === 'Escape') { togglePanel(false); toggleMenu(false); toggleFolders(false); } });
     function syncNote() {
       const h = harnesses.find((x) => x.id === field('harness').value);
       $('harness-note').textContent = h?.note ?? '';
     }
-    form.addEventListener('change', (e) => {
+    const onPick = (e: Event) => {
       const n = (e.target as HTMLSelectElement).name;
       if (n === 'model') syncEffort();
       if (n === 'harness') { syncModels(); syncNote(); }
       syncPill();
       if (current && ['harness', 'model', 'effort'].includes(n)) switchNow();
       if ((current || pending) && n === 'folder') setFolderNow(field('folder').value);
-    });
+    };
+    form.addEventListener('change', onPick);
+    $('folders-panel').addEventListener('change', onPick); // its inputs belong to the form but sit outside it, so their events don't bubble there
 
     // A new chat is created on its first message (or its first attachment).
     let pending: string | null = null; // chat made by an attachment, before its first message

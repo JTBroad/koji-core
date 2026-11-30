@@ -46,6 +46,8 @@ const name = agentName();
         <div id="heartbeat"></div>
         <div id="cycle-dream"></div>
         <div id="cycle-improve"></div>
+        <div class="group-h pt-5!" title="Scripts the app runs on a plain clock, no model call. The list lives in state/timers.json."><span>Script timers</span></div>
+        <div id="timers"></div>
       </div>
     </div>
   </div>
@@ -156,7 +158,7 @@ const name = agentName();
     const limits = (c: any) => `${c.maxUsd == null ? 'no $ cap' : 'max ' + money(c.maxUsd)} · ${c.maxMinutes == null ? 'no time limit' : c.maxMinutes + ' min limit'}`;
     const span = (lo: number, hi: number) => (hi < 1 ? `${Math.round(lo * 60)}–${Math.round(hi * 60)} min` : `${lo}–${hi} h`);
     const jobDue = (j: any, iso: string) => (j.harnessProblem ? 'blocked' : dueWord(iso));
-    const dueWord = (iso: string) => (new Date(iso).getTime() <= Date.now() ? (state.paused ? 'due (paused)' : 'due now') : when(iso));
+    const dueWord = (iso: string) => (new Date(iso).getTime() <= Date.now() ? (state?.paused ? 'due (paused)' : 'due now') : when(iso));
 
     // What needs a look, worst first. Empty on a good day, and then nothing shows.
     type Trouble = { tone: 'bad' | 'warn'; title: string; meta: string; action: string };
@@ -459,6 +461,43 @@ const name = agentName();
       logLines = state.current?.log ?? [];
       render();
     }
+
+    // Script timers (state/timers.json): fetched on their own clock, since the Task Scheduler lookup is a process call.
+    async function loadTimers() {
+      const r = await fetch('/api/timers');
+      if (!r.ok) return;
+      const d = await r.json();
+      const ok = (x: any) => x.exit === 0;
+      const rows = d.timers.map((t: any) => {
+        const l = t.last;
+        const lastTxt = !l ? 'Not run yet' : !l.end ? `Started ${when(l.start)}` : `Ran ${when(l.start)} · ${ok(l) ? 'ok' : `exit ${l.exit ?? '?'}`}${l.line ? ' · ' + esc(l.line) : ''}`;
+        const fails = (t.runs as any[]).filter((x) => x.end && !ok(x)).length;
+        return `<div class="row-static">
+          <span class="row-icon ${l?.end && !ok(l) ? 'text-red-500 dark:text-red-400' : ''}">${t.running ? WORKING : l?.end && !ok(l) ? FAILED : WAIT}</span>
+          <span class="min-w-0 flex-1"><span class="flex items-baseline gap-2"><span class="min-w-0 flex-1 truncate">${esc(t.name)} <span class="text-xs text-stone-500">every ${t.everyMinutes} min</span></span>
+            <span class="shrink-0 text-xs tabular-nums text-stone-500">${t.running ? 'running' : !t.on ? 'off' : t.next ? dueWord(t.next) : ''}</span>
+            <button class="quiet-btn font-normal" type="button" data-timer-run="${esc(t.name)}" ${t.running ? 'disabled' : ''} title="Run this script now">Run</button>
+            <input type="checkbox" class="switch self-center" data-timer-toggle="${esc(t.name)}" ${t.on ? 'checked' : ''} aria-label="${esc(t.name)} on"></span>
+            <span class="row-meta truncate" title="${esc(t.command)}">${lastTxt}${t.runs.length ? ` · ${t.runs.length} runs logged${fails ? `, ${fails} failed` : ''}` : ''}</span></span>
+        </div>`;
+      });
+      for (const e of d.external) rows.push(`<div class="row-static">
+          <span class="row-icon">${STOPPED}</span>
+          <span class="min-w-0 flex-1"><span class="flex items-baseline gap-2"><span class="min-w-0 flex-1 truncate">${esc(e.name)} <span class="text-xs text-stone-500">Task Scheduler, read-only</span></span><span class="shrink-0 text-xs text-stone-500">${esc(e.status)}</span></span>
+            <span class="row-meta truncate">${e.lastRun ? `Last ${esc(e.lastRun)} · result ${esc(e.lastResult ?? '?')}` : ''}${e.nextRun ? ` · next ${esc(e.nextRun)}` : ''}</span></span>
+        </div>`);
+      $('timers').innerHTML = rows.join('') || '<p class="px-4 text-xs text-stone-500">No timers. Add one to <code>state/timers.json</code>.</p>';
+    }
+    $('timers').addEventListener('click', async (e) => {
+      const name = ((e.target as HTMLElement).closest('[data-timer-run]') as HTMLElement | null)?.dataset.timerRun;
+      if (name && (await postJson('/api/timers', { name, action: 'run' }))) { toast(`Started ${name}`); setTimeout(loadTimers, 1500); }
+    });
+    $('timers').addEventListener('change', async (e) => {
+      const t = e.target as HTMLInputElement, name = t.dataset.timerToggle;
+      if (name) { await postJson('/api/timers', { name, action: t.checked ? 'on' : 'off' }); loadTimers(); }
+    });
+    setInterval(loadTimers, 60_000);
+    loadTimers();
 
     $('toggle').onclick = () => post({ action: state.paused ? 'resume' : 'pause' });
     $('rebuild').onclick = () => post({ action: 'restart' }).then((ok) => ok && toast('Rebuilding. This page reconnects when the app is back.'));

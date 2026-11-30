@@ -9,6 +9,7 @@ import { listInbox } from './inbox';
 import { loadScanState } from './scan';
 import { buildReceipt } from './receipt';
 import { loadHeartbeat, isQuiet, scorecard } from './heartbeat';
+import { awakeState } from './awake';
 
 /** Everything the Status page shows, in one JSON snapshot. */
 export function statusSnapshot() {
@@ -29,6 +30,7 @@ export function statusSnapshot() {
     usage: loadUsage(),
     modelEffort: modelEffort(),
     current: engine.current ? { run: engine.current.run, log: engine.current.log.slice(-100) } : null,
+    awake: awakeState(), // keep-awake while working: held, releasing, or off
     running: engine.active.size, // chats can run side by side; "current" is the one the Now card shows
     cycles: { dream: cycle('dream'), improve: cycle('improve') },
     scan: {

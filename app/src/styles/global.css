@@ -128,6 +128,20 @@
 /* 13px on phones: a step under the 16px placeholder, so the model reads as a setting, not as text */
 .pick-pill { @apply px-2 py-1 text-[13px] text-stone-500 hover:text-stone-900 sm:text-xs dark:text-stone-400 dark:hover:text-stone-100; }
 .pick { @apply rounded-full border border-stone-200 bg-transparent px-2.5 py-1 text-base text-stone-600 sm:text-xs dark:border-stone-700 dark:text-stone-300; }
+/* The picker's list view (scripts/picker.ts drawPickList): harness tabs, model list, effort levels (chips on phones) */
+.pl-tabs { @apply flex gap-1 overflow-x-auto border-b border-stone-200 p-1.5 dark:border-stone-800; }
+.pl-tab { @apply shrink-0 rounded-lg px-2.5 py-1 outline-none focus-visible:ring-1 focus-visible:ring-stone-400 text-[13px] text-stone-500 hover:text-stone-900 disabled:opacity-40 dark:text-stone-400 dark:hover:text-stone-100; }
+.pl-tab.on { @apply bg-stone-100 text-stone-900 dark:bg-stone-800 dark:text-stone-100; }
+.pl-body { @apply grid grid-cols-1 sm:grid-cols-[1fr_9.5rem]; }
+.pl-models { @apply p-1.5; }
+.pl-efforts { @apply flex flex-wrap gap-1 border-t border-stone-200 p-1.5 sm:block sm:border-l sm:border-t-0 dark:border-stone-800; }
+.pl-head { @apply hidden px-2 pb-1 pt-1.5 text-xs text-stone-400 sm:block dark:text-stone-500; }
+.pl-item { @apply flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-left text-sm text-stone-600 outline-none hover:bg-stone-100 hover:text-stone-900 focus-visible:bg-stone-100 dark:focus-visible:bg-stone-800 disabled:opacity-40 pointer-coarse:py-2.5 dark:text-stone-300 dark:hover:bg-stone-800 dark:hover:text-stone-100; }
+.pl-item.on { @apply text-stone-900 dark:text-stone-50; }
+.pl-efforts .pl-item { @apply max-sm:w-auto max-sm:rounded-full max-sm:border max-sm:border-stone-200 max-sm:px-2.5 max-sm:text-[13px] max-sm:dark:border-stone-700 max-sm:[&>svg]:hidden; }
+.pl-efforts .pl-item.on { @apply max-sm:border-stone-400 max-sm:dark:border-stone-500; }
+.pl-def { @apply text-xs text-stone-400 max-sm:hidden dark:text-stone-500; }
+.pl-foot { @apply space-y-1 border-t border-stone-200 px-3 py-2 text-xs text-stone-500 empty:hidden dark:border-stone-800; }
 /* Status rows stacked at the end of the timeline sit close together (the thread spaces messages 1.25rem apart) */
 #thread > :is([data-srow], #live) + :is([data-srow], [data-qrow]) { margin-top: -0.75rem; }
 .rise { animation: rise 220ms ease-out; }

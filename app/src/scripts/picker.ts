@@ -53,11 +53,10 @@ export function mountPicker(root: HTMLElement, o: {
   root.classList.add('relative', 'min-w-0');
   root.innerHTML = `
     <button type="button" data-p="toggle" class="${o.up ? 'pick-pill' : 'pick'} max-w-full truncate" aria-expanded="false" title="Harness, model, effort"></button>
-    <div data-p="panel" class="absolute ${o.up ? 'bottom-full right-0 mb-2' : 'left-0 top-full mt-2'} z-20 hidden w-64 max-w-[calc(100vw-3rem)] space-y-2 rounded-2xl border border-stone-200 bg-white p-3 text-xs text-stone-500 shadow-lg dark:border-stone-700 dark:bg-stone-900">
-      <label class="block">Harness<select data-p="harness" class="pick mt-1 block w-full"></select></label>
-      <label class="block">Model<select data-p="model" class="pick mt-1 block w-full"></select></label>
-      <label data-p="effort-row" class="block">Effort<select data-p="effort" class="pick mt-1 block w-full"></select></label>
-      <button type="button" data-p="default" class="w-full pt-1 text-left underline">Use default (${esc(runnerText(o.def, o.harnesses, o.modelEffort))})</button>
+    <div data-p="panel" class="absolute ${o.up ? 'bottom-full right-0 mb-2' : 'left-0 top-full mt-2'} z-20 hidden w-[22rem] max-w-[calc(100vw-2rem)] overflow-hidden rounded-2xl border border-stone-200 bg-white text-xs text-stone-500 shadow-lg dark:border-stone-700 dark:bg-stone-900">
+      <div class="hidden"><select data-p="harness"></select><select data-p="model"></select><span data-p="effort-row"><select data-p="effort"></select></span></div>
+      <div data-p="list"></div>
+      <div class="pl-foot" data-p="foot"><button type="button" data-p="default" class="text-left underline">Use default (${esc(runnerText(o.def, o.harnesses, o.modelEffort))})</button></div>
     </div>`;
   const q = <T extends HTMLElement>(k: string) => root.querySelector<T>(`[data-p="${k}"]`)!;
   const [toggle, panel, h, m, e] = [q('toggle'), q('panel'), q<HTMLSelectElement>('harness'), q<HTMLSelectElement>('model'), q<HTMLSelectElement>('effort')];
@@ -80,17 +79,27 @@ export function mountPicker(root: HTMLElement, o: {
     toggle.title = `${o.value ? '' : 'Default · '}${runnerText(r, o.harnesses, o.modelEffort)}: harness, model, effort`;
     // The composer look is chat's model pill: "Sonnet 5.5 High ⌄", with "Default · harness" only on wider screens.
     if (o.up) {
-      const where = (o.value ? '' : 'Default · ') + (o.harnesses.find((x) => x.id === r.harness)?.label ?? r.harness);
       const effort = o.modelEffort[r.model] === null ? '' : r.effort;
-      toggle.innerHTML = `<span class="max-sm:hidden">${esc(where)} · </span>${esc(modelLabel(r.model))}`
-        + (effort ? ` <span class="text-stone-400 dark:text-stone-500">${esc(effort[0].toUpperCase() + effort.slice(1))}</span>` : '')
+      const mark = harnessMark(r.harness);
+      toggle.innerHTML = (o.value ? '' : '<span class="max-sm:hidden">Default · </span>') + (mark ? mark + ' ' : `${esc(o.harnesses.find((x) => x.id === r.harness)?.label ?? r.harness)} · `) + esc(modelLabel(r.model))
+        + (effort ? ` <span class="text-stone-400 dark:text-stone-500">${esc(effortWord(effort))}</span>` : '')
         + ' <svg viewBox="0 0 24 24" class="inline size-3.5 align-[-2px] opacity-60" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6" /></svg>';
     } else toggle.textContent = (o.value ? '' : 'Default · ') + runnerText(r, o.harnesses, o.modelEffort) + ' ▾';
-    q('default').classList.toggle('hidden', !o.value);
+    q('foot').classList.toggle('hidden', !o.value);
+    drawPickList(q('list'), { harness: h, model: m, effort: e }, o.modelEffort[m.value], (k) => { if (k === 'effort') open(false); });
   };
   models(); pill();
 
-  const open = (on = panel.classList.contains('hidden')) => { panel.classList.toggle('hidden', !on); if (on && o.up) placePanel(toggle, panel); toggle.setAttribute('aria-expanded', String(on)); };
+  const open = (on = panel.classList.contains('hidden')) => {
+    panel.classList.toggle('hidden', !on);
+    if (on) { // keep it on screen: it hangs right-aligned (up) or left-aligned from the pill
+      const r = root.getBoundingClientRect();
+      panel.style.maxWidth = `${o.up ? r.right - 12 : innerWidth - r.left - 12}px`;
+      if (o.up) placePanel(toggle, panel);
+      focusPick(q('list'));
+    }
+    toggle.setAttribute('aria-expanded', String(on));
+  };
   toggle.addEventListener('click', () => open());
   document.addEventListener('click', (ev) => { if (!root.contains(ev.target as Node)) open(false); });
   document.addEventListener('keydown', (ev) => { if (ev.key === 'Escape') open(false); });
@@ -104,3 +113,76 @@ export function mountPicker(root: HTMLElement, o: {
   });
   q('default').addEventListener('click', () => { open(false); o.onChange(null); });
 }
+
+/**
+ * A small mark per harness, so the pill can say "which one" without its name (t3code shows a logo there).
+ * Simple original glyphs, not the vendors' logos. Unknown ids get none.
+ */
+const MARKS: Record<string, string> = {
+  claude: '<g stroke="#d97757" stroke-width="2.2" stroke-linecap="round"><path d="M12 3v18M3 12h18M5.6 5.6l12.8 12.8M18.4 5.6 5.6 18.4" /></g>',
+  copilot: '<g fill="none" stroke="currentColor" stroke-width="1.75"><circle cx="7.5" cy="12" r="4" /><circle cx="16.5" cy="12" r="4" /><path d="M11.5 12h1" /></g>',
+  pi: '<path d="M5 7h14M9 7v11M15 7v8a3 3 0 0 0 3 3" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" />',
+  codex: '<path d="M12 3 20 7.5v9L12 21l-8-4.5v-9z M9 10l2.5 2L9 14M13 14.5h2.5" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round" stroke-linecap="round" />',
+  agy: '<path d="M4 18 12 5l8 13M8 13h8" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" />',
+};
+export const harnessMark = (id: string, cls = 'size-3.5') =>
+  MARKS[id] ? `<svg viewBox="0 0 24 24" class="inline shrink-0 align-[-2px] ${cls}" aria-hidden="true">${MARKS[id]}</svg>` : '';
+
+/** "xhigh" → "Extra High", "medium" → "Medium". */
+export const effortWord = (x: string) => x === 'xhigh' ? 'Extra High' : x ? x[0].toUpperCase() + x.slice(1) : '';
+
+const CHECK = '<svg viewBox="0 0 24 24" class="size-3.5 shrink-0" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12l5 5L19 7" /></svg>';
+
+/**
+ * The list view over three (hidden) selects, like t3code's picker: harness tabs on top, a model list with a check,
+ * effort levels beside it (a row of chips on phones). A pick sets its select and fires a bubbling 'change', so the
+ * page's own handlers keep doing the work. Redraw it after the selects change. `onPick` gets which list was used.
+ */
+export function drawPickList(host: HTMLElement, s: { harness: HTMLSelectElement; model: HTMLSelectElement; effort: HTMLSelectElement },
+  defEffort: string | null | undefined, onPick?: (kind: 'harness' | 'model' | 'effort') => void) {
+  const item = (kind: string, o: HTMLOptionElement, text: string, extra = '') => {
+    const on = o.value === s[kind as 'model'].value;
+    return `<button type="button" class="pl-item${on ? ' on' : ''}" data-k="${kind}" data-v="${esc(o.value)}" aria-pressed="${on}" ${o.disabled || s[kind as 'model'].disabled ? 'disabled' : ''}><span class="min-w-0 flex-1 truncate">${esc(text)}</span>${extra}${on ? CHECK : ''}</button>`;
+  };
+  const tabs = [...s.harness.options].map((o) => {
+    const on = o.value === s.harness.value;
+    return `<button type="button" class="pl-tab${on ? ' on' : ''}" data-k="harness" data-v="${esc(o.value)}" aria-pressed="${on}" ${o.disabled || s.harness.disabled ? 'disabled' : ''} title="${esc(o.text)}">${harnessMark(o.value)} ${esc(o.text.replace(/ \(not installed\)$/, ''))}</button>`;
+  }).join('');
+  const models = [...s.model.options].map((o) => item('model', o, o.text)).join('');
+  const efforts = [...s.effort.options].filter((o) => o.value);
+  host.innerHTML = `<div class="pl-tabs">${tabs}</div>
+    <div class="pl-body">
+      <div class="pl-models" aria-label="Model">${models || '<p class="px-2 py-1.5">No models</p>'}</div>
+      ${efforts.length ? `<div class="pl-efforts" aria-label="Effort"><p class="pl-head">Effort</p>${efforts.map((o) => item('effort', o, effortWord(o.value), o.value === defEffort ? '<span class="pl-def">Default</span>' : '')).join('')}</div>` : ''}
+    </div>`;
+  if (host.dataset.wired) return;
+  host.dataset.wired = '1';
+  host.addEventListener('click', (ev) => {
+    const b = (ev.target as Element).closest<HTMLButtonElement>('button[data-k]');
+    if (!b || b.disabled) return;
+    ev.stopPropagation(); // the redraw detaches b, and a page's "click outside closes it" check would then close the panel
+    const kind = b.dataset.k as 'harness' | 'model' | 'effort';
+    if (s[kind].value !== b.dataset.v) { s[kind].value = b.dataset.v!; s[kind].dispatchEvent(new Event('change', { bubbles: true })); }
+    if (ev.detail === 0) host.querySelector<HTMLElement>(`[data-k="${kind}"][data-v="${CSS.escape(b.dataset.v!)}"]`)?.focus(); // keyboard pick: keep focus on it after the redraw
+    onPick?.(kind);
+  });
+  // Keys: Up/Down move within a list, Right goes from models to efforts, Left back (on the tabs, Left/Right switch tabs)
+  host.addEventListener('keydown', (ev) => {
+    const b = (ev.target as Element).closest<HTMLButtonElement>('button[data-k]');
+    if (!b || !['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'].includes(ev.key)) return;
+    const k = b.dataset.k!;
+    const list = (kind: string) => [...host.querySelectorAll<HTMLButtonElement>(`button[data-k="${kind}"]:not(:disabled)`)];
+    const picked = (kind: string) => host.querySelector<HTMLElement>(`button[data-k="${kind}"].on`) ?? list(kind)[0];
+    let to: HTMLElement | undefined;
+    const step = (d: number) => { const l = list(k); to = l[(l.indexOf(b) + d + l.length) % l.length]; };
+    if (k === 'harness') { if (ev.key === 'ArrowLeft') step(-1); else if (ev.key === 'ArrowRight') step(1); else if (ev.key === 'ArrowDown') to = picked('model'); }
+    else if (ev.key === 'ArrowUp') { if (k === 'model' && list(k).indexOf(b) === 0) to = picked('harness'); else step(-1); }
+    else if (ev.key === 'ArrowDown') step(1);
+    else if (ev.key === 'ArrowRight' && k === 'model') to = picked('effort');
+    else if (ev.key === 'ArrowLeft' && k === 'effort') to = picked('model');
+    if (to) { ev.preventDefault(); to.focus(); }
+  });
+}
+
+/** Put focus on the chosen model, so the keys work as soon as the panel opens. */
+export const focusPick = (host: HTMLElement) => host.querySelector<HTMLElement>('button[data-k="model"].on, button[data-k="model"]')?.focus();

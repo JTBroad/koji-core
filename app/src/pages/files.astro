@@ -54,6 +54,7 @@ import Layout from '../layouts/Layout.astro';
     // The folder is in the URL hash, so back/forward and reloads work and the player keeps going.
     let here = '';
     let entries: Entry[] = [];
+    let missing: { label: string; dir: string }[] = []; // extra folders whose path wasn't found (shown at the top level only)
     let queue: Track[] = [];
     let at = -1;
     let labels: Record<string, string> = {}; // root folder name -> its label, e.g. clips -> "Video clips"
@@ -71,7 +72,9 @@ import Layout from '../layouts/Layout.astro';
       const res = await fetch(fileUrl(path));
       if (!res.ok) { showError(path ? `Can't open ${path}.` : "Can't list files."); if (path) location.hash = ''; return; }
       here = path;
-      entries = (await res.json()).entries;
+      const body = await res.json();
+      entries = body.entries;
+      missing = path ? [] : body.missing ?? [];
       if (!path) setLabels(entries);
       render();
     }
@@ -92,6 +95,7 @@ import Layout from '../layouts/Layout.astro';
           <span class="min-w-0 flex-1 truncate">${esc(e.label ?? e.name)}</span>
           <span class="shrink-0 text-xs text-stone-500">${meta}</span></button>`;
       }).join('') : `<p class="p-4 text-sm text-stone-500">Empty folder.</p>`;
+      $('list').innerHTML += missing.map((m) => `<p class="px-4 py-3 text-sm text-stone-500">⚠️ ${esc(m.label)}: folder not found (<code class="break-all">${esc(m.dir)}</code>). Fix the path in <code>state/file-roots.json</code>.</p>`).join('');
     }
 
     function play(tracks: Track[], i: number) {
