@@ -15,8 +15,8 @@ import { routerModels, learnModel, canonicalModel } from '../models';
 // and turns the harness's JSON output into: streamed text (delta), activity lines, and the final reply.
 // Which ones the user can pick is a setting (control.harnesses); Claude Code is on by default.
 
-export type HarnessId = 'claude' | 'copilot' | 'pi' | 'codex' | 'agy';
-export const HARNESS_IDS: HarnessId[] = ['claude', 'copilot', 'pi', 'codex', 'agy'];
+export type HarnessId = 'claude' | 'copilot' | 'pi' | 'codex' | 'agy' | 'grok';
+export const HARNESS_IDS: HarnessId[] = ['claude', 'copilot', 'pi', 'codex', 'agy', 'grok'];
 
 /** Fallback only, used until the live list below has been read once (v1.0.89). */
 const COPILOT_FALLBACK = [
@@ -199,6 +199,28 @@ function copilotSessionNano(id: string): number | null {
 const COPILOT_SHELL = ['git add', 'git commit', 'git log', 'git status', 'git diff', 'git rm', 'ls', 'date', 'grep'];
 /** Browser use is for chats only: a heartbeat or cycle has nobody watching the browser's approval prompts. */
 const browser = (r: RunSpec) => !!r.session && r.tools !== 'none';
+/** The skill folder of Copilot CLI's built-in browser-use plugin, in the newest installed package that has it, or null.
+ * The `browser-use` skill reads GitHub's own instructions from here (they're licensed with the CLI, so Koji doesn't copy them).
+ * Packages live in %LOCALAPPDATA%\copilot\pkg on Windows, else $XDG_STATE_HOME/.copilot/pkg or ~/.copilot/pkg. */
+export function copilotBrowserSkillDir(): string | null {
+  const root = process.platform === 'win32'
+    ? path.join(process.env.LOCALAPPDATA ?? path.join(os.homedir(), 'AppData', 'Local'), 'copilot', 'pkg')
+    : path.join(process.env.XDG_STATE_HOME || os.homedir(), '.copilot', 'pkg');
+  const ver = (v: string) => v.split(/[.-]/).map((n) => parseInt(n, 10) || 0);
+  const newer = (a: string, b: string) => { const x = ver(a), y = ver(b); for (let i = 0; i < 3; i++) if (x[i] !== y[i]) return (x[i] ?? 0) - (y[i] ?? 0); return 0; };
+  let best: { v: string; dir: string } | null = null;
+  try {
+    for (const plat of fs.readdirSync(root)) {
+      let vers: string[] = [];
+      try { vers = fs.readdirSync(path.join(root, plat)); } catch { continue; }
+      for (const v of vers) {
+        const dir = path.join(root, plat, v, 'plugins', 'browser-use', 'skills', 'browser-use');
+        if (fs.existsSync(path.join(dir, 'SKILL.md')) && (!best || newer(v, best.v) > 0)) best = { v, dir };
+      }
+    }
+  } catch { return null; }
+  return best?.dir ?? null;
+}
 const copilot: Adapter = {
   label: 'Copilot CLI',
   note: 'Copilot subscription. Cost is estimated from AI credits (1 credit = $0.01). Allowed: files, search, git add/commit/log, web lookups.',
@@ -221,6 +243,8 @@ const copilot: Adapter = {
         : ['--allow-tool=write', ...COPILOT_SHELL.map((c) => `--allow-tool=shell(${c})`), ...(r.tools === 'scan' ? ['--allow-all-urls'] : []),
           ...(browser(r) ? ['--allow-tool=browser-use'] : [])]), // without it, every browser call past list_browser is denied
       ...(r.addDirs ?? []).flatMap((d) => ['--add-dir', d]),
+      // Lets the chat read the plugin's own skill files (the browser-use skill points there).
+      ...((d) => (browser(r) && d ? ['--add-dir', d] : []))(copilotBrowserSkillDir()),
     ];
   },
   parse(raw, st) {
@@ -467,7 +491,111 @@ const agy: Adapter = {
   },
 };
 
-export const ADAPTERS: Record<HarnessId, Adapter> = { claude, copilot, pi, codex, agy };
+// Grok Build CLI (`grok`, xAI): `-p --output-format streaming-messages-json`, Claude Code's stream shape. Checked on
+// grok 1.0.97. Koji picks the session id (`-s <uuid>` on turn one, `-r <uuid>` after; a side chat forks with
+// `-r <main> --fork-session -s <new>`). `--trust` lets it load AGENTS.md and the project skills (without it, an
+// untrusted folder loads neither). `--no-memory`: Koji keeps its own memory.
+// Tools: grok imports `defaultMode` from ~/.claude/settings.json and it beats `--permission-mode` (seen with "auto"),
+// so a strict allowlist mode isn't reliable. Auto mode is asked for outright instead, the same on every machine:
+// the --allow rules run without asking (a chained command must match on every segment), --deny rules never run,
+// and grok's own safety check judges the rest. A denied call doesn't end the turn; the model is told and goes on.
+// tools 'none' removes every tool but reading (--tools is a hard filter, whatever the mode).
+// The Windows and macOS/Linux installers put grok in ~/.grok/bin, not always on PATH.
+const GROK_HOME_BIN = path.join(os.homedir(), '.grok', 'bin', process.platform === 'win32' ? 'grok.exe' : 'grok');
+const GROK_CMD = fs.existsSync(GROK_HOME_BIN) ? GROK_HOME_BIN : 'grok';
+const GROK_ALLOW = [
+  'Edit', 'Write',
+  ...['git add', 'git commit', 'git log', 'git status', 'git diff', 'git rm', 'git show', 'ls', 'date', 'grep', 'rg',
+    'node app/ask.mjs', 'node app/up.mjs', 'node app/new-chat.mjs'].map((c) => `Bash(${c}:*)`),
+];
+const GROK_DENY = ['git push', 'git reset --hard', 'git clean', 'rm -r', 'rm -fr', 'Remove-Item'].map((c) => `Bash(${c}:*)`);
+const GROK_FALLBACK: Record<string, string[]> = {
+  'grok-4.7': ['low', 'medium', 'high', 'xhigh'], 'grok-4.7-build-fast': ['low', 'medium', 'high', 'xhigh'],
+  'grok-4.6': ['low', 'medium', 'high', 'xhigh'], 'grok-4.5': ['low', 'medium', 'high'],
+};
+/** grok keeps its live model list in ~/.grok/models_cache.json (refreshed by grok itself): model id → effort ids. */
+function grokTable(): Record<string, string[]> {
+  const m = readJson<{ models?: Record<string, { info?: { hidden?: boolean; reasoning_efforts?: { id: string }[] } }> } | null>(path.join(os.homedir(), '.grok', 'models_cache.json'), null)?.models;
+  const live = Object.fromEntries(Object.entries(m ?? {}).filter(([, v]) => !v.info?.hidden).map(([k, v]) => [k, (v.info?.reasoning_efforts ?? []).map((e) => e.id)]));
+  return Object.keys(live).length ? live : GROK_FALLBACK;
+}
+const grokEffort = (model: string, effort: string | null): string | null => {
+  const has = grokTable()[model] ?? [];
+  if (!effort || !has.length) return null;
+  if (has.includes(effort)) return effort;
+  const want = AGY_EFFORTS.indexOf(effort);
+  return [...has].sort((a, b) => Math.abs(AGY_EFFORTS.indexOf(a) - want) - Math.abs(AGY_EFFORTS.indexOf(b) - want))[0];
+};
+
+const grok: Adapter = {
+  label: 'Grok',
+  note: 'Grok login (xAI). Cost is list price; on a Grok plan it isn\'t billed. Koji\'s allowlist runs freely, push and deletes are denied, and Grok\'s safety check judges the rest.',
+  caps: { dollarCap: false, allowlist: false, web: true, resume: true, images: false, limits: null, fork: true },
+  cmd: GROK_CMD,
+  get models() { return Object.keys(grokTable()); },
+  quietStderr: /sandbox could not be applied|^warning: /i,
+  command: (r) => {
+    const effort = grokEffort(r.model, r.effort);
+    const s = r.session;
+    return [
+      '--output-format', 'streaming-messages-json', '-m', r.model, '--trust', '--no-memory', '--no-auto-update',
+      ...(effort ? ['--effort', effort] : []),
+      ...(s ? ['--include-partial-messages'] : []),
+      ...(!s ? [] : !s.first ? ['-r', s.id] : s.forkFrom ? ['-r', s.forkFrom, '--fork-session', '-s', s.id] : ['-s', s.id]),
+      ...(r.tools === 'none' ? ['--tools', 'read_file,grep,list_dir', '--disable-web-search', '--no-subagents']
+        : ['--permission-mode', 'auto', ...GROK_ALLOW.flatMap((a) => ['--allow', a]), ...GROK_DENY.flatMap((d) => ['--deny', d]),
+          ...(r.tools === 'cycle' ? ['--disable-web-search'] : [])]),
+      ...(r.systemPrompt ? ['--rules', r.systemPrompt] : []),
+      // No --add-dir: grok 1.0.97 fails the whole run ("a session works only in its cwd"). Other folders still work by full path.
+      '-p', '--', r.prompt, // `--`: a prompt that starts with a dash or a grok command name stays the prompt
+    ];
+  },
+  parse(raw, st) {
+    const d = json(raw);
+    if (!d) return {};
+    if (d.type === 'system' && d.subtype === 'init') { st.paid = d.apiKeySource === 'user'; return {}; } // an API key bills dollars; a grok.com login doesn't
+    if (d.type === 'stream_event') {
+      const e = d.event;
+      if (e?.type === 'message_start') st.newMsg = true;
+      if (e?.type === 'content_block_delta' && e.delta?.type === 'text_delta' && st.chat) {
+        const delta = (st.newMsg && st.text?.trim() ? '\n\n' : '') + e.delta.text; // each message is its own paragraph
+        st.newMsg = false;
+        st.text = (st.text ?? '') + delta;
+        return { delta };
+      }
+      return {};
+    }
+    if (d.type === 'assistant') {
+      const u = d.message?.usage;
+      if (u) st.ctx = (u.input_tokens ?? 0) + (u.cache_read_input_tokens ?? 0) + (u.cache_creation_input_tokens ?? 0);
+      const content = d.message?.content ?? [];
+      const tools = content.filter((c: any) => c.type === 'tool_use' || c.type === 'server_tool_use').map((c: any) => {
+        const a = c.input ?? {};
+        const what = a.path ?? a.file_path ?? a.command ?? a.pattern ?? a.query ?? a.url ?? '';
+        return `→ ${c.name}${what ? ': ' + short(what) : ''}`;
+      });
+      if (tools.length) return { line: tools.join('  ') };
+      const text = content.filter((c: any) => c.type === 'text').map((c: any) => c.text).join('');
+      return !st.chat && text.trim() ? { line: short(text, 160) } : {};
+    }
+    if (d.type === 'user') {
+      const err = (d.message?.content ?? []).find((c: any) => c.type === 'tool_result' && c.is_error);
+      const msg = err && (typeof err.content === 'string' ? err.content : JSON.stringify(err.content));
+      const why = msg?.match(/not executed: ([^"\\]+)/)?.[1] ?? (msg && /denied|blocked/i.test(msg) ? msg : null);
+      return why ? { line: `denied: ${short(why, 160)}` } : {};
+    }
+    if (d.type === 'result') {
+      const cost = typeof d.total_cost_usd === 'number' && d.total_cost_usd > 0 ? d.total_cost_usd : null;
+      const text = String((st.chat ? st.text : d.result) || d.result || st.text || '').trim();
+      const errs = Array.isArray(d.errors) && d.errors.length ? `error: ${short(d.errors.join('; '), 200)}` : '';
+      const line = [cost != null && !st.paid ? `$${cost.toFixed(3)} list price (Grok plan)` : '', errs].filter(Boolean).join(' · ') || undefined;
+      return { line, done: { ok: d.subtype === 'success' && !d.is_error && !!text, costUsd: st.paid ? cost : null, text, sessionId: d.session_id, ...(st.ctx ? { ctx: st.ctx } : {}) } };
+    }
+    return {};
+  },
+};
+
+export const ADAPTERS: Record<HarnessId, Adapter> = { claude, copilot, pi, codex, agy, grok };
 
 /**
  * What to actually spawn. On Windows, npm installs CLIs as `.cmd` shims, and cmd.exe cuts arguments

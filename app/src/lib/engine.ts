@@ -426,7 +426,7 @@ ${handoff!.prompt}` : handoff!.prompt) : named(prompt), // prompts and digests s
     let buf = '';
     const child = crossSpawn(command, argv, {
       cwd,
-      env: { ...process.env, KOJI_JOB: job, ...(chat ? { KOJI_CHAT: chat.id } : {}) }, // KOJI_JOB: app/up.mjs knows it's inside a job (don't wait on our own restart). KOJI_CHAT: app/new-chat.mjs starts from this chat.
+      env: { ...process.env, KOJI_JOB: job, KOJI_MODEL: s.model ?? '', ...(chat ? { KOJI_CHAT: chat.id } : {}) }, // KOJI_JOB: app/up.mjs knows it's inside a job (don't wait on our own restart). KOJI_CHAT: app/new-chat.mjs starts from this chat. KOJI_MODEL + KOJI_JOB: app/ask.mjs logs who delegated.
       stdio: ['ignore', 'pipe', 'pipe'],
       windowsHide: true,
       detached: process.platform !== 'win32', // own process group, so Stop can end the whole tree

@@ -70,6 +70,7 @@ const args = [
 const started = new Date();
 function logRun(result, costUsd, summary) {
   const run = { id: started.toISOString().replace(/[:.]/g, '-') + '-ask', job: 'ask', trigger: 'manual', harness: 'claude', model, effort,
+    caller: { job: process.env.KOJI_JOB || 'unknown', model: process.env.KOJI_MODEL || 'unknown', ...(process.env.KOJI_CHAT ? { chat: process.env.KOJI_CHAT } : {}) }, // who delegated (set by the app; 'unknown' from a plain terminal)
     started: started.toISOString(), ended: new Date().toISOString(), result, costUsd, summary: `${o.pad ? o.pad + ': ' : ''}${task.split('\n')[0].slice(0, 80)}` + (summary ? ` · ${summary}` : '') };
   try { fs.mkdirSync(path.join(HOME, 'state'), { recursive: true }); fs.appendFileSync(path.join(HOME, 'state', 'runs.jsonl'), JSON.stringify(run) + '\n'); } catch { /* logging never blocks the answer */ }
 }

@@ -74,6 +74,7 @@ Rules:
 - Every page is linked from at least one note or from `_index.md`, so it can be found.
 - Pages with a form: paste `send-to-koji.html` (in this skill's folder) before `</body>` for a "Send to Koji" button, and add `<meta name="koji-item" content="<inbox-slug>">` so answers land on the right item. Shown inline in a chat card, that button fills the chat composer instead.
 - Quick polls or choices meant for chat: call `koji.send(text)` from a button (the app adds `koji` to every page). Inline it fills the composer; opened full it starts a new chat with the text as a draft. The reader always presses Send.
+- No browser storage in the app: `localStorage` throws in the page sandbox. Wrap it in try/catch, don't say entries are saved, and keep what matters with `koji.send` (show the text to copy too, for when the page is opened outside the app).
 - Media from `downloads/`: write `src="/api/files/downloads/..."` on `<video>`, `<audio>`, `<source>`, `<img>` (or `poster`). The app signs those links when it serves the page, so they play in the page sandbox. Built with JS instead, they won't load.
 - Don't use pages for facts Koji needs to recall. Put the key takeaway in a note that links to the page.
 

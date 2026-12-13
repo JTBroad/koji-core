@@ -18,6 +18,19 @@ const runs = fs.readFileSync(path.join(root, 'state', 'runs.jsonl'), 'utf8')
   .map((r) => ({ day: dayOf(new Date(r.started)), job: r.job, model: r.model, usd: r.costUsd }));
 
 const now = new Date();
+
+// Delegations (last 14 days): every app/ask.mjs run, grouped by who called it -> which model it went to.
+const since = now.getTime() - 14 * 86_400_000;
+const asks = fs.readFileSync(path.join(root, 'state', 'runs.jsonl'), 'utf8')
+  .split('\n').filter(Boolean).map((l) => { try { return JSON.parse(l); } catch { return null; } })
+  .filter((r) => r && r.job === 'ask' && r.started && new Date(r.started).getTime() >= since);
+const delegations = Object.values(asks.reduce((acc, r) => {
+  const from = r.caller ? `${r.caller.job} (${r.caller.model})` : 'not recorded';
+  const key = `${from}|${r.model}`;
+  const d = (acc[key] ??= { from, to: r.model, count: 0, fails: 0, usd: 0 });
+  d.count++; if (r.result !== 'success') d.fails++; if (typeof r.costUsd === 'number') d.usd += r.costUsd;
+  return acc;
+}, {})).sort((a, b) => b.count - a.count);
 const today = dayOf(now);
 const yesterday = dayOf(new Date(now.getTime() - 86_400_000));
 
@@ -89,6 +102,12 @@ ${bars(daily, Math.max(...daily.map((r) => r.usd), 0))}
 
 <h2>Last 8 weeks (weeks start Monday)</h2>
 ${bars(weekly, Math.max(...weekly.map((r) => r.usd), 0))}
+
+<h2>Delegations, last 14 days</h2>
+${delegations.length ? `<table><tr><th>Caller (its model)</th><th>To</th><th class="n">Runs</th><th class="n">Failed</th><th class="n">Spend</th></tr>
+${delegations.map((d) => `<tr><td>${esc(d.from)}</td><td>${esc(d.to)}</td><td class="n">${d.count}</td><td class="n">${d.fails}</td><td class="n">${money(d.usd)}</td></tr>`).join('\n')}
+</table>` : '<div class="note">No subagent (app/ask.mjs) runs in the last 14 days.</div>'}
+<p class="note">"not recorded" = runs from before 2026-11-30, when the caller started being logged.</p>
 
 <p class="note">Tokens aren't in the ledger yet, only dollars. Runs with an unknown cost are left out.</p>
 </body></html>

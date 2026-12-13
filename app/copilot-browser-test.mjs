@@ -41,3 +41,23 @@ test('an answer-only chat gets no browser', () => {
   assert.ok(a.includes('--disable-builtin-mcps'));
   assert.ok(!a.includes('--allow-tool=browser-use'));
 });
+
+test('a chat can read the newest installed plugin skill folder; background runs and missing plugins add nothing', () => {
+  const fake = fs.mkdtempSync(path.join(os.tmpdir(), 'copilot-pkg-'));
+  const pkg = process.platform === 'win32' ? path.join(fake, 'copilot', 'pkg') : path.join(fake, '.copilot', 'pkg');
+  const skill = (v) => path.join(pkg, 'plat', v, 'plugins', 'browser-use', 'skills', 'browser-use');
+  const saved = { LOCALAPPDATA: process.env.LOCALAPPDATA, XDG_STATE_HOME: process.env.XDG_STATE_HOME };
+  process.env.LOCALAPPDATA = fake; process.env.XDG_STATE_HOME = fake;
+  try {
+    const dirsOf = (a) => a.flatMap((x, i) => (x === '--add-dir' ? [a[i + 1]] : []));
+    assert.deepEqual(dirsOf(args({ session })), [], 'no plugin installed: no extra folder');
+    for (const v of ['1.0.9', '1.0.114', '1.0.20']) { fs.mkdirSync(skill(v), { recursive: true }); fs.writeFileSync(path.join(skill(v), 'SKILL.md'), 'x'); }
+    fs.mkdirSync(path.join(pkg, 'plat', '1.0.200'), { recursive: true }); // newer, but without the plugin
+    assert.deepEqual(dirsOf(args({ session })), [skill('1.0.114')]);
+    assert.deepEqual(dirsOf(args({})), [], 'background run');
+    assert.deepEqual(dirsOf(args({ session, tools: 'none' })), [], 'answer-only chat');
+  } finally {
+    for (const [k, v] of Object.entries(saved)) if (v === undefined) delete process.env[k]; else process.env[k] = v;
+    fs.rmSync(fake, { recursive: true, force: true });
+  }
+});

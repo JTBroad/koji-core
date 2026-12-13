@@ -48,7 +48,8 @@
   @media (max-width: 767px) { html:not(.no-nav) .pagehead h1:not(.on-phone) { display: none; } }
   /* The chat's bar: a short fade under it, so scrolled messages don't butt against its edge */
   #main > .subhead::after { content: ''; @apply pointer-events-none absolute inset-x-0 top-full h-3 bg-linear-to-b from-stone-50 to-transparent dark:from-stone-950; }
-  .back { @apply -my-1.5 -ml-3 flex size-11 shrink-0 items-center justify-center rounded-xl text-3xl leading-none text-stone-500 active:bg-stone-200 dark:active:bg-stone-800; }
+  /* pb-1.5: the ‹ glyph sits on the text baseline, ~3px below the label next to it (12-11 phone shot) */
+  .back { @apply -my-1.5 -ml-3 flex size-11 shrink-0 items-center justify-center rounded-xl pb-1.5 text-3xl leading-none text-stone-500 active:bg-stone-200 dark:active:bg-stone-800; }
   .label { @apply text-xs font-semibold uppercase tracking-wide text-stone-500; }
   /* text-base (16px): smaller text makes iOS zoom the page when a field is focused */
   .input { @apply w-full rounded-lg border border-stone-300 bg-transparent px-3 py-2 text-base dark:border-stone-700; }
@@ -138,7 +139,7 @@
 .pl-head { @apply hidden px-2 pb-1 pt-1.5 text-xs text-stone-400 sm:block dark:text-stone-500; }
 .pl-item { @apply flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-left text-sm text-stone-600 outline-none hover:bg-stone-100 hover:text-stone-900 focus-visible:bg-stone-100 dark:focus-visible:bg-stone-800 disabled:opacity-40 pointer-coarse:py-2.5 dark:text-stone-300 dark:hover:bg-stone-800 dark:hover:text-stone-100; }
 .pl-item.on { @apply text-stone-900 dark:text-stone-50; }
-.pl-efforts .pl-item { @apply max-sm:w-auto max-sm:rounded-full max-sm:border max-sm:border-stone-200 max-sm:px-2.5 max-sm:text-[13px] max-sm:dark:border-stone-700 max-sm:[&>svg]:hidden; }
+.pl-efforts .pl-item { @apply max-sm:w-auto max-sm:rounded-full max-sm:border max-sm:border-stone-200 max-sm:flex-auto max-sm:justify-center max-sm:whitespace-nowrap max-sm:px-2 max-sm:text-[13px] max-sm:dark:border-stone-700 max-sm:[&>svg]:hidden; }
 .pl-efforts .pl-item.on { @apply max-sm:border-stone-400 max-sm:dark:border-stone-500; }
 .pl-def { @apply text-xs text-stone-400 max-sm:hidden dark:text-stone-500; }
 .pl-foot { @apply space-y-1 border-t border-stone-200 px-3 py-2 text-xs text-stone-500 empty:hidden dark:border-stone-800; }

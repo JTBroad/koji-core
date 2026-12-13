@@ -124,6 +124,7 @@ const name = agentName();
     import { EFFORTS, modelLabel, modelOptions } from '../scripts/picker';
     import { SCAN, BEAT, DREAM, IMPROVE, CHEV, ALERT, OK, FAILED, WAIT, STOPPED, AWAY, GAUGE, SPEND, WORKING, WAITING } from '../scripts/status-icons';
     import { FOLDER } from '../scripts/memory-icons';
+    import { fetchTimers, timerRowsHtml, wireTimers } from '../scripts/timers';
     // Default effort per model (from the server, mirrors brain/router.md). null = model has no effort setting.
     let MODEL_EFFORT: Record<string, string | null> = {};
     type Harness = { id: string; label: string; enabled: boolean; available: boolean; why: string; note: string; caps: Caps; models: string[] };
@@ -347,13 +348,15 @@ const name = agentName();
 
     const WAITING_SHOWN = 2;
     let allWaiting = false;
+    // A leading [Word] in a title shows as a chip, like on the inbox page.
+    const tagChip = (t: string) => { const tag = t.match(/^\[(\w+)\]/)?.[1]; return tag ? `<span class="chip bg-stone-200 font-medium capitalize text-stone-600 dark:bg-stone-800 dark:text-stone-300">${esc(tag)}</span>` : ''; };
     function renderWaiting() {
       const { forUser, forKoji } = state.inbox;
       // The newest update without its date and author, else the first line of the details.
       const said = (i: any) => String((i.updates ?? []).at(-1)?.replace(/^\S+( \(\w+\))?:\s*/, '') ?? i.body ?? '').split('\n').find(Boolean)?.replace(/[*`]/g, '') ?? '';
       const rows = (forUser as any[]).slice(0, allWaiting ? undefined : WAITING_SHOWN).map((i) => `<a href="/inbox?i=${esc(i.slug)}" class="row">
           <span class="row-icon text-amber-500 [&>svg]:size-3.5">${WAITING}</span>
-          <span class="min-w-0 flex-1"><span class="flex items-baseline gap-2"><span class="min-w-0 flex-1 truncate">${esc(i.title)}</span><span class="shrink-0 text-xs tabular-nums text-stone-500">${ago(i.created)}</span></span>
+          <span class="min-w-0 flex-1"><span class="flex items-baseline gap-2"><span class="flex min-w-0 flex-1 items-center gap-1.5">${tagChip(i.title)}<span class="truncate">${esc(i.title.replace(/^\[\w+\]\s*/, ''))}</span></span><span class="shrink-0 text-xs tabular-nums text-stone-500">${ago(i.created)}</span></span>
             ${said(i) ? `<span class="row-meta truncate">${esc(said(i))}</span>` : ''}</span>
         </a>`).join('');
       const more = forUser.length > WAITING_SHOWN ? `<button type="button" class="row-foot" data-more-waiting>${allWaiting ? 'Show fewer' : `Show ${forUser.length - WAITING_SHOWN} more`}</button>` : '';
@@ -464,38 +467,10 @@ const name = agentName();
 
     // Script timers (state/timers.json): fetched on their own clock, since the Task Scheduler lookup is a process call.
     async function loadTimers() {
-      const r = await fetch('/api/timers');
-      if (!r.ok) return;
-      const d = await r.json();
-      const ok = (x: any) => x.exit === 0;
-      const rows = d.timers.map((t: any) => {
-        const l = t.last;
-        const lastTxt = !l ? 'Not run yet' : !l.end ? `Started ${when(l.start)}` : `Ran ${when(l.start)} · ${ok(l) ? 'ok' : `exit ${l.exit ?? '?'}`}${l.line ? ' · ' + esc(l.line) : ''}`;
-        const fails = (t.runs as any[]).filter((x) => x.end && !ok(x)).length;
-        return `<div class="row-static">
-          <span class="row-icon ${l?.end && !ok(l) ? 'text-red-500 dark:text-red-400' : ''}">${t.running ? WORKING : l?.end && !ok(l) ? FAILED : WAIT}</span>
-          <span class="min-w-0 flex-1"><span class="flex items-baseline gap-2"><span class="min-w-0 flex-1 truncate">${esc(t.name)} <span class="text-xs text-stone-500">every ${t.everyMinutes} min</span></span>
-            <span class="shrink-0 text-xs tabular-nums text-stone-500">${t.running ? 'running' : !t.on ? 'off' : t.next ? dueWord(t.next) : ''}</span>
-            <button class="quiet-btn font-normal" type="button" data-timer-run="${esc(t.name)}" ${t.running ? 'disabled' : ''} title="Run this script now">Run</button>
-            <input type="checkbox" class="switch self-center" data-timer-toggle="${esc(t.name)}" ${t.on ? 'checked' : ''} aria-label="${esc(t.name)} on"></span>
-            <span class="row-meta truncate" title="${esc(t.command)}">${lastTxt}${t.runs.length ? ` · ${t.runs.length} runs logged${fails ? `, ${fails} failed` : ''}` : ''}</span></span>
-        </div>`;
-      });
-      for (const e of d.external) rows.push(`<div class="row-static">
-          <span class="row-icon">${STOPPED}</span>
-          <span class="min-w-0 flex-1"><span class="flex items-baseline gap-2"><span class="min-w-0 flex-1 truncate">${esc(e.name)} <span class="text-xs text-stone-500">Task Scheduler, read-only</span></span><span class="shrink-0 text-xs text-stone-500">${esc(e.status)}</span></span>
-            <span class="row-meta truncate">${e.lastRun ? `Last ${esc(e.lastRun)} · result ${esc(e.lastResult ?? '?')}` : ''}${e.nextRun ? ` · next ${esc(e.nextRun)}` : ''}</span></span>
-        </div>`);
-      $('timers').innerHTML = rows.join('') || '<p class="px-4 text-xs text-stone-500">No timers. Add one to <code>state/timers.json</code>.</p>';
+      const d = await fetchTimers();
+      if (d) $('timers').innerHTML = timerRowsHtml(d, dueWord);
     }
-    $('timers').addEventListener('click', async (e) => {
-      const name = ((e.target as HTMLElement).closest('[data-timer-run]') as HTMLElement | null)?.dataset.timerRun;
-      if (name && (await postJson('/api/timers', { name, action: 'run' }))) { toast(`Started ${name}`); setTimeout(loadTimers, 1500); }
-    });
-    $('timers').addEventListener('change', async (e) => {
-      const t = e.target as HTMLInputElement, name = t.dataset.timerToggle;
-      if (name) { await postJson('/api/timers', { name, action: t.checked ? 'on' : 'off' }); loadTimers(); }
-    });
+    wireTimers($('timers'), loadTimers);
     setInterval(loadTimers, 60_000);
     loadTimers();
 

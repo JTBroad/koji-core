@@ -15,6 +15,7 @@ const bySlug = new Map(notes.map((n) => [n.slug, n]));
 const daily = bySlug.get('daily');
 const dailyCount = daily ? dailyDays(daily.body).reduce((k, d) => k + (d.date ? d.entries.length : 0), 0) : 0;
 // Header line: counts, and when the dream cycle last filed daily notes into memory (state/runs.jsonl).
+const count = (n: number, word: string) => `${n} ${word}${n === 1 ? '' : 's'}`;
 const dream = lastRunEnded('dream', true);
 const dreamAgo = dream ? (() => { const m = Math.round((Date.now() - dream.getTime()) / 60000); return m < 60 ? `${m}m ago` : m < 1440 ? `${Math.round(m / 60)}h ago` : `${Math.round(m / 1440)}d ago`; })() : '';
 
@@ -68,7 +69,7 @@ const recentRows = rows(recent.map((x) => ({ x, showSection: true })));
 <Layout title="Koji · Memory">
   <header class="pagehead">
     <h1>Memory</h1>
-    <p class="min-w-0 flex-1 truncate text-xs text-stone-500" title={`${name} keeps these, you read them`}>{notes.filter((n) => n.slug !== 'daily').length} notes · {pages.length} pages · {dreamAgo ? `dream cycle ${dreamAgo}` : 'no dream cycle yet'}</p>
+    <p class="min-w-0 flex-1 truncate text-xs text-stone-500" title={`${name} keeps these, you read them`}>{count(notes.filter((n) => n.slug !== 'daily').length, 'note')} · {count(pages.length, 'page')} · {dreamAgo ? `dream cycle ${dreamAgo}` : 'no dream cycle yet'}</p>
   </header>
 
   <!-- Search (the Inbox's box, with a line icon) and Index / Recent share one row -->

@@ -75,7 +75,7 @@ export function runTimer(t: Timer): boolean {
   if (running.has(t.name)) return false;
   const start = new Date().toISOString();
   let out = '';
-  const p = spawn(t.command, { cwd: KOJI_HOME, shell: true, windowsHide: true });
+  const p = spawn(t.command, { cwd: KOJI_HOME, shell: true, windowsHide: true, env: { ...process.env, KOJI_HOME, KOJI_TIMER: t.name } });
   if (!p.pid) {
     logRun(t.name, { start, end: start, exit: null, line: 'could not start' });
     return false;

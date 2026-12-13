@@ -43,7 +43,8 @@ model (Sonnet 5.5, high).
 | pi | `--model` or Ctrl+P to cycle models; `--thinking <level>` | `pi -p --model anthropic/claude-sonnet-5-5 --thinking high "…"` |
 | Copilot CLI | `/model`; `--effort <level>`. Model IDs use dots (`claude-sonnet-5.5`). Runs on the Copilot subscription (premium requests, not dollars). | `copilot -p "…" --model claude-sonnet-5.5 --effort high --allow-tool=write` |
 | Codex / t3code | runs OpenAI models; pick in its settings | `codex exec --json --sandbox workspace-write -c model_reasoning_effort=high "…"` (the app uses Codex's default model) |
-| Antigravity (`agy`) | `/model`; `--effort <level>`. Base model ids (`gemini-3.8-flash`); `agy models` lists them with an effort suffix, and a suffixed id plus `--effort` is an error. Google login, tokens not dollars. | `agy -p "…" --output-format stream-json --model gemini-3.8-flash --effort high --settings '{"permissions":{"allow":["command(regex:git (add|commit)( .*)?)"]}}'` |
+| Antigravity (`agy`) | `/model`; `--effort <level>`. Base model ids (`gemini-4-hydrogen`); `agy models` lists them with an effort suffix, and a suffixed id plus `--effort` is an error. Google login, tokens not dollars. | `agy -p "…" --output-format stream-json --model gemini-4-hydrogen --effort high --settings '{"permissions":{"allow":["command(regex:git (add|commit)( .*)?)"]}}'` |
+| Grok (`grok`) | `-m <model>`; `--effort <level>`. Lives in `~/.grok/bin` (not on PATH). Grok login: cost shown is list price, not billed. Needs `--trust` to load AGENTS.md; no `--add-dir`. | `grok -p --output-format streaming-messages-json -m grok-4.7 --effort high --trust --no-memory --permission-mode auto --allow 'Bash(git commit:*)' -- "…"` |
 
 **Delegating from a session:** `node app/ask.mjs --model haiku|sonnet|opus|fable [--effort E] [--max-usd 0.25] [--read] "task"`
 runs one fresh-context Claude turn and prints only the answer. Effort defaults to the table above, `--read` allows

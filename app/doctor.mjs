@@ -43,10 +43,11 @@ else {
 }
 
 // Harnesses: at least one is needed to do any work.
-const harnesses = [['claude', 'Claude Code'], ['copilot', 'Copilot CLI'], ['pi', 'pi'], ['codex', 'Codex'], ['agy', 'Antigravity'], ['gemini', 'Gemini CLI'], ['opencode', 'opencode']].filter(([c]) => has(c)
-  || (c === 'agy' && win && fs.existsSync(path.join(process.env.LOCALAPPDATA ?? '', 'agy', 'bin', 'agy.exe')))); // its Windows installer skips PATH
+const harnesses = [['claude', 'Claude Code'], ['copilot', 'Copilot CLI'], ['pi', 'pi'], ['codex', 'Codex'], ['agy', 'Antigravity'], ['grok', 'Grok'], ['gemini', 'Gemini CLI'], ['opencode', 'opencode']].filter(([c]) => has(c)
+  || (c === 'agy' && win && fs.existsSync(path.join(process.env.LOCALAPPDATA ?? '', 'agy', 'bin', 'agy.exe'))) // its Windows installer skips PATH
+  || (c === 'grok' && fs.existsSync(path.join(os.homedir(), '.grok', 'bin', win ? 'grok.exe' : 'grok')))); // installs to ~/.grok/bin
 if (harnesses.length) ok(`Harness: ${harnesses.map(([, n]) => n).join(', ')}`);
-else fail('No harness found (Claude Code, Copilot CLI, pi, Codex, Antigravity, Gemini CLI or opencode)', 'Install one and log in, e.g. npm install -g @anthropic-ai/claude-code, then run `claude` once.');
+else fail('No harness found (Claude Code, Copilot CLI, pi, Codex, Antigravity, Grok, Gemini CLI or opencode)', 'Install one and log in, e.g. npm install -g @anthropic-ai/claude-code, then run `claude` once.');
 
 // Reach: are the files every harness reads in place? Files only; no model call, no login.
 const at = (...p) => path.join(HOME, ...p);

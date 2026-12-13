@@ -4,6 +4,10 @@
 // scales it, so a phone can read a mockup at 200% without pinching and scroll around it. Built on first open.
 let box: HTMLElement | null = null;
 let zoom = 1;
+// A page's koji.send(text) closes the viewer and hands the text over: chat puts it in the composer (setViewerSend);
+// elsewhere (Memory) it opens chat with the text as a draft.
+let onSend: ((text: string) => void) | null = null;
+export const setViewerSend = (fn: (text: string) => void) => { onSend = fn; };
 const q = (id: string) => box!.querySelector<HTMLElement>(`[data-v="${id}"]`)!;
 const btn = 'rounded px-2 py-1 hover:bg-stone-200 dark:hover:bg-stone-800';
 
@@ -47,6 +51,14 @@ export function openPageViewer(slug: string) {
     q('reset').addEventListener('click', () => setZoom(1));
     q('close').addEventListener('click', closePageViewer);
     addEventListener('keydown', (e) => { if (e.key === 'Escape' && viewerOpen()) closePageViewer(); });
+    addEventListener('message', (e) => {
+      const f = box?.querySelector('iframe');
+      if (!f || e.source !== f.contentWindow || e.data?.koji !== 'send' || typeof e.data.text !== 'string') return;
+      const text = e.data.text.slice(0, 4000);
+      closePageViewer();
+      if (onSend) onSend(text);
+      else location.href = '/chat#draft=' + encodeURIComponent(text);
+    });
   }
   q('title').textContent = `pages/${slug}.html`;
   q('tab').setAttribute('href', `/pages/${slug}`);

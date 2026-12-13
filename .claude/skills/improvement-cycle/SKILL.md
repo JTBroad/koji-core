@@ -63,7 +63,9 @@ Four parts, 25 points each:
 - **Evals:** the latest `evals/run.sh` score, scaled to 25. If none is from the last 14 days, run it.
 
 Write the lowest part as the week's **focus**, plus one line on what the score misses
-(see `memory/important-things-resist-measurement.md`). Cycles that week aim at the focus first.
+(see `memory/important-things-resist-measurement.md`). That line starts with the week's failed background
+runs: count `error` and `timeout` results in `state/runs.jsonl`. If they jumped, find out why. Silent failures
+were the worst event of two weeks the score called fine. Cycles that week aim at the focus first.
 
 ## Guardrails
 - **Identity changes** (`brain/soul.md`, `brain/user.md`) are **always** Suggest mode,

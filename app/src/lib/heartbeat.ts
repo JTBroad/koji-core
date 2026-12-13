@@ -133,6 +133,12 @@ export function buildDigest(): string {
     const n = nextTask(p.name, all);
     return n ? [`${p.name} → ${n.title.slice(0, 70)}${n.for === 'user' ? ' (waiting on user)' : ''}`] : [];
   });
+  // A beat's summary is frozen when it ends, so "part 4 held" still reads as open work after a later beat finished the
+  // item (the gate restarted one that way on 2026-12-09). Say so when the item is done or gone.
+  const over = (b: { items?: string[] }) => {
+    const slug = b.items?.[0];
+    return slug && !all.some((x) => x.slug === slug && x.status !== 'done') ? ' [item finished since, nothing left to do]' : '';
+  };
   const last = (job: string) => { const r = readRuns().filter((x) => x.job === job && x.result === 'success').pop(); return r?.ended ? ago(new Date(r.ended).getTime()) : 'never'; };
   const st = loadHeartbeat();
   // Routine checks (memory/routine-checks.md) only run inside a beat, so the gate must see when one is due. A check's
@@ -161,7 +167,7 @@ export function buildDigest(): string {
     `Items filed by heartbeat today: ${nudgesToday}.`,
     `daily.md open captures: ${daily.length}${daily.length ? ' (' + daily.slice(-3).join('; ') + ')' : ''}.`,
     `Routine checks due: ${due.length ? due.join('; ') : 'none'}.`,
-    `Recent beats: ${beats.length ? beats.map((b) => `${b.ended ? ago(new Date(b.ended).getTime()) : '?'}: ${(b.summary ?? '').slice(0, 80)}`).join(' | ') : 'none yet'}.`,
+    `Recent beats: ${beats.length ? beats.map((b) => `${b.ended ? ago(new Date(b.ended).getTime()) : '?'}: ${(b.summary ?? '').slice(0, 80)}${over(b)}`).join(' | ') : 'none yet'}.`,
     `Last dream cycle: ${last('dream')}. Last improvement cycle: ${last('improve')}.`,
     `Your note to self from last time: ${st.reason || 'none'}.`,
   ].join('\n');

@@ -41,6 +41,14 @@ import Layout from '../layouts/Layout.astro';
       </div>
 
       <div id="list" class="-mx-4 md:mx-0"></div>
+      <!-- Script timers, folded: one quiet line unless a run failed. The full view is on the Status page. -->
+      <details id="timers-strip" class="group -mx-4 mt-4 hidden border-t border-stone-200 md:mx-0 dark:border-stone-800">
+        <summary class="flex cursor-pointer list-none items-center gap-2 px-4 py-2.5 text-xs text-stone-500 pointer-coarse:min-h-12 md:px-3" title="Scripts the app runs on a plain clock, no model call. The list lives in state/timers.json.">
+          <span class="font-medium">Timers</span><span id="timers-sum" class="min-w-0 flex-1 truncate"></span><span class="inline-block opacity-60 transition-transform group-open:rotate-180">⌄</span>
+        </summary>
+        <div id="timers-rows"></div>
+        <p class="px-4 py-2 text-xs text-stone-500 md:px-3">Free checks with no model. <a class="underline" href="/">Status</a> has the same list.</p>
+      </details>
       <p class="mt-3 hidden text-xs text-stone-500 md:block">Keys: <kbd>/</kbd> search · <kbd>j</kbd>/<kbd>k</kbd> move · <kbd>Enter</kbd> open · <kbd>x</kbd> done · <kbd>s</kbd> snooze · <kbd>c</kbd> new · <kbd>Esc</kbd> back</p>
     </section>
 
@@ -54,6 +62,7 @@ import Layout from '../layouts/Layout.astro';
     import { mountPicker, runnerText, type Harness, type Runner } from '../scripts/picker';
     import { ATTACH_ICON, line, mountAttach, mountMic } from '../scripts/composer';
     import { REPEAT_WORD, CLOCK, whenText, whenPop, applyWhen, presets, SNOOZE } from '../scripts/when';
+    import { fetchTimers, timerRowsHtml, timersSummary, wireTimers } from '../scripts/timers';
 
     type Status = 'open' | 'later' | 'done';
     type Update = { date: string; who: string; name: string; html: string };
@@ -132,6 +141,7 @@ import Layout from '../layouts/Layout.astro';
       if (p?.next === i.slug && i.status === 'open') out.push('<span>next</span>');
       const at = i.extra?.remind;
       if (at && i.status === 'open') out.push(`<span class="inline-flex items-center gap-1 align-[-2px]" title="${i.for === 'koji' ? 'Runs' : 'Reminds you'} at ${esc(at.replace('T', ' '))}">${small(CLOCK)}${esc(whenText(at))}</span>`);
+      if (i.extra?.timer) out.push(`<span title="Filed by the script timer ${esc(i.extra.timer)} (state/timers.json)">from timer: ${esc(i.extra.timer)}</span>`);
       if (i.repeat) out.push(i.repeatProblem ? `<span class="text-red-600 dark:text-red-400" title="${esc(i.repeatProblem)}">bad repeat</span>` : `<span>${esc(REPEAT_WORD[i.repeat] ?? i.repeat)}</span>`);
       if (i.status === 'open' && i.blockedBy.length) out.push(`<span>waits on ${i.blockedBy.length}</span>`);
       // While searching, the text that matched; otherwise the newest update (or the details)
@@ -629,6 +639,20 @@ import Layout from '../layouts/Layout.astro';
     };
 
     $('search').addEventListener('input', (e) => { query = (e.target as HTMLInputElement).value.trim(); cursor = 0; renderList(); });
+
+    // Script timers under the list: folded to one line, red only when a run failed or a timer stopped running.
+    async function loadTimers() {
+      const d = await fetchTimers();
+      if (!d) return;
+      const sum = timersSummary(d);
+      $('timers-strip').classList.toggle('hidden', !d.timers.length && !d.external.length);
+      $('timers-sum').textContent = sum.text;
+      $('timers-sum').className = `min-w-0 flex-1 truncate ${sum.bad ? 'text-red-600 dark:text-red-400' : ''}`;
+      $('timers-rows').innerHTML = timerRowsHtml(d);
+    }
+    wireTimers($('timers-rows'), loadTimers);
+    setInterval(loadTimers, 60_000);
+    loadTimers();
 
     onChange(() => load());
     load();

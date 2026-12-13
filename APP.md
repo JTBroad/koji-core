@@ -210,8 +210,10 @@ node up.mjs          # builds, starts in the background, http://127.0.0.1:4321 (
 - **Browser use (Copilot CLI chats only).** Copilot CLI ships a built-in `browser-use` plugin that drives Chrome or Edge through the
   GitHub Copilot browser extension. Chat runs keep its MCP server and allow its tools (`--allow-tool=browser-use`); they turn off only
   `github-mcp-server` and `githubiq`. Background runs (heartbeat, cycles, scans) and answer-only runs still pass
-  `--disable-builtin-mcps`, since nobody is watching the browser's approval prompts. The `browser-use` skill holds the instructions
-  (a copy of the plugin's, which doesn't load in `-p` runs). Not available on Claude Code, pi or Codex. Turn it off with
+  `--disable-builtin-mcps`, since nobody is watching the browser's approval prompts. The plugin's own skill doesn't load in `-p` runs,
+  so the `browser-use` skill points the chat at it, and chat runs add the plugin's skill folder with `--add-dir` (newest installed
+  package that has it, `copilotBrowserSkillDir()`). GitHub's files aren't copied here: they're licensed with the CLI, which allows no
+  modified or standalone copies (2026-12-13). Not available on Claude Code, pi or Codex. Turn it off with
   `copilot plugin disable browser-use`. Tested 2026-11-18 on Copilot CLI 1.0.114, Windows.
 - **Copilot CLI models, cost and limits.** The model picker lists what Copilot offers this account: the app asks `copilot --acp`
   (`session/new`) and caches the answer in `state/copilot-models.json` (re-read at app start and every 6 hours). Cost is estimated
