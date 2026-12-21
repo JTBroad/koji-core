@@ -3,6 +3,7 @@ node_modules/
 dist/
 dist-next/
 dist-old/
+dist-test/
 .astro/
 
 # secrets
@@ -36,7 +37,6 @@ state/
 logs/
 archive/
 evals/out/
-evals/out/
 
 # optional: projects nested under Koji (see projects/_index.md)
 desk/
@@ -44,3 +44,7 @@ desk/
 # workpads: shared scratch files for a parent agent and its subagents (distill, then delete)
 work/
 .wrangler/
+
+# Python bytecode caches (project scripts)
+__pycache__/
+*.pyc

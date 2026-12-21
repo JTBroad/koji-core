@@ -72,6 +72,8 @@ export interface Control {
   archiveWarnMB: number; // past this, the app files an inbox item with options for the chat archive
   maxChats: number; // chats that may reply at the same time (cycles still run alone)
   keepAwake?: boolean; // hold off sleep while a job runs (lib/awake.ts). Default true
+  openUrlsInChat?: boolean; // set BROWSER for chat runs so links open as chat notes (app/open-url.mjs). Default true
+  alongside?: boolean; // Run alongside button + trigger words: queued messages can run side by side with the current reply. Default true
   usageCeilingPct?: number; // background work waits past this share of a plan window (5 h); the week stays on pace. Default 90
   usageBoost?: { pct: number; until: string; skipWeek?: boolean }; // a one-off 5 h line until `until` (ISO); skipWeek also ignores the week pace until then
   harnesses: Record<HarnessId, boolean>; // which harnesses show up as options (chat and every job)

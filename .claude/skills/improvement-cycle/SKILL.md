@@ -44,7 +44,7 @@ should end with a small change or nothing. Read
      heartbeats (Sonnet, cheaper) do the work. At most **15** open `from: improve` items at once. The cap
      only stops new Queue items: with 15 open, you can still Refine.
    - **Suggest:** a large blast radius (see `AGENTS.md`), or it needs the user's taste. Add **one**
-     `inbox` item `for: user` with a clear proposal. Never do these first.
+     `inbox` item `for: user` with a clear proposal. Never do these first. Before filing a `for: user` item or setting `remind:`, read `brain/reach-out.md` (if it exists) and follow its Raise / Skip / How.
 
 3. **Keep changes reviewable.** One concern per commit, with a message stating *why*:
    `improve: <what> because <evidence>`. Note anything notable in the `GOALS.md` log.

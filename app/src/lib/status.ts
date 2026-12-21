@@ -32,6 +32,7 @@ export function statusSnapshot() {
     current: engine.current ? { run: engine.current.run, log: engine.current.log.slice(-100) } : null,
     awake: awakeState(), // keep-awake while working: held, releasing, or off
     running: engine.active.size, // chats can run side by side; "current" is the one the Now card shows
+    leftovers: engine.leftoverJobs,
     cycles: { dream: cycle('dream'), improve: cycle('improve') },
     scan: {
       ...control.scan,

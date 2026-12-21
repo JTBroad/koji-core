@@ -71,12 +71,15 @@ export const POST: APIRoute = async ({ request }) => {
       // A chat's Stop ends only that chat's reply; anything else stops every running job.
       if (body.chatId) {
         const id = engine.runForChat(String(body.chatId));
+        if (id && body.sendNow) engine.sendNext = String(body.chatId); // Send now: its queued message gets the freed slot
         return json({ ok: !!id && engine.stop('stopped', id) });
       }
       if (body.runId) return json({ ok: engine.stop('stopped', String(body.runId)) }); // Stop on an inbox item: just its run
 
       return json({ ok: engine.stop('stopped') });
     }
+    case 'stop-leftover':
+      return json({ ok: engine.stopLeftover(String(body.id ?? '')) });
     case 'restart': {
       // The supervisor (app/start.mjs) picks this up, builds, and swaps in the new build after the current job.
       if (process.ppid !== readJson<{ supervisorPid?: number }>(path.join(STATE_DIR, 'app.json'), {}).supervisorPid) {

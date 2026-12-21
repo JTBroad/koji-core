@@ -51,7 +51,7 @@ That note is this instance's own list (a weekly watch on a repo, a feed to skim)
   (path) as a `(koji)` update on the item. Mark it `done` when its "done" is met.
 - **Big work:** write a short plan (3–6 steps) on the item first, then do step 1. Later beats continue it.
 - **Needs the user** (taste, approval, money, credentials, anything risky or outside this repo):
-  ask one clear question on the item, with a suggested answer, and set `for: user`.
+  ask one clear question on the item, with a suggested answer, and set `for: user`. Before filing a `for: user` item or setting `remind:`, read `brain/reach-out.md` (if it exists) and follow its Raise / Skip / How.
 - **Once it's asked, leave it.** An item waiting on the user gets no more beats (no re-checks, repeat dry runs, or
   new summaries of the same ask) unless they replied or something it depends on changed. Move to the next item
   that can really move. Why: `memory/beat-productivity.md`.

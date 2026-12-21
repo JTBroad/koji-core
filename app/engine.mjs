@@ -1,7 +1,7 @@
 // What counts as "the engine" (shared by every copy) and what is "seed" (copied once, then the copy's own).
 // One place for both lists, used by new-instance.mjs now and by sync-engine later.
 //   engine: the app, skills, docs, LICENSE (MIT), setup scripts, brain/router.md (model picks go stale fast), evals/run.sh + prompts.md. Synced to copies.
-//   seed:   brain/soul.md, voice.md. Copied at creation, then they belong to the copy.
+//   seed:   brain/soul.md, voice.md, reach-out.md. Copied at creation, then they belong to the copy.
 //           A copy never gets this instance's own soul or voice: it gets the scrubbed ones in app/seed/ (see SEED_FROM).
 // Everything else (memory, inbox, pages, projects, GOALS.md, brain/user.md) is the copy's own and never listed here.
 // Files are read from a git ref (HEAD by default), so a version is exactly one commit, not whatever is half-edited.
@@ -11,7 +11,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 export const ENGINE =[/^\.claude\/skills\//, /^app\//, /^(AGENTS|CLAUDE|APP|README)\.md$/, /^\.git(ignore|attributes)$/, /^LICENSE$/, /^setup\.(sh|ps1)$/, /^brain\/router\.md$/, /^evals\/(run\.sh|prompts\.md)$/];
-export const SEED = [/^brain\/(soul|voice)\.md$/];
+export const SEED = [/^brain\/(soul|voice|reach-out)\.md$/];
 // Hold-outs: files under an engine folder that are an instance's own and never ship, in any bundle or sync.
 // The list is library/hold-out.txt, a file only the main repo has (library/ is not engine), so the list never ships either.
 // One path per line; a line ending in / holds out a whole folder; # starts a comment. No file means nothing is held out.
@@ -24,7 +24,7 @@ const OWN_HOLD = (() => {
 
 export const isEngine = (f) => ENGINE.some((r) => r.test(f)) && !held(OWN_HOLD, f);
 /** Seed files whose text comes from another path in the source repo (scrubbed of personal details). Others are read in place. */
-export const SEED_FROM = { 'brain/soul.md': 'app/seed/soul.md', 'brain/voice.md': 'app/seed/voice.md' };
+export const SEED_FROM = { 'brain/soul.md': 'app/seed/soul.md', 'brain/voice.md': 'app/seed/voice.md', 'brain/reach-out.md': 'app/seed/reach-out.md' };
 
 export const isSeed = (f) => SEED.some((r) => r.test(f));
 

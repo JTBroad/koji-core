@@ -21,6 +21,24 @@ The user points at a video or audio file and wants the words. Skip everything be
 3. Delete the wav. Check the last timestamp is near the recording's end, then reply with the exact path. Say that there
    are no speaker labels and that names and jargon can be misheard.
 
+## Big batches (many videos, or over an hour of audio)
+In the app, a chat reply stops at 30 minutes. Local whisper runs about 5 min per 20 min of audio, so a batch outlives it.
+Don't sit in a loop waiting for it: the chat will time out. Instead:
+1. Write a script that skips finished `txt/` files, start it detached, and log to `work/<job>/`.
+2. File a `for: koji` inbox item with the resume command and what "done" looks like (all `txt/` files present, log quiet).
+3. End the reply with what's running and where the results will land. Heartbeats finish the rest.
+
+## Live streams still running
+The user may want a summary of a stream that hasn't ended. Keep it going as one `for: koji` inbox item
+with `chat: <id>` and the chat's own model and effort, and post each update line back into that item's thread.
+- Grab audio with `yt-dlp --live-from-start -f "bestaudio[ext=m4a]" --concurrent-fragments 2`. Eight parallel fragments gave HTTP 401s.
+  Stop at the live edge, `cat` the `.part-FragN` files in numeric order, convert to 16 kHz mono wav, transcribe with a time offset.
+- Transcribe as a harness background job: a detached whisper dies when the chat session restarts.
+  If it dies anyway, resume from the last stamp in the txt: `<venv-python> -I <this-skill>/transcribe-resume.py audio.wav txt/<id>.txt <seconds>`. Unattended heartbeats can't start detached jobs (denied); a chat's background job can.
+- Don't wait in the chat for the stream to end. A watcher loop or Monitor holds the chat open, and the app cuts it at 30 minutes:
+  chats have timed out that way. Post the update, set the item's `remind:` to about when the stream should end, and stop.
+- A chat-owned item can also be picked up by an inbox scan. Before grabbing audio, check `txt/` for the newest stamp so two runs don't redo the same part.
+
 ## Lens
 Decide the lens first; it shapes what the beat maps look for.
 - **Video style**: arc, hook, pacing, visuals, humor, sponsor placement, ending. Feeds the `video-style` skill.
@@ -67,4 +85,7 @@ Work in `downloads/youtube-study/<name>/` (any gitignored folder outside this re
 - Write temp files in the working folder, not `/tmp`: Git Bash and Windows Python see different `/tmp`s.
 - faster-whisper's own audio decode (PyAV) fails with `metadata_errors`; `transcribe.py` reads the wav with numpy to avoid it.
 - Whisper runs on CPU by default, which works everywhere. On a Mac or NVIDIA box, `device="auto"` is faster. `memory/this-machine.md` (if it exists) says which this computer is.
+- Caption pulls hit HTTP 429 after about 9 quick calls. Sleep 20 s between videos. `"en.*"` also asks for every
+  auto-translated English track, and some of those 429 even on one video, sometimes leaving no file. If that happens, wait ~45 s and
+  retry with `--sub-langs "en-orig"` (the original auto-captions) or `"en"`.
 - `yt-dlp` sometimes skips a video's captions or a 480p mp4. Retry once with `-f "bv*[height<=480]"` (any container), then drop it.

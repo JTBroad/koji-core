@@ -32,7 +32,7 @@ What and why, in a few lines. Link notes or pages if useful.
 - 2026-10-02 (koji): created from Migration Phase 6.
 ```
 
-- **Reminders** add `remind: 2026-10-06T18:00` (local time) to a `for: user` item. The app sends a push to the phone when that time passes, once per value. Say what the reminder is in the title and first lines of the body, since that is the notification text.
+- **Reminders** add `remind: 2026-10-06T18:00` (local time) to a `for: user` item. The app sends a push to the phone when that time passes, once per value. Say what the reminder is in the title and first lines of the body, since that is the notification text. Koji-filed reminders (`from:` a cycle or `chat`) wait out quiet hours and count toward the daily cap in `brain/reach-out.md`. The user's own reminders always fire on time.
 - **Scheduled tasks** put `remind:` on a `for: koji` item instead: at that time the app starts a run on it (like Run now), once per value. Before then the heartbeat and scans leave it alone (the digest shows it parked as "scheduled"). With `repeat: hour | day | week | month` (not `min`), the item stays open and the app moves `remind:` forward each time it starts, so on a repeating task add an update with the result and leave it open. The item page sets both (Runs at / Remind me).
 - **Repeats** add `repeat: min | hour | day | week | month` next to `remind:`. Without `repeat:`, a
   `remind:` fires once (the one-time option). With it, marking the item done creates the next item: same

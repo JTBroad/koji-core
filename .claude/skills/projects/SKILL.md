@@ -22,6 +22,13 @@ path: C:/code/my-app       # or desk/<name>
 Goal in a sentence or two.
 ```
 
+## `projects/<name>/brief.md` (optional)
+The project's current state in under 60 lines: where it stands, decisions, open questions. Read it first whenever
+you work on the project, in any harness. Update it when something is decided or changes, and commit it by path.
+In the app, chats can be filed under a project (`project` in `state/chats.json`), and each project can have one
+**main thread** (`main: true`): a rolling chat that starts each fresh session from this brief. It rolls over between
+turns when the context is about 75% full, or after a 6-hour break with a big context. Other harnesses: just read and keep the brief.
+
 ## Tasks are inbox items
 A task is a normal inbox item (see the `inbox` skill) with two extra frontmatter keys:
 ```markdown

@@ -43,6 +43,9 @@ Reads `memory/`, `pages/`. Read-only for now. Koji edits memory, and the user re
   per message `{time, role, text, harness, model, costUsd}`. It's plain text and the same format for every
   harness. The dream cycle reads this archive instead of digging through each harness's session folder.
   (Sessions run outside the app, e.g. Claude Code directly, are still found in the harness folders.)
+- **Web app only:** project cards, the Brief panel, side-by-side runs, broadcast mode, read aloud and Copy prompt.
+  In a plain Claude Code, Copilot CLI, pi or Codex session you get the skills and the `projects/<name>/brief.md`
+  rules, nothing else.
 - **Size watch:** the Status page shows the archive size. Past a threshold (default 100 MB, set in
   `state/control.json`) the app adds one inbox item for the user with options: compress months older
   than N, move old months to another folder or drive, or delete months older than N. Nothing is

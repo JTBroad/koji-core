@@ -21,6 +21,7 @@ const name = agentName();
           <span class="flex h-7 shrink-0 items-center"><button id="toggle" class="quiet-btn text-sm" type="button">…</button></span>
         </div>
         <div id="attention"></div>
+        <div id="leftovers" class="hidden"></div>
         <details id="receipt" class="rowfold hidden"></details>
         <div id="waiting"></div>
         <div id="recent-head" class="group-h pt-5!"></div>
@@ -125,6 +126,7 @@ const name = agentName();
     import { SCAN, BEAT, DREAM, IMPROVE, CHEV, ALERT, OK, FAILED, WAIT, STOPPED, AWAY, GAUGE, SPEND, WORKING, WAITING } from '../scripts/status-icons';
     import { FOLDER } from '../scripts/memory-icons';
     import { fetchTimers, timerRowsHtml, wireTimers } from '../scripts/timers';
+    import { copyAgentPrompt, promptButton, type Failure } from '../scripts/agent-prompt';
     // Default effort per model (from the server, mirrors brain/router.md). null = model has no effort setting.
     let MODEL_EFFORT: Record<string, string | null> = {};
     type Harness = { id: string; label: string; enabled: boolean; available: boolean; why: string; note: string; caps: Caps; models: string[] };
@@ -162,14 +164,16 @@ const name = agentName();
     const dueWord = (iso: string) => (new Date(iso).getTime() <= Date.now() ? (state?.paused ? 'due (paused)' : 'due now') : when(iso));
 
     // What needs a look, worst first. Empty on a good day, and then nothing shows.
-    type Trouble = { tone: 'bad' | 'warn'; title: string; meta: string; action: string };
+    type Trouble = { tone: 'bad' | 'warn'; title: string; meta: string; action: string; prompt?: Failure };
+    let shownTroubles: Trouble[] = []; // what the Copy prompt buttons point at
     function troubles(): Trouble[] {
       const out: Trouble[] = [];
       // One line per problem, naming the jobs it stops.
       const stuck = new Map<string, { harness: string; jobs: string[] }>(), stuckJobs = new Set<string>();
       for (const [id, word, j] of [['scan', 'Inbox scan', state.scan], ['beat', 'Heartbeat', state.heartbeat], ['dream', 'Dream cycle', state.cycles.dream], ['improve', 'Improvement cycle', state.cycles.improve]] as [string, string, any][])
         if (j.harnessProblem) { stuck.set(j.harnessProblem, { harness: j.harness, jobs: [...(stuck.get(j.harnessProblem)?.jobs ?? []), word] }); stuckJobs.add(id); }
-      for (const [p, { harness, jobs }] of stuck) out.push({ tone: 'bad', title: esc(p), meta: `${esc(jobs.join(', '))} can't run`, action: `<a class="quiet-btn" href="#setup" data-open="h-${esc(harness)}">Check harness</a>` });
+      for (const [p, { harness, jobs }] of stuck) out.push({ tone: 'bad', title: esc(p), meta: `${esc(jobs.join(', '))} can't run`, action: `<a class="quiet-btn" href="#setup" data-open="h-${esc(harness)}">Check harness</a>`,
+        prompt: { what: `The ${harness} harness has a problem, so ${jobs.join(', ')} can't run`, error: p, context: [`Harness: ${harness}`], look: ['app/src/lib/harnesses/', 'state/control.json (harness settings)'] } });
       // A job's newest run failed, in the last day. A later success clears it, and so does the line above: one fault counts once.
       const seen = new Set<string>();
       for (const r of state.recent) {
@@ -179,11 +183,13 @@ const name = agentName();
         if (!stuckJobs.has(job) && (r.result === 'error' || r.result === 'timeout') && Date.now() - new Date(r.ended).getTime() < 86_400_000) {
           const retry = RETRY[r.job];
           out.push({ tone: 'bad', title: `${jobWord(r.job)} ${r.result === 'timeout' ? 'timed out' : 'failed'} ${when(r.ended)}`, meta: esc(r.summary || r.result),
-            action: retry ? `<button class="quiet-btn" type="button" data-run="${retry}" ${state.current ? 'disabled' : ''}>Retry</button>` : '' });
+            action: retry ? `<button class="quiet-btn" type="button" data-run="${retry}" ${state.current ? 'disabled' : ''}>Retry</button>` : '',
+            prompt: { what: `${jobWord(r.job)} ${r.result === 'timeout' ? 'timed out' : 'failed'}`, error: r.summary || r.result, when: r.ended, context: [`Run id: ${r.id}`, `Harness: ${r.harness} · ${r.model}`], look: [...(r.logFile ? [`${r.logFile} (this run's log)`] : []), 'app/src/lib/engine.ts'] } });
         }
       }
       const b = state.app?.build;
-      if (b && !b.ok) out.push({ tone: 'bad', title: 'The last app rebuild failed', meta: `${esc(b.message)} · <code class="whitespace-nowrap">logs/app-build.log</code>`, action: '<button class="quiet-btn" type="button" data-rebuild>Rebuild</button>' });
+      if (b && !b.ok) out.push({ tone: 'bad', title: 'The last app rebuild failed', meta: `${esc(b.message)} · <code class="whitespace-nowrap">logs/app-build.log</code>`, action: '<button class="quiet-btn" type="button" data-rebuild>Rebuild</button>',
+        prompt: { what: 'The last app rebuild failed (the old build is still running)', error: b.message, look: ['logs/app-build.log (the build output)', 'state/app.json', 'git log -5 -- app/ (recent app changes)'] } });
       const { usedUsd, capUsd } = state.spend;
       if (capUsd && usedUsd / capUsd >= 0.9) out.push({ tone: 'warn', title: `${Math.round((usedUsd / capUsd) * 100)}% of this month's cap`, meta: `${money(usedUsd)} of ${money(capUsd)}`, action: '<a class="quiet-btn" href="#setup" data-focus="monthlyCapUsd">Raise cap</a>' });
       // Background work runs up to 90% on purpose, so that's not trouble; 95% is when it gets tight for you.
@@ -197,10 +203,11 @@ const name = agentName();
 
     function renderAttention() {
       const list = troubles();
-      $('attention').innerHTML = list.length ? list.map((t) => `
+      shownTroubles = list;
+      $('attention').innerHTML = list.length ? list.map((t, k) => `
         <div class="row-static trouble">
           <span class="row-icon ${t.tone === 'bad' ? 'text-red-500 dark:text-red-400' : 'text-amber-500'}">${t.tone === 'bad' ? FAILED : ALERT}</span>
-          <span class="min-w-0 flex-1"><span class="flex items-baseline gap-2"><span class="min-w-0 flex-1">${t.title}</span>${t.action}</span>${t.meta ? `<span class="row-meta">${t.meta}</span>` : ''}</span>
+          <span class="min-w-0 flex-1"><span class="flex items-baseline gap-2"><span class="min-w-0 flex-1">${t.title}</span>${t.action}${t.prompt ? promptButton(`data-trouble-prompt="${k}"`) : ''}</span>${t.meta ? `<span class="row-meta">${t.meta}</span>` : ''}</span>
         </div>`).join('') : '';
       return list;
     }
@@ -439,7 +446,24 @@ const name = agentName();
       $('toggle').textContent = state.paused ? 'Resume' : 'Pause';
       $('toggle').classList.toggle('text-amber-600!', state.paused); // orange only when it's the thing to do
       $('toggle').classList.toggle('dark:text-amber-400!', state.paused);
-      renderAttention(); renderNow(); renderReceipt(); renderWaiting(); renderScan(); renderHeartbeat(); renderCycle('dream'); renderCycle('improve'); renderSpend(); renderUsage(); renderRecent(); renderHarnesses(); renderApp(); renderSettings();
+      renderAttention(); renderLeftovers(); renderNow(); renderReceipt(); renderWaiting(); renderScan(); renderHeartbeat(); renderCycle('dream'); renderCycle('improve'); renderSpend(); renderUsage(); renderRecent(); renderHarnesses(); renderApp(); renderSettings();
+    }
+
+    function renderLeftovers() {
+      const list = (state.leftovers ?? []) as { id: string; chatId: string | null; job: string; harness: string; started: string; note: string }[];
+      const box = $('leftovers');
+      box.classList.toggle('hidden', !list.length);
+      if (!list.length) { box.innerHTML = ''; return; }
+      const mins = (iso: string) => { const m = Math.max(0, Math.round((Date.now() - new Date(iso).getTime()) / 60000)); return m < 1 ? 'under 1m' : `${m}m`; };
+      box.innerHTML = `<div class="group-h pt-4!"><span>Still running</span><span class="font-normal opacity-60">${list.length}</span></div>` +
+        list.map((l) => `<div class="row">
+          <span class="min-w-0 flex-1">
+            ${l.chatId ? `<a href="/chat?id=${esc(l.chatId)}" class="font-medium hover:underline">Chat job</a>` : `<span class="font-medium">${esc(l.job)}</span>`}
+            <span class="text-xs text-stone-500"> · ${esc(l.harness)} · ${mins(l.started)}</span>
+            <span class="block truncate text-xs text-stone-500">${esc(l.note)}</span>
+          </span>
+          <button type="button" class="quiet-btn shrink-0" data-stop-leftover="${esc(l.id)}">Stop</button>
+        </div>`).join('');
     }
 
     // Overview or Setup, from the address (#setup), so a link can land on either and Back works.
@@ -481,6 +505,11 @@ const name = agentName();
       const b = el.closest('[data-run]') as HTMLElement | null;
       if (b) post({ action: 'run', job: b.dataset.run, harness: b.dataset.harness });
       if (el.closest('[data-rebuild]')) $('rebuild').click();
+      const tp = el.closest('[data-trouble-prompt]') as HTMLElement | null;
+      const fail = tp && shownTroubles[Number(tp.dataset.troublePrompt)]?.prompt;
+      if (fail) copyAgentPrompt(fail);
+      const sl = el.closest('[data-stop-leftover]') as HTMLElement | null;
+      if (sl) { post({ action: 'stop-leftover', id: sl.dataset.stopLeftover }).then((ok) => { if (ok) { toast('Stopped'); refresh(); } }); }
       const land = el.closest('[data-open],[data-focus]') as HTMLElement | null;
       if (land?.dataset.open) { openFolds.add(land.dataset.open); renderHarnesses(); }
       if (land?.dataset.focus) setTimeout(() => document.querySelector<HTMLElement>(`[name=${land.dataset.focus}]`)?.focus(), 50); // after the view switch scrolls to the top
@@ -665,6 +694,7 @@ const name = agentName();
     changesLoad();
 
     const es = onChange(() => refresh());
+    es.addEventListener('leftovers', () => refresh());
     es.addEventListener('log', (e) => {
       logLines.push(JSON.parse((e as MessageEvent).data));
       const log = document.getElementById('log');

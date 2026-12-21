@@ -12,7 +12,7 @@ const cases = [
   ['Get-ChildItem downloads -Name', 1], ['ls; Remove-Item x', 0], ['cat memory/a.md | Out-File x', 0],
   ['git commit -m "fix" -- a.md', 1], ['git push', 0], ['node app/up.mjs "fix"', 1],
   ['curl -L -o downloads/a.pdf https://x.com/a.pdf', 1], ['curl.exe -L -o "downloads\\a.pdf" "https://x.com/a.pdf"', 1],
-  ['rg -i "geek|protection" memory/ inbox/ pages/', 1], ["Select-String -Pattern 'a|b;c' -Path memory/*.md", 1],
+  ['rg -i "alpha|beta" memory/ inbox/ pages/', 1], ["Select-String -Pattern 'a|b;c' -Path memory/*.md", 1],
   ['rg "$(Remove-Item x)" memory', 0], ['rg "a`" ; rm x', 0], ['Get-Content (Remove-Item x)', 0],
   ["rg 'a' | Out-File x", 0], ['rg "a\nrm x"', 0], ['ls\nRemove-Item x', 0], ['rg "unclosed | rm x', 0],
   ["rg “'” ; rm x #'", 0], ["rg 'a’ ; rm x #'", 0], ['rg "a”; rm x #"', 0],

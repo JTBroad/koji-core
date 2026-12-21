@@ -1,6 +1,6 @@
 ---
 name: writing-for-agents
-description: Writing documents for agents. Use when creating or editing skills, or modifying AGENTS.md or CLAUDE.md.
+description: Writing documents for agents. Use when creating or editing skills (including when the user says "save that as a skill", "make this a skill", "remember how to do this"), or modifying AGENTS.md or CLAUDE.md.
 ---
 
 Reference for writing any document an agent consumes: a skill, an `AGENTS.md` / `CLAUDE.md`, a doc reached by a pointer. The packaging differs; the writing does not: the same levers make each one predictable, since the agent takes the same _process_ every run rather than producing the same output.
@@ -79,3 +79,14 @@ You win twice: fewer tokens, and a sharper hook for the agent to hang its thinki
 - The **environment** is a source of truth too (`package.json` scripts, config files, the directory layout, `--help` output), and a document that restates it is a **cache**: a copy of a lookup, earning its load only when the lookup is expensive. Cache what the agent cannot find by looking: the unwritten convention, the reason behind a choice, the gotcha no config confesses. Leave the one-file, one-command lookups to the environment, where they cannot go stale.
 - Check every line for **relevance**: does it still bear on what the document does? A line loses relevance by never bearing on the task (mere exposition, or a branch that should be disclosed) or by going stale as the behaviour or world it describes changes. Shorter documents are easier to keep relevant. Without a pruning discipline the default fate is **sediment**: stale layers that settle because adding feels safe and removing feels risky, until you must core down through them to find what is still live.
 - Hunt **no-ops** sentence by sentence: an instruction the model already obeys by default pays load to say nothing. The test (does it change behaviour versus the default?) is model-relative, not reader-relative: two people disagreeing about a no-op disagree about the default, and settle it by running the document, not by debate. When a sentence fails, delete the whole sentence rather than trim words from it. The test also grades leading words: a word too weak to beat the default (_be thorough_ when the agent is already thorough-ish) is a no-op, and the fix is a stronger word (_relentless_), not a different technique.
+
+## Saving a skill from chat
+
+When the user asks to save a procedure as a skill:
+
+- Capture the procedure that just worked: steps in order, exact commands, and gotchas that cost time. Skip the chat's story.
+- Use a short kebab-case name (`fix-tailscale-serve`). Check `.claude/skills/` first; if it exists, update that skill instead of making a second one, and say so.
+- **Never overwrite** `dream-cycle`, `improvement-cycle`, `heartbeat`, or `inbox-scan` from chat. Offer an inbox item instead.
+- Keep it generic, because skills ship to copies (`app/new-instance.mjs`). Personal details (names, paths on this PC, accounts) go in a memory note, linked from the skill. Never include anything from the Private section. For work procedures, ask first where they should live.
+- The user asked, so it is not a draft: omit any `DRAFT` marker. Commit by path with `skill: <name>: <one-line why>`. Don't send a push.
+- Reply with the path and one line on when the skill triggers.

@@ -2,6 +2,7 @@
 import Layout from '../../layouts/Layout.astro';
 import { agentName } from '../../lib/identity';
 import { listNotes, listPages, readIndex, linksIn, plainMd, dailyDays, type Note, type Page } from '../../lib/memory';
+import { listAllSkills } from '../../lib/skills';
 import { lastRunEnded } from '../../lib/runs';
 import { NOTE, PAGE, FOLDER, DAILY, SEARCH, EXPAND } from '../../scripts/memory-icons';
 const name = agentName();
@@ -58,10 +59,19 @@ const rows = (list: Row[]) => list.map((r) => ({
   when: ago(r.x.updated),
   meta: meta(r.x, r.blurb, r.showSection),
 }));
+const skills = listAllSkills().map((s) => ({
+  href: `/files#.claude/skills/${encodeURIComponent(s.folder)}`,
+  page: '',
+  icon: NOTE,
+  title: s.draft ? `${s.name} · Draft` : s.name,
+  when: ago(s.changed),
+  meta: [s.hidden ? 'runs on its own' : '', s.description].filter(Boolean).join(' · '),
+}));
 const indexGroups: { head: string; icon?: string; quiet?: boolean; rows: ReturnType<typeof rows> }[] = [
   ...groups.filter(([, l]) => l.length).map(([h, l]) => ({ head: h, rows: rows(l.map(([x, blurb]) => ({ x, blurb }))) })),
   ...sections.map((s) => ({ head: cap(s), icon: FOLDER, rows: rows(notes.filter((n) => n.section === s).map((x) => ({ x }))) })),
   ...(pages.length ? [{ head: 'Pages', rows: rows(pages.map((x) => ({ x, blurb: x.text.slice(0, 140) }))) }] : []),
+  ...(skills.length ? [{ head: 'Skills', rows: skills }] : []),
   ...(unlisted.length ? [{ head: 'Not in the index', quiet: true, rows: rows(unlisted.map((x) => ({ x }))) }] : []),
 ];
 const recentRows = rows(recent.map((x) => ({ x, showSection: true })));
@@ -69,7 +79,7 @@ const recentRows = rows(recent.map((x) => ({ x, showSection: true })));
 <Layout title="Koji · Memory">
   <header class="pagehead">
     <h1>Memory</h1>
-    <p class="min-w-0 flex-1 truncate text-xs text-stone-500" title={`${name} keeps these, you read them`}>{count(notes.filter((n) => n.slug !== 'daily').length, 'note')} · {count(pages.length, 'page')} · {dreamAgo ? `dream cycle ${dreamAgo}` : 'no dream cycle yet'}</p>
+    <p class="min-w-0 flex-1 truncate text-xs text-stone-500" title={`${name} keeps these, you read them`}>{count(notes.filter((n) => n.slug !== 'daily').length, 'note')} · {count(pages.length, 'page')} · {count(skills.length, 'skill')} · {dreamAgo ? `dream cycle ${dreamAgo}` : 'no dream cycle yet'}</p>
   </header>
 
   <!-- Search (the Inbox's box, with a line icon) and Index / Recent share one row -->

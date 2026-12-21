@@ -47,6 +47,26 @@ export function listProjects(): Project[] {
   return out;
 }
 
+/** projects/<name>/brief.md: the main thread's short current state. Only known project names, so no path tricks. */
+export function briefOf(name: string): { text: string; updated: string } | null {
+  if (!listProjects().some((p) => p.name === name)) return null;
+  const f = path.join(DIR, name, 'brief.md');
+  try {
+    return { text: fs.readFileSync(f, 'utf8'), updated: fs.statSync(f).mtime.toISOString() };
+  } catch {
+    return null;
+  }
+}
+
+/** When each project's brief last changed ('' if none), so an open Brief panel can refresh itself. */
+export function briefStamp(name: string): string {
+  try {
+    return fs.statSync(path.join(DIR, name, 'brief.md')).mtime.toISOString();
+  } catch {
+    return '';
+  }
+}
+
 /** Rewrite the `status:` line, keeping the rest of the file. Returns the repo-relative path. */
 export function setProjectStatus(name: string, status: ProjectStatus): string | null {
   if (!/^[a-z0-9-]+$/.test(name) || !STATUSES.includes(status)) return null;

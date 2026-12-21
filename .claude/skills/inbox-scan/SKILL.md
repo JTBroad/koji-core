@@ -29,7 +29,7 @@ since the last `inbox scan:` commit (`git log -1 --grep="^inbox scan" --format=%
 5. **Needs tools you don't have unattended** (installs, downloads, anything outside the repo)?
    Say exactly what's needed and set `for: user`.
 6. **Unclear, risky, costly, or needs the user's taste or approval?** Add an update with one
-   clear question and set `for: user`.
+   clear question and set `for: user`. Before filing a `for: user` item or setting `remind:`, read `brain/reach-out.md` (if it exists) and follow its Raise / Skip / How.
 7. **A `for: koji` item that is small, safe, and doable with your tools in this run?** Do the work,
    add an update saying what you did and where the result lives (path), and mark it `done`, or
    hand it to the user if they should review it.

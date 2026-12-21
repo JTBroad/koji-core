@@ -15,6 +15,28 @@ export function lastCommitTime(prefix: string): Date | null {
   return out ? new Date(out) : null;
 }
 
+/** Date (YYYY-MM-DD) of the last commit that touched `relPath`, or '' if it was never committed. */
+export function lastChangeDate(relPath: string): string {
+  return git(['log', '-1', '--format=%cs', '--', relPath]);
+}
+
+/** Last commit date (YYYY-MM-DD) for each direct child folder under `relDir`, in one git call. */
+export function lastChangeDates(relDir: string): Map<string, string> {
+  const out = git(['log', '--format=%x1e%cs', '--name-only', '--', relDir]);
+  const prefix = relDir.replace(/\\/g, '/').replace(/\/+$/, '') + '/';
+  const dates = new Map<string, string>();
+  for (const chunk of out.split('\u001e')) {
+    if (!chunk.trim()) continue;
+    const [date, ...files] = chunk.split(/\r?\n/);
+    for (const f of files) {
+      if (!f.startsWith(prefix)) continue;
+      const child = f.slice(prefix.length).split('/')[0];
+      if (child && !dates.has(child)) dates.set(child, date.trim());
+    }
+  }
+  return dates;
+}
+
 /** Short hash of the newest commit whose message starts with `prefix`, or ''. */
 export function lastCommitHash(prefix: string): string {
   return git(['log', '-1', `--grep=^${prefix}`, '--format=%h']);

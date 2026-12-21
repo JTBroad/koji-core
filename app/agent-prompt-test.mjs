@@ -1,0 +1,22 @@
+// Checks the "Copy prompt" builder: secrets are removed, the error and paths are kept. Run: node app/agent-prompt-test.mjs
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { fileURLToPath, pathToFileURL } from 'node:url';
+import { build } from 'esbuild';
+globalThis.window = { AGENT_NAME: 'Koji' }; globalThis.document = { getElementById: () => null, addEventListener() {} };
+globalThis.localStorage = { getItem: () => null, setItem() {} };
+const here = path.dirname(fileURLToPath(import.meta.url));
+const out = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'agent-prompt-test-')), 'bundle.mjs');
+await build({ stdin: { contents: "export { agentPrompt } from './src/scripts/agent-prompt';", resolveDir: here, loader: 'ts' }, bundle: true, platform: 'node', format: 'esm', outfile: out, logLevel: 'silent' });
+const { agentPrompt } = await import(pathToFileURL(out).href);
+const p = agentPrompt({ what: 'Heartbeat failed', error: `auth failed with key ${'sk-' + 'ant-abcdefghijklmnopqrstuv'} and ${'ghp' + '_abcdefghijklmnopqrstuvwxyz12'}`, when: '2026-12-20T20:00:00Z', look: ['logs/x-beat.jsonl'], context: ['Run id: r1'] });
+assert.ok(!p.includes('sk-ant-abcdef'), 'Anthropic key removed');
+assert.ok(!p.includes('ghp_abcdef'), 'GitHub token removed');
+assert.ok(p.includes('[secret removed]'));
+assert.ok(p.includes('What failed: Heartbeat failed'));
+assert.ok(p.includes('- logs/x-beat.jsonl'));
+assert.ok(p.includes('Run id: r1'));
+assert.ok(agentPrompt({ what: 'x', error: 'commit 0123456789abcdef0123456789abcdef01234567' }).includes('0123456789abcdef0123456789abcdef01234567'), 'git hashes kept (not secret)');
+console.log('agent-prompt-test: ok');

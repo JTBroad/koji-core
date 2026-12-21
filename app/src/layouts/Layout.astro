@@ -11,7 +11,6 @@ const links = [
   { href: '/', label: 'Status' },
   { href: '/inbox', label: 'Inbox' },
   { href: '/chat', label: 'Chat' },
-  { href: '/topics', label: 'Topics' },
   { href: '/memory', label: 'Memory' },
   { href: '/files', label: 'Files' },
   { href: '/terminal', label: 'Terminal' },
@@ -46,8 +45,15 @@ const current = links.find((l) => isHere(l.href)) ?? (raw.includes(' · ') ? { l
           else if (!inApp) off ? sessionStorage.setItem('nav', '0') : sessionStorage.removeItem('nav');
         } catch {}
         document.documentElement.classList.toggle('no-nav', off);
+        try {
+          if (localStorage.getItem('koji.broadcast') === '1') {
+            document.documentElement.classList.add('broadcast');
+            setTimeout(() => document.documentElement.classList.add('broadcast-ready'), 2000);
+          }
+        } catch {}
       })();
     </script>
+    <style is:inline>html.broadcast:not(.broadcast-ready) body { visibility: hidden; }</style>
     <script is:inline define:vars={{ agent: name }}>window.AGENT_NAME = agent;
       if ('serviceWorker' in navigator) navigator.serviceWorker.register('/sw.js');</script>
   </head>
@@ -65,9 +71,10 @@ const current = links.find((l) => isHere(l.href)) ?? (raw.includes(' · ') ? { l
               {l.label}
             </a>
           ))}
-          <form method="post" action="/api/logout" class="ml-auto hidden sm:block"><button class="text-sm text-stone-500 hover:underline">Sign out</button></form>
           {current && <span class="text-sm font-medium text-stone-500 sm:hidden">{current.label}</span>}
-          <details id="navmenu" class="relative ml-auto sm:hidden">
+          <button type="button" id="broadcast-btn" class="relative ml-auto flex size-9 shrink-0 items-center justify-center rounded-lg text-stone-500 hover:bg-stone-100 hover:text-stone-800 dark:hover:bg-stone-900 dark:hover:text-stone-200" title="Broadcast mode: hide keys and emails on screen" aria-label="Broadcast mode" aria-pressed="false"></button>
+          <form method="post" action="/api/logout" class="ml-1 hidden sm:block"><button class="text-sm text-stone-500 hover:underline">Sign out</button></form>
+          <details id="navmenu" class="relative sm:hidden">
             <summary aria-label="Menu" class="flex size-10 cursor-pointer list-none items-center justify-center rounded-lg hover:bg-stone-100 dark:hover:bg-stone-900 [&::-webkit-details-marker]:hidden">
               <svg viewBox="0 0 24 24" class="size-6" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M4 7h16M4 12h16M4 17h16" /></svg>
             </summary>
@@ -103,5 +110,6 @@ const current = links.find((l) => isHere(l.href)) ?? (raw.includes(' · ') ? { l
     </main>
     <div id="toast" role="status" aria-live="polite"
       class="pointer-events-none fixed inset-x-0 bottom-6 z-50 mx-auto w-fit translate-y-4 rounded-full bg-stone-900 px-4 py-2 text-sm font-medium text-white opacity-0 shadow-lg transition duration-200 dark:bg-stone-100 dark:text-stone-900"></div>
+    <script>import { initBroadcast } from '../scripts/broadcast'; initBroadcast();</script>
   </body>
 </html>

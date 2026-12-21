@@ -27,6 +27,8 @@ const name = agentName();
         <button type="button" id="bulk-all" class="ml-auto text-stone-500 underline">All</button>
         <button type="button" id="bulk-done" class="font-medium underline">Done</button>
       </div>
+      <!-- Koji's project suggestions: Yes files the chats (making the project if it's new), No is remembered -->
+      <div id="suggest" class="mb-2 space-y-2 empty:hidden"></div>
       <nav id="list" class="-mx-4 divide-y divide-stone-200 md:mx-0 md:space-y-0.5 md:divide-y-0 dark:divide-stone-800"></nav>
     </aside>
 
@@ -46,11 +48,16 @@ const name = agentName();
             <p id="sub-menu" class="mb-1 border-b border-stone-200 px-3 pb-2 pt-1 text-xs text-stone-500 md:hidden dark:border-stone-800"></p>
             <button type="button" id="side-chat" class="menu-item hidden" title="Ask a quick question that knows this chat, without adding to it">Side question</button>
             <button type="button" id="fresh-chat" class="menu-item hidden" title="Keep this chat, but start a new session: the next reply gets a short catch-up instead of re-reading everything">Fresh start</button>
+            <button type="button" id="fork-chat" class="menu-item hidden" title="A new chat with this conversation so far. Try another direction; this one stays as it is">Fork</button>
             <button type="button" id="folders-open" class="menu-item" title="The folder this chat works in, and extra folders it can also read and edit">Folders…</button>
+            <button type="button" id="pin-chat" class="menu-item" title="Keep this chat at the top of the list (in a main thread: its project's card)">Pin to top</button>
+            <button type="button" id="brief-open" class="menu-item hidden" title="Show this project's brief (its short current state) in a panel on the right">Brief</button>
+            <button type="button" id="project-open" class="menu-item" title="File this chat under a project, so it nests on that project's card in the list">Project…</button>
             <button type="button" id="rename-chat" class="menu-item" title="Rename this chat (empty name = automatic name)">Rename</button>
             <button type="button" id="archive-chat" class="menu-item" title="Hide this chat from the list (nothing is deleted)">Archive</button>
             <button type="button" id="delete-chat" class="menu-item text-red-600 dark:text-red-400" title="Delete this chat and its uploads">Delete</button>
           </div>
+          <div id="projects-panel" class="absolute right-0 top-full z-40 mt-1 hidden max-h-80 w-60 max-w-[calc(100vw-2rem)] overflow-y-auto rounded-2xl border border-stone-200 bg-white py-1 text-sm shadow-lg dark:border-stone-700 dark:bg-stone-900"></div>
           <!-- Folders live here, not in the model picker: where a chat works is a chat setting, not a model choice. The inputs stay in the composer form via form="composer". -->
           <div id="folders-panel" class="absolute right-0 top-full z-40 mt-1 hidden w-72 max-w-[calc(100vw-2rem)] space-y-2 rounded-2xl border border-stone-200 bg-white p-3 text-xs text-stone-500 shadow-lg dark:border-stone-700 dark:bg-stone-900">
             <label id="folder-row" class="block" title="A folder (like a repo) for this chat to work in. Its skills and instructions load, with Koji's identity added. Empty = Koji's own folder. Changing it on a started chat moves the chat: the next message starts a fresh session there.">Folder<span class="mt-1 flex gap-1"><input name="folder" form="composer" type="text" list="folder-suggestions" placeholder="Koji's own folder" class="pick block w-full" autocomplete="off" spellcheck="false" /><datalist id="folder-suggestions"></datalist><button type="button" id="folder-clear" class="px-1" aria-label="Clear folder" title="Back to Koji's own folder">✕</button></span></label>
@@ -90,7 +97,7 @@ const name = agentName();
         <button type="button" id="jump" class="jump hidden"></button>
         <div class="composer relative">
           <div id="refs" class="absolute bottom-full left-0 right-0 z-10 mb-1 hidden max-h-64 overflow-y-auto rounded-lg border border-stone-200 bg-white text-sm shadow-lg dark:border-stone-700 dark:bg-stone-900"></div>
-          <textarea id="msg" name="message" rows="1" class="sm:min-h-15" placeholder={`Message ${name}… / for skills`}></textarea>
+          <textarea id="msg" name="message" rows="1" class="sm:min-h-15" placeholder={`Message ${name}… / for skills, : to paste one`}></textarea>
           <div class="flex items-center gap-1">
             <input id="file" type="file" multiple class="hidden" />
             <button id="attach" type="button" class="icon-btn" aria-label="Attach files" title="Attach files"><svg viewBox="0 0 24 24" class="size-4.5" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 11.5l-8.6 8.6a5.5 5.5 0 0 1-7.8-7.8l8.6-8.6a3.7 3.7 0 0 1 5.2 5.2l-8.6 8.6a1.8 1.8 0 0 1-2.6-2.6l8-8" /></svg></button>
@@ -116,24 +123,47 @@ const name = agentName();
     </section>
   </div>
 
+  <!-- Brief panel: the project's brief.md, sliding in from the right. Close with ×, Escape, or the menu item again -->
+  <aside id="brief-panel" aria-label="Project brief" aria-hidden="true" class="fixed inset-y-0 right-0 z-50 flex w-full max-w-md translate-x-full flex-col border-l border-stone-200 bg-white shadow-2xl transition-transform duration-200 ease-out motion-reduce:transition-none dark:border-stone-800 dark:bg-stone-950">
+    <div class="flex items-center gap-2 border-b border-stone-200 px-4 py-3 dark:border-stone-800">
+      <div class="min-w-0 flex-1"><p class="truncate font-semibold">Brief · <span id="brief-name"></span></p><p id="brief-sub" class="truncate text-xs text-stone-500"></p></div>
+      <button type="button" id="brief-close" class="icon-btn" aria-label="Close brief" title="Close">✕</button>
+    </div>
+    <div id="brief-body" class="md flex-1 overflow-y-auto px-4 py-3"></div>
+  </aside>
+
   <script>
     import { $, esc, ago, toast, postJson, onChange, AGENT, type Caps } from '../scripts/ui';
     import { drawPickList, focusPick, effortOptions, effortWord, harnessMark, modelLabel, modelOptions, pickModel, placePanel } from '../scripts/picker';
     import { line, mountAttach, mountMic } from '../scripts/composer';
     import { fallbackFor } from '../lib/fallback';
     import { openPageViewer, setViewerSend } from '../scripts/page-viewer';
+    import { speak, stop as stopSpeaking, canSpeak } from '../scripts/speak';
+    import { looksSecret, originalText } from '../scripts/broadcast';
+    import { copyAgentPrompt } from '../scripts/agent-prompt';
 
-    type Chat = { id: string; title: string; preview?: string; harness: string; model: string; effort: string | null; updated: string; turns: number; costUsd: number; folder?: string; dirs?: string[]; branch?: string | null; archived?: boolean; openedFrom?: string; sideOf?: string };
-    type Msg = { time: string; role: 'user' | 'assistant' | 'error' | 'note'; text: string; html?: string; steps?: string[]; stepCount?: number; harness?: string; model?: string; effort?: string | null; costUsd?: number | null; ctx?: number; limited?: boolean; limitResetAt?: string | null; restart?: boolean };
+    const SPEAKER_ICON = '<svg viewBox="0 0 24 24" class="size-3.5" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M11 5 6 9H3v6h3l5 4z"/><path d="M15.5 8.5a5 5 0 0 1 0 7"/><path d="M18.5 5.5a9 9 0 0 1 0 13"/></svg>';
+    const STOP_SPEAK_ICON = '<svg viewBox="0 0 24 24" class="size-3.5" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="6" y="6" width="12" height="12" rx="2"/></svg>';
+
+    type Chat = { id: string; title: string; preview?: string; harness: string; model: string; effort: string | null; updated: string; turns: number; costUsd: number; folder?: string; dirs?: string[]; branch?: string | null; archived?: boolean; openedFrom?: string; sideOf?: string; project?: string; main?: boolean; pinned?: boolean; openedAt?: string; carry?: string; alongsideOf?: string; landed?: boolean };
+    type Proj = { name: string; status: string; line: string; briefAt?: string };
+    let projects: Proj[] = [];
+    let briefShown: { project: string; at: string } | null = null; // the Brief panel's project and file stamp (null: closed)
+    type Sug = { id: string; kind: "new" | "move"; project: string; chats: string[]; why: string };
+    let suggestions: Sug[] = [];
+    type Msg = { time: string; role: 'user' | 'assistant' | 'error' | 'note'; text: string; html?: string; steps?: string[]; stepCount?: number; harness?: string; model?: string; effort?: string | null; costUsd?: number | null; ctx?: number; limited?: boolean; limitResetAt?: string | null; restart?: boolean; link?: string; alongside?: string; asked?: string; fold?: boolean };
 
     let chats: Chat[] = [];
     let harnesses: { id: string; label: string; enabled: boolean; available: boolean; limited?: boolean; why: string; note: string; caps: Caps; models: string[] }[] = [];
     let modelEffort: Record<string, string | null> = {};
     let busy: { solo: string | null; replying: string[]; full: boolean } = { solo: null, replying: [], full: false };
+    let leftovers: { id: string; pid: number; chatId: string | null; job: string; harness: string; started: string; note: string }[] = [];
     let queue: { id: string; chatId: string; message: string; at: string }[] = [];
+    let alongsideOn = true; // the Run alongside button + trigger words (alongside in state/control.json)
     let current: string | null = new URLSearchParams(location.search).get('id');
     let composingNew = false; // phones: the New chat screen is open
     let messages: Msg[] = [];
+    let speakingIndex: number | null = null; // the reply being read aloud, if any
     let shown = 0; // messages already on screen; newer ones animate in
     let streamText = '';
     let streamLines: string[] = [];
@@ -160,11 +190,28 @@ const name = agentName();
       if (c && seen[c.id] !== c.updated) { seen[c.id] = c.updated; localStorage.setItem('chatSeen', JSON.stringify(seen)); }
     }
 
+    // Projects in the list: which cards are open (and showing their faded chats) is remembered per browser
+    const FADE_DAYS = 14;
+    const keepSet = (key: string) => {
+      const s = new Set<string>(JSON.parse(localStorage.getItem(key) ?? '[]'));
+      return { has: (n: string) => s.has(n), flip: (n: string) => { if (!s.delete(n)) s.add(n); localStorage.setItem(key, JSON.stringify([...s])); } };
+    };
+    const projOpen = keepSet('projOpen'), olderOpen = keepSet('projOlderOpen');
+    const projLabel = (n: string) => n.charAt(0).toUpperCase() + n.slice(1).replace(/-/g, ' ');
+    async function fileChats(ids: string[], project: string | null) {
+      const r = await fetch('/api/chats', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ action: 'project', ids, project }) });
+      if (!r.ok) return toast((await r.json().catch(() => ({}))).error ?? 'Could not file that chat');
+      toast(project ? `Filed under ${projLabel(project)}` : 'Back in loose chats');
+      await loadList();
+    }
+
     let showArchived = false;
     let selecting = false;
     const picked = new Set<string>();
     // Side chats live in their main chat's panel, not the list (unless the main chat is gone)
-    const isSide = (c: Chat) => !!c.sideOf && chats.some((m) => m.id === c.sideOf);
+    // A side-by-side run is hidden too unless it sits on a project's card.
+    const isSide = (c: Chat) => (!!c.sideOf && chats.some((m) => m.id === c.sideOf)) ||
+      (!!c.alongsideOf && !c.project && chats.some((m) => m.id === c.alongsideOf));
     // Search: title and last-reply preview match at once; the server adds chats whose older messages match.
     let query = '';
     let deepHits: { q: string; ids: Set<string> } | null = null;
@@ -188,9 +235,13 @@ const name = agentName();
       $('bulk-archive').textContent = showArchived ? 'Restore' : 'Archive';
       ($('bulk-archive') as HTMLButtonElement).disabled = ($('bulk-delete') as HTMLButtonElement).disabled = !picked.size;
       const defHarness = harnesses.find((x) => x.enabled)?.id; // a new chat's harness; rows only mark the ones that differ
-      $('list').innerHTML = shownChats().map((c) => {
+      const state = (c: Chat) => {
         const run = busy.replying.includes(c.id);
-        const unread = !run && c.id !== current && seen[c.id] && c.updated > seen[c.id];
+        return { run, unread: !run && c.id !== current && !!seen[c.id] && c.updated > seen[c.id] };
+      };
+      const PIN = '<svg viewBox="0 0 24 24" class="size-3 shrink-0 self-center text-stone-400" fill="currentColor" aria-label="Pinned"><title>Pinned</title><path d="M16 3a1 1 0 0 1 .7 1.7L15 6.4v4.2l2.7 2.7a1 1 0 0 1-.7 1.7H13v5l-1 2-1-2v-5H7a1 1 0 0 1-.7-1.7L9 10.6V6.4L7.3 4.7A1 1 0 0 1 8 3z"/></svg>';
+      const row = (c: Chat, nested = false) => {
+        const { run, unread } = state(c);
         // A dot, not a pill: pulsing orange while working, solid green for an unread reply
         const dot = run ? '<span class="size-2 shrink-0 animate-pulse rounded-full bg-orange-500" title="Working" aria-label="Working"></span>'
           : unread ? '<span class="size-2 shrink-0 rounded-full bg-green-500" title="New reply" aria-label="New reply"></span>' : '';
@@ -203,10 +254,76 @@ const name = agentName();
         const tip = [c.folder, ...(c.dirs ?? []).map((d) => `+ ${d}`)].filter(Boolean).join('\n');
         const folder = where ? `<span class="block truncate text-xs text-stone-500" title="${esc(tip)}">${where}</span>` : '';
         const preview = c.preview ? `<span class="block truncate text-xs text-stone-500 md:hidden">${esc(c.preview)}</span>` : '';
-        return `<a href="?id=${c.id}" data-chat="${c.id}" class="flex items-center gap-2 px-4 py-3 md:rounded-lg md:px-2 md:py-1.5 ${c.id === current && !selecting ? 'bg-stone-200 dark:bg-stone-800' : 'hover:bg-stone-100 dark:hover:bg-stone-900'} ${!run && !unread && c.id !== current ? 'md:text-stone-600 md:dark:text-stone-400' : ''}">
-          ${box}<span class="min-w-0 flex-1"><span class="flex items-baseline gap-2">${c.harness !== defHarness && harnessMark(c.harness) ? `<span class="shrink-0 self-center" title="${esc(label(c.harness))}">${harnessMark(c.harness)}</span>` : ''}<span class="min-w-0 flex-1 truncate text-sm ${unread ? 'font-semibold' : ''}">${esc(c.title)}</span><span class="shrink-0 text-xs text-stone-500 tabular-nums">${ago(c.updated)}</span></span>${preview}${folder}</span>
+        return `<a href="?id=${c.id}" data-chat="${c.id}" draggable="true" class="flex items-center gap-2 ${nested ? 'rounded-lg px-2 py-2 md:py-1' : 'px-4 py-3 md:rounded-lg md:px-2 md:py-1.5'} ${c.id === current && !selecting ? 'bg-stone-200 dark:bg-stone-800' : 'hover:bg-stone-100 dark:hover:bg-stone-900'} ${!run && !unread && c.id !== current ? 'md:text-stone-600 md:dark:text-stone-400' : ''}">
+          ${box}<span class="min-w-0 flex-1"><span class="flex items-baseline gap-2">${c.harness !== defHarness && harnessMark(c.harness) ? `<span class="shrink-0 self-center" title="${esc(label(c.harness))}">${harnessMark(c.harness)}</span>` : ''}${c.pinned ? PIN : ''}<span class="min-w-0 flex-1 truncate text-sm ${unread ? 'font-semibold' : ''}">${esc(c.title)}</span><span class="shrink-0 text-xs text-stone-500 tabular-nums">${ago(c.updated)}</span></span>${nested ? '' : preview}${nested ? '' : folder}</span>
           ${dot}</a>`;
-      }).join('') || `<p class="px-4 text-sm text-stone-500 md:px-2">${query ? 'No chats match.' : showArchived ? 'Nothing archived.' : 'No chats yet.'}</p>`;
+      };
+      const empty = `<p class="px-4 text-sm text-stone-500 md:px-2">${query ? 'No chats match.' : showArchived ? 'Nothing archived.' : 'No chats yet.'}</p>`;
+      const list = shownChats();
+      // Searching, archived, or picking several: one flat list. Otherwise chats filed under a project nest on its card.
+      const flat = !!(query || showArchived || selecting);
+      // Suggestions: three at a time, each names the chats it would move (first three, then "+N")
+      const title = (id: string) => chats.find((c) => c.id === id)?.title ?? '';
+      $('suggest').innerHTML = flat ? '' : suggestions.slice(0, 3).map((s) => {
+        const names = s.chats.slice(0, 3).map((id) => esc(title(id))).join(' · ') + (s.chats.length > 3 ? ` · +${s.chats.length - 3}` : '');
+        const head = s.kind === 'new' ? `New project <b>${esc(projLabel(s.project))}</b> with ${s.chats.length} chat${s.chats.length === 1 ? '' : 's'}?` : `Move ${s.chats.length} chat${s.chats.length === 1 ? '' : 's'} into <b>${esc(projLabel(s.project))}</b>?`;
+        return `<div class="rounded-xl border border-orange-300/60 bg-orange-50 px-3 py-2.5 text-sm md:mx-0 dark:border-orange-500/30 dark:bg-orange-500/10">
+          <p class="flex items-start gap-2"><span aria-hidden="true">✨</span><span class="min-w-0 flex-1">${head}</span></p>
+          <p class="mt-1 line-clamp-2 text-xs text-stone-500" title="${esc(s.why)}">${names}</p>
+          <div class="mt-2 flex items-center gap-2"><button type="button" data-sug-yes="${esc(s.id)}" class="btn btn-primary px-3 py-1 text-xs">Yes</button><button type="button" data-sug-no="${esc(s.id)}" class="btn px-3 py-1 text-xs">No</button>${s.why ? `<span class="min-w-0 flex-1 truncate text-right text-xs text-stone-500">${esc(s.why)}</span>` : ''}</div>
+        </div>`;
+      }).join('') + (!flat && suggestions.length > 3 ? `<p class="px-4 text-xs text-stone-500 md:px-2">${suggestions.length - 3} more suggestion${suggestions.length === 4 ? '' : 's'} after these</p>` : '');
+      if (flat) { $('list').innerHTML = list.map((c) => row(c)).join('') || empty; return; }
+      const cards = projects
+        .map((p) => ({ p, kids: list.filter((c) => c.project === p.name) }))
+        .filter((x) => x.kids.length)
+        .sort((a, b) => b.kids[0].updated.localeCompare(a.kids[0].updated));
+      const loose = list.filter((c) => !c.project || !projects.some((p) => p.name === c.project));
+      const cutoff = new Date(Date.now() - FADE_DAYS * 86400_000).toISOString();
+      const cardItems = cards.map(({ p, kids: all }) => {
+        // The main thread is the card itself (tap the name); the tree holds the other chats
+        const main = all.find((c) => c.main), kids = all.filter((c) => !c.main), last = all[0];
+        const mainHere = !!main && main.id === current;
+        const isOpen = projOpen.has(p.name), hasCurrent = kids.some((c) => c.id === current);
+        const run = all.some((c) => state(c).run), unread = !run && all.some((c) => state(c).unread);
+        // Same dot as a chat row: pulsing orange while the main thread (or a chat under it) works, green for an unread reply
+        const dot = run ? '<span class="size-2 shrink-0 animate-pulse rounded-full bg-orange-500" title="Working" aria-label="Working"></span>'
+          : unread ? '<span class="size-2 shrink-0 rounded-full bg-green-500" title="New reply" aria-label="New reply"></span>' : '';
+        const quiet = !run && !unread && !mainHere; // read and idle: dimmed on wide screens, like a row
+        // Faded: filed here and untouched for two weeks. Still there, folded under "older" until opened or replied to.
+        const fresh = kids.filter((c) => c.pinned || c.updated >= cutoff || c.id === current || state(c).run || state(c).unread).sort((x, y) => Number(!!y.pinned) - Number(!!x.pinned));
+        const old = kids.filter((c) => !fresh.includes(c));
+        const showOld = olderOpen.has(p.name);
+        const tree = !isOpen ? '' : `<div class="mb-1 ml-4 mr-1 border-l border-stone-200 pl-1.5 dark:border-stone-700">
+          ${fresh.map((c) => row(c, true)).join('')}
+          ${old.length ? `<button type="button" data-proj-older="${esc(p.name)}" class="w-full rounded-lg px-2 py-1 text-left text-xs text-stone-500 hover:bg-stone-100 dark:hover:bg-stone-900">${showOld ? 'Hide older' : `${old.length} older`}</button>` : ''}
+          ${showOld ? old.map((c) => row(c, true)).join('') : ''}
+        </div>`;
+        return `<div data-proj-drop="${esc(p.name)}" class="mx-4 my-2 rounded-xl border bg-white md:mx-0 dark:bg-stone-900/60 ${hasCurrent && !isOpen ? 'border-stone-400 dark:border-stone-500' : 'border-stone-200 dark:border-stone-800'}">
+          <div class="flex items-stretch rounded-xl ${mainHere ? 'bg-stone-200 dark:bg-stone-800' : ''}">
+            <button type="button" data-proj-toggle="${esc(p.name)}" aria-expanded="${isOpen}" aria-label="${isOpen ? 'Hide' : 'Show'} chats in ${esc(projLabel(p.name))}" title="${kids.length ? `${isOpen ? 'Hide' : 'Show'} its ${kids.length} chat${kids.length === 1 ? '' : 's'}` : 'No other chats yet'}" class="flex shrink-0 items-start rounded-l-xl py-2.5 pl-3 pr-1.5 hover:bg-stone-50 dark:hover:bg-stone-900 ${kids.length ? '' : 'opacity-30'}">
+              <svg viewBox="0 0 24 24" class="mt-1 size-3.5 text-stone-400 transition-transform ${isOpen && kids.length ? 'rotate-90' : ''}" fill="none" stroke="currentColor" stroke-width="2.5" aria-hidden="true"><path d="m9 6 6 6-6 6"/></svg>
+            </button>
+            <button type="button" data-proj-main="${esc(p.name)}" title="Open the main thread" class="flex min-w-0 flex-1 items-start gap-2 rounded-r-xl py-2.5 pr-3 text-left ${mainHere ? '' : 'hover:bg-stone-50 dark:hover:bg-stone-900'}">
+              <span class="min-w-0 flex-1">
+                <span class="flex items-baseline gap-2">${main?.pinned ? PIN : ''}<span class="min-w-0 flex-1 truncate text-sm ${unread ? 'font-bold' : 'font-semibold'} ${quiet ? 'md:text-stone-600 md:dark:text-stone-400' : ''}">${esc(projLabel(p.name))}</span><span class="shrink-0 text-xs text-stone-500 tabular-nums">${kids.length ? `${kids.length} · ` : ''}${ago(last.updated)}</span></span>
+                ${p.line ? `<span class="mt-0.5 line-clamp-2 text-xs text-stone-500">${esc(p.line)}</span>` : ''}
+              </span>
+              ${dot ? `<span class="mt-1.5 flex">${dot}</span>` : ''}
+            </button>
+          </div>${kids.length ? tree : ''}</div>`;
+      }).map((html, i) => ({ at: cards[i].kids[0].updated, pin: cards[i].kids.some((c) => c.main && c.pinned), html }));
+      // One list, newest first: a project card sits where its latest chat would. Loose chats untouched for two weeks
+      // fold into "N older" at the bottom (open, working, or unread ones never fold). Dropping a chat on a loose row unfiles it.
+      const looseFresh = loose.filter((c) => c.pinned || c.updated >= cutoff || c.id === current || state(c).run || state(c).unread);
+      const looseOld = loose.filter((c) => !looseFresh.includes(c));
+      const showLooseOld = olderOpen.has('');
+      const looseRow = (c: Chat) => row(c).replace('<a ', '<a data-proj-drop="" ');
+      const items = [...cardItems, ...looseFresh.map((c) => ({ at: c.updated, pin: !!c.pinned, html: looseRow(c) }))]
+        .sort((x, y) => Number(y.pin) - Number(x.pin) || y.at.localeCompare(x.at)); // pinned first, then newest
+      const olderHtml = (looseOld.length ? `<button type="button" data-proj-older="" class="w-full px-4 py-1.5 text-left text-xs text-stone-500 hover:bg-stone-100 md:rounded-lg md:px-2 dark:hover:bg-stone-900">${showLooseOld ? 'Hide older' : `${looseOld.length} older`}</button>` : '')
+        + (showLooseOld ? looseOld.map(looseRow).join('') : '');
+      $('list').innerHTML = (items.map((x) => x.html).join('') + olderHtml) || empty;
     }
 
     function renderView() {
@@ -302,10 +419,29 @@ const name = agentName();
       return `<div class="flex justify-end"><div class="flex min-w-0 max-w-[80%] flex-col items-end gap-1">${media}${bubble}</div></div>`;
     }
 
+    function noteHtml(m: Msg) {
+      if (m.link && /^https?:\/\//i.test(m.link)) {
+        let host = '';
+        let localRedirect = false;
+        try {
+          const u = new URL(m.link);
+          host = u.host;
+          const redirect = u.searchParams.get('redirect_uri') ?? '';
+          localRedirect = /^https?:\/\/(localhost|127\.0\.0\.1)(:|\/|$)/i.test(redirect);
+        } catch {}
+        return `<div class="flex flex-col items-center gap-1.5 py-1 text-center text-xs text-stone-500">
+          <div>A command wants to open a page${host ? ` (<span class="font-medium text-stone-700 dark:text-stone-300">${esc(host)}</span>)` : ''}</div>
+          <a href="${esc(m.link)}" target="_blank" rel="noopener" class="inline-flex items-center gap-1 rounded-full bg-stone-200 px-3 py-1 text-xs font-medium text-stone-800 no-underline hover:bg-stone-300 dark:bg-stone-800 dark:text-stone-200 dark:hover:bg-stone-700">Open the page ↗</a>
+          ${localRedirect ? '<div class="text-[11px] text-stone-400">If it ends on a localhost page, open this on the desktop.</div>' : ''}
+        </div>`;
+      }
+      return `<div class="text-center text-xs text-stone-500">${esc(m.text)}</div>`;
+    }
+
     function messageHtml(m: Msg, i: number) {
+      if (m.role === 'user' && m.fold) return noteHtml({ ...m, role: 'note' }); // Koji's own fold-in turn, not something the user typed
       if (m.role === 'user') return userHtml(m.text);
-      if (m.role === 'note')
-        return `<div class="text-center text-xs text-stone-500">${esc(m.text)}</div>`;
+      if (m.role === 'note') return noteHtml(m);
       if (m.role === 'error') {
         // A usage-limit stop is the last thing in the chat: offer to wait for the reset, or move to another harness.
         const pending = m.limited && i === messages.length - 1 && !working() && !queue.some((q) => q.chatId === current);
@@ -315,17 +451,19 @@ const name = agentName();
           ${m.limitResetAt ? '<button type="button" data-resume="1" class="rounded-full bg-red-200 px-3 py-1 font-medium dark:bg-red-900">Resume at reset</button>' : ''}
           ${to ? `<button type="button" data-fallback="1" class="rounded-full bg-red-200 px-3 py-1 font-medium dark:bg-red-900">Continue on ${esc(to.label)} · ${esc(modelLabel(to.model))}</button>` : ''}
           <button type="button" data-switch-harness="1" class="rounded-full bg-red-200 px-3 py-1 font-medium dark:bg-red-900">Switch harness</button></div>` : '';
-        return `<div class="wrap-anywhere rounded-lg bg-red-100 px-3 py-2 text-sm text-red-800 dark:bg-red-950 dark:text-red-200">${m.limited ? '<b>Limited.</b> ' : ''}${esc(m.text)}${choices}</div>`;
+        return `<div class="whitespace-pre-wrap wrap-anywhere rounded-lg bg-red-100 px-3 py-2 text-sm text-red-800 dark:bg-red-950 dark:text-red-200">${m.limited ? '<b>Limited.</b> ' : ''}${esc(m.text)}${m.alongside ? ` <button type="button" data-chat="${m.alongside}" class="underline">Open thread</button>` : ''}${choices}${m.limited ? '' : `<div class="mt-2 text-xs"><button type="button" data-agent-prompt="${i}" class="rounded-full bg-red-200 px-3 py-1 font-medium dark:bg-red-900" title="Copy a fix-it prompt for ${AGENT} or any agent">Copy prompt</button></div>`}</div>`;
       }
       const asked = [...messages.slice(0, i)].reverse().find((x) => x.role === 'user');
-      const took = asked ? ` · ${span(new Date(m.time).getTime() - new Date(asked.time).getTime())}` : '';
+      const took = asked && !m.alongside ? ` · ${span(new Date(m.time).getTime() - new Date(asked.time).getTime())}` : '';
       // One quiet line: copy icon, then model, time and cost. The harness and exact model id sit in the tooltip.
       const last = m === [...messages].reverse().find((x) => x.role === 'assistant');
       const open = last || metaOpen.has(`${current}:${i}`);
       const effort = m.effort ? ` ${m.effort === 'xhigh' ? 'XHigh' : m.effort[0].toUpperCase() + m.effort.slice(1)}` : '';
-      return `<div class="px-1" ${last ? '' : `data-reply="${i}"`}>${foldHtml(m, i, took)}<div class="md">${m.html ? withCodeCopy(m.html) : esc(m.text)}</div>${pageCard(m.html ?? '', `${current}:${i}`)}
+      const ran = m.alongside ? `<div class="mb-1 truncate text-xs text-stone-500">↳ Ran alongside: “${esc(m.asked ?? '')}” · <button type="button" data-chat="${m.alongside}" class="underline">Open thread</button></div>` : '';
+      return `<div class="px-1" ${last ? '' : `data-reply="${i}"`}>${ran}${foldHtml(m, i, took)}<div class="md">${m.html ? withCodeCopy(m.html) : esc(m.text)}</div>${pageCard(m.html ?? '', `${current}:${i}`)}
         ${open ? `<div class="-ml-1.5 mt-0.5 flex items-center gap-1 text-[11px] text-stone-400 tabular-nums dark:text-stone-500">
           <button type="button" data-copy="${i}" class="grid size-7 shrink-0 place-items-center rounded-md hover:bg-stone-200 hover:text-stone-800 dark:hover:bg-stone-800 dark:hover:text-stone-200" title="Copy" aria-label="Copy"><svg viewBox="0 0 24 24" class="size-3.5" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="9" width="12" height="12" rx="2" /><path d="M5 15H4a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1h10a1 1 0 0 1 1 1v1" /></svg></button>
+          ${canSpeak() ? `<button type="button" data-speak="${i}" class="grid size-7 shrink-0 place-items-center rounded-md hover:bg-stone-200 hover:text-stone-800 dark:hover:bg-stone-800 dark:hover:text-stone-200" title="${speakingIndex === i ? 'Stop reading' : 'Read aloud'}" aria-label="${speakingIndex === i ? 'Stop reading' : 'Read aloud'}">${speakingIndex === i ? STOP_SPEAK_ICON : SPEAKER_ICON}</button>` : ''}
           <span class="min-w-0 truncate" title="${esc(label(m.harness))} · ${esc(m.model)}">${esc(modelLabel(m.model))}${esc(effort)}${took}${m.costUsd != null ? ` · ${money(m.costUsd)}` : ''}</span></div>` : ''}</div>`;
     }
 
@@ -356,15 +494,26 @@ const name = agentName();
         <div class="whitespace-pre-wrap wrap-anywhere rounded-[18px] border border-dashed border-stone-300 px-3 py-2 text-sm text-stone-600 dark:border-stone-700 dark:text-stone-400">${esc(q.message)}</div>
         <div class="-mr-1 mt-0.5 flex items-center justify-end gap-0.5 text-xs text-stone-400 dark:text-stone-500" title="Queued ${ago(q.at)}">
           ${i === 0 && working() ? `<button type="button" data-stop-chat data-send-now class="quiet-act mr-1 flex items-center gap-1 [&_svg]:size-3.5" title="Stop the reply and send this next">${ICON.up}Send now</button>` : ''}
+          ${alongsideOn ? act(`data-alongside="${q.id}"`, 'Run alongside now', ICON.side) : ''}
           ${act(`data-unqueue="${q.id}" data-edit="1"`, 'Edit', ICON.edit)}
           ${act(`data-unqueue="${q.id}"`, 'Remove', ICON.x)}</div></div></div>`)];
     }
 
+    // Side-by-side runs started from this chat that are still replying: one row each, with Open and Stop.
+    function alongsideHtml() {
+      return chats.filter((c) => c.alongsideOf === current && busy.replying.includes(c.id))
+        .map((c) => row('Running alongside', `${esc(c.title.replace(/^Alongside:\s*/, ''))}`,
+          `<button type="button" data-chat="${c.id}" class="quiet-act">Open</button><span>·</span><button type="button" data-stop-side="${c.id}" class="quiet-act">Stop</button>`, ICON.side));
+    }
     // Status rows sit at the end of the timeline (past, now, next); the composer only shows what blocks sending.
     const row = (title: string, detail: string, action = '', icon = ICON.dash) => `<div data-srow class="trow px-1">
       ${small(icon)}<span class="shrink-0 font-medium">${title}</span>${detail ? `<span class="min-w-0 truncate">· ${detail}</span>` : ''}${action ? `<span>·</span>${action.replace('class="quiet-act', 'class="shrink-0 quiet-act')}` : ''}</div>`;
     // A background job is happening now, so it sits before Up next (past, now, next).
-    const jobHtml = () => busy.solo ? [row(`${esc(busy.solo)} running`, '', '<button type="button" data-stop-job class="quiet-act">Stop</button>')] : [];
+    const jobHtml = () => [
+      ...(busy.solo ? [row(`${esc(busy.solo)} running`, '', '<button type="button" data-stop-job class="quiet-act">Stop</button>')] : []),
+      ...leftovers.filter((l) => l.chatId === current).map((l) =>
+        row(`Still running · ${span(Date.now() - new Date(l.started).getTime())}`, esc(l.note), `<button type="button" data-stop-leftover="${esc(l.id)}" class="quiet-act">Stop</button>`)),
+    ];
     function statusHtml(chat: Chat) {
       const out: string[] = [];
       if (!busy.solo && !working() && busy.full) out.push(row('Waiting for room', `${AGENT} is replying in ${busy.replying.length} other chats, so new messages queue`, '', ICON.clock));
@@ -383,19 +532,23 @@ const name = agentName();
       if (!chat) {
         renderStarters();
         $('title').textContent = 'New chat'; $('chat-menu').classList.remove('hidden');
-        for (const b of ['side-chat', 'fresh-chat', 'rename-chat', 'archive-chat', 'delete-chat']) $(b).classList.add('hidden');
+        for (const b of ['side-chat', 'fresh-chat', 'fork-chat', 'pin-chat', 'brief-open', 'project-open', 'rename-chat', 'archive-chat', 'delete-chat']) $(b).classList.add('hidden');
+        toggleBrief(false);
         $('sub').textContent = '';
         field('folder').disabled = false;
         $('thread').innerHTML = ''; $('meter').classList.add('hidden'); $('meter').classList.remove('flex');
         return;
       }
       $('title').textContent = chat.title; $('chat-menu').classList.remove('hidden');
-      for (const b of ['rename-chat', 'archive-chat', 'delete-chat']) $(b).classList.remove('hidden'); $('archive-chat').textContent = chat.archived ? 'Restore' : 'Archive';
+      for (const b of ['pin-chat', 'project-open', 'rename-chat', 'archive-chat', 'delete-chat']) $(b).classList.remove('hidden'); $('pin-chat').textContent = chat.pinned ? 'Unpin' : chat.main ? 'Pin card to top' : 'Pin to top'; $('archive-chat').textContent = chat.archived ? 'Restore' : 'Archive';
       $('sub').textContent = $('sub-menu').textContent = `${chat.turns} message${chat.turns === 1 ? '' : 's'} · ${money(chat.costUsd)} total${chat.folder ? ` · 📁 ${chat.folder}` : ''}${chat.dirs?.length ? ` · ＋ ${chat.dirs.map((d) => d.split(/[\\/]/).filter(Boolean).pop()).join(', ')}` : ''}`;
       $('side-chat').classList.toggle('hidden', !harnesses.find((h) => h.id === chat.harness)?.caps.fork || !chat.turns || !!chat.sideOf);
       $('fresh-chat').classList.toggle('hidden', !chat.turns || !!messages.at(-1)?.restart);
+      $('fork-chat').classList.toggle('hidden', !chat.turns);
+      $('brief-open').classList.toggle('hidden', !chat.project);
+      syncBrief(chat);
       syncPickers(chat);
-      patchThread([...messages.map(messageHtml), ...(working() ? [liveHtml()] : []), ...jobHtml(), ...queuedHtml(), ...statusHtml(chat)]);
+      patchThread([...messages.map(messageHtml), ...(working() ? [liveHtml()] : []), ...jobHtml(), ...alongsideHtml(), ...queuedHtml(), ...statusHtml(chat)]);
       shown = messages.length;
       renderCold(chat);
       if (stick) toBottom();
@@ -470,7 +623,7 @@ const name = agentName();
       const r = await fetch('/api/chats');
       if (r.status === 401) return (location.href = '/login');
       const j = await r.json();
-      chats = j.chats; harnesses = j.harnesses; modelEffort = j.modelEffort; busy = j.busy; queue = j.queue ?? [];
+      chats = j.chats; harnesses = j.harnesses; modelEffort = j.modelEffort; busy = j.busy; leftovers = j.leftovers ?? []; queue = j.queue ?? []; alongsideOn = j.alongside !== false; projects = j.projects ?? []; suggestions = j.suggestions ?? [];
       $('folder-suggestions').innerHTML = (j.folderSuggestions ?? []).map((f: string) => `<option value="${esc(f)}"></option>`).join('');
       if (!field('harness').options.length) fillPickers();
       announce();
@@ -479,14 +632,19 @@ const name = agentName();
 
     // The agent can open a chat or move this one with app/new-chat.mjs: say so, and jump to a chat it opened from here.
     let known: Map<string, string | undefined> | null = null;
+    let knownSent: Map<string, string | undefined> | null = null;
     function announce() {
-      const before = known;
+      const before = known, sentBefore = knownSent;
       known = new Map(chats.map((c) => [c.id, c.folder]));
+      knownSent = new Map(chats.map((c) => [c.id, c.openedAt]));
       if (!before) return;
-      const opened = chats.find((c) => c.openedFrom === current && current && !before.has(c.id));
+      // A chat the agent opened from here, or an existing main thread it sent you back to (a new openedAt)
+      const opened = chats.find((c) => c.openedFrom === current && current && (!before.has(c.id) || (!!c.openedAt && c.openedAt !== sentBefore?.get(c.id))));
       if (opened) {
-        toast(`Now working in ${opened.folder ?? 'Koji’s folder'}`);
-        return open(opened.id);
+        toast(opened.openedAt ? `Moved to ${opened.project ? projLabel(opened.project) : 'a new chat'}${opened.carry ? '. Your message is ready, press Send' : ''}` : `Now working in ${opened.folder ?? 'Koji’s folder'}`);
+        open(opened.id);
+        if (opened.carry) { const text = opened.carry; setTimeout(() => draft(text)); }
+        return;
       }
       const here = chats.find((c) => c.id === current);
       if (here && before.has(here.id) && before.get(here.id) !== here.folder) toast(`Now working in ${here.folder ?? 'Koji’s folder'}`);
@@ -501,6 +659,7 @@ const name = agentName();
     }
 
     function open(id: string | null, isNew = false) {
+      stopSpeaking(); speakingIndex = null;
       if (id !== current) closeSide();
       current = id; pending = null; attacher.reset();
       composingNew = isNew;
@@ -614,11 +773,51 @@ const name = agentName();
       $('menu-toggle').setAttribute('aria-expanded', String(open));
     }
     function toggleFolders(open = $('folders-panel').classList.contains('hidden')) { $('folders-panel').classList.toggle('hidden', !open); }
-    $('menu-toggle').addEventListener('click', () => { toggleFolders(false); toggleMenu(); });
+    $('menu-toggle').addEventListener('click', () => { toggleFolders(false); toggleProjects(false); toggleMenu(); });
     $('folders-open').addEventListener('click', () => toggleFolders(true));
+    // Project…: a short list to file this chat under (active projects first), plus "None" to make it loose again
+    function toggleProjects(open = $('projects-panel').classList.contains('hidden')) {
+      if (open) {
+        const here = chats.find((c) => c.id === current)?.project ?? '';
+        const rank = (s: string) => ['active', 'planning', 'paused', 'done'].indexOf(s);
+        const item = (name: string, text: string, sub = '') => `<button type="button" data-set-proj="${esc(name)}" class="flex w-full items-baseline gap-2 px-3 py-1.5 text-left hover:bg-stone-100 dark:hover:bg-stone-800 ${name === here ? 'font-semibold' : ''}"><span class="w-3 shrink-0">${name === here ? '✓' : ''}</span><span class="min-w-0 flex-1 truncate">${esc(text)}</span><span class="shrink-0 text-xs text-stone-500">${sub}</span></button>`;
+        $('projects-panel').innerHTML = item('', 'None (loose chat)') + [...projects].sort((a, b) => rank(a.status) - rank(b.status) || a.name.localeCompare(b.name))
+          .map((p) => item(p.name, projLabel(p.name), p.status === 'active' ? '' : p.status)).join('');
+      }
+      $('projects-panel').classList.toggle('hidden', !open);
+    }
+    $('project-open').addEventListener('click', () => setTimeout(() => toggleProjects(true)));
+    // Brief: the current chat's project brief in a right-hand panel. It follows the open chat and reloads when the file changes.
+    const briefIsOpen = () => !$('brief-panel').classList.contains('translate-x-full');
+    async function loadBrief(project: string) {
+      const at = projects.find((p) => p.name === project)?.briefAt ?? '';
+      briefShown = { project, at };
+      $('brief-name').textContent = projLabel(project);
+      const r = await fetch(`/api/chats?brief=${encodeURIComponent(project)}`);
+      const j = r.ok ? await r.json() : { html: null, path: '' };
+      if (briefShown?.project !== project) return; // switched chats meanwhile
+      $('brief-sub').textContent = j.html ? `${j.path} · updated ${ago(j.updated)}` : j.path;
+      $('brief-body').innerHTML = j.html ?? `<p class="text-stone-500">No brief yet. ${AGENT} writes one when something is decided in the main thread.</p>`;
+    }
+    function toggleBrief(open = !briefIsOpen()) {
+      const project = chats.find((c) => c.id === current)?.project;
+      if (open && !project) return;
+      $('brief-panel').classList.toggle('translate-x-full', !open);
+      $('brief-panel').setAttribute('aria-hidden', String(!open));
+      $('brief-open').textContent = open ? 'Hide brief' : 'Brief';
+      if (open) loadBrief(project!); else briefShown = null;
+    }
+    function syncBrief(chat: Chat) {
+      if (!briefIsOpen()) return;
+      if (!chat.project) return toggleBrief(false);
+      const at = projects.find((p) => p.name === chat.project)?.briefAt ?? '';
+      if (briefShown?.project !== chat.project || briefShown.at !== at) loadBrief(chat.project);
+    }
+    $('brief-open').addEventListener('click', () => toggleBrief());
+    $('brief-close').addEventListener('click', () => toggleBrief(false));
     // Any pick inside the menu (or a click elsewhere) closes it; a click outside the header's menu area closes Folders too
-    document.addEventListener('click', (e) => { const t = e.target as Element; if (!t.closest('#chat-menu') || t.closest('.menu-item')) toggleMenu(false); if (!t.closest('#chat-menu')) toggleFolders(false); });
-    document.addEventListener('keydown', (e) => { if (e.key === 'Escape') { togglePanel(false); toggleMenu(false); toggleFolders(false); } });
+    document.addEventListener('click', (e) => { const t = e.target as Element; if (!t.closest('#chat-menu') || t.closest('.menu-item')) toggleMenu(false); if (!t.closest('#chat-menu')) { toggleFolders(false); toggleProjects(false); } });
+    document.addEventListener('keydown', (e) => { if (e.key === 'Escape') { togglePanel(false); toggleBrief(false); toggleMenu(false); toggleFolders(false); toggleProjects(false); } });
     function syncNote() {
       const h = harnesses.find((x) => x.id === field('harness').value);
       $('harness-note').textContent = h?.note ?? '';
@@ -654,9 +853,18 @@ const name = agentName();
       term: line('<path d="M4 7l5 5-5 5M12 18h8" />'), list: line('<path d="M9 6h11M9 12h11M9 18h11M4 6h.01M4 12h.01M4 18h.01" />'),
       dash: line('<circle cx="12" cy="12" r="8" stroke-dasharray="3 3" />'), clock: line('<circle cx="12" cy="12" r="8" /><path d="M12 8v4l3 2" />'),
       hide: line('<path d="M6 15l6-6 6 6" />'), show: line('<path d="M6 9l6 6 6-6" />'), full: line('<path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5" />'),
+      side: line('<path d="M7 4v16M17 4v16M4 8h6M14 16h6" />'),
       open: line('<path d="M14 4h6v6M20 4l-9 9M18 14v5H5V6h5" />'), chat: line('<path d="M5 5h14v10H9l-4 4z" />') };
     // Status-row icon: the same line icon at text size, quiet gray.
     const small = (svg: string, cls = '') => `<span class="grid size-3.5 shrink-0 place-items-center text-stone-500 ${cls} [&>svg]:size-3.5">${svg}</span>`;
+
+    // Undo for a side-by-side run started by trigger words: it stops, and the message goes back in the queue.
+    async function undoAlongside(id: string) {
+      const r = await fetch('/api/chats', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ action: 'unalongside', id }) });
+      const j = await r.json().catch(() => ({}));
+      toast(r.ok ? 'Back in the queue' : j.error ?? 'Could not undo it');
+      await loadList(); renderThread();
+    }
 
     // Sending.
     async function send() {
@@ -667,6 +875,7 @@ const name = agentName();
         return;
       }
       if (text === '/clear') { t.value = ''; grow(); refClose(); return clearNow(); }
+      if (text === '/fork') { t.value = ''; grow(); refClose(); return forkNow(); }
       const id = await ensureChat();
       if (!id) return;
       streamText = ''; streamLines = []; stepsOpen = false;
@@ -675,6 +884,7 @@ const name = agentName();
       if (!r.ok) toast(j.error ?? `Error ${r.status}`);
       else {
         if (j.queued) toast('Queued: it runs as soon as there’s room');
+        else if (j.alongside) toast('Running alongside', { label: 'Undo', run: () => undoAlongside(j.alongside) });
         t.value = ''; attacher.reset(); pending = null; grow();
         if (id !== current) { await loadList(); open(id); } else { await loadList(); await loadChat(true); }
       }
@@ -682,11 +892,19 @@ const name = agentName();
     form.onsubmit = (e) => { e.preventDefault(); send(); };
     const grow = () => { const t = $('msg'); t.style.height = 'auto'; t.style.height = `${t.scrollHeight}px`; };
     $('msg').addEventListener('input', () => { grow(); renderBusy(); });
+    $('msg').addEventListener('paste', (e) => {
+      const clip = (e as ClipboardEvent).clipboardData?.getData('text') ?? '';
+      if (!looksSecret(clip)) return;
+      const t = $('msg') as HTMLTextAreaElement;
+      const before = t.value;
+      toast('That looks like a key or token. Chats are saved in the repo.', { label: 'Remove', run: () => { t.value = before; grow(); renderBusy(); t.focus(); } });
+    });
     // "@word" in the composer: pick a chat, note or page and its path goes in as plain text.
     const refsEl = $('refs');
     // A leading "/" lists commands instead: /clear, then the skills a person can call (this chat's folder first, then Koji's).
-    let refHits: { kind: string; label: string; path: string; cmd?: string }[] = [], refSel = 0, refSeq = 0;
+    let refHits: { kind: string; label: string; path: string; cmd?: string; paste?: boolean }[] = [], refSel = 0, refSeq = 0, colonArmed = false;
     const slashQuery = () => ($('msg') as HTMLTextAreaElement).value.match(/^\/([\w:-]*)$/);
+    const colonQuery = () => ($('msg') as HTMLTextAreaElement).value.match(/^:([\w-]*)$/);
     let skillCache: { folder: string; list: { name: string; description: string }[] } | null = null;
     async function commands() {
       const folder = field('folder').value.trim();
@@ -695,10 +913,11 @@ const name = agentName();
         if (j) skillCache = { folder, list: j.skills };
       }
       return [{ kind: 'cmd', cmd: 'clear', label: '/clear', path: 'Fresh start: same chat, new session' },
+        { kind: 'cmd', cmd: 'fork', label: '/fork', path: 'New chat from the last reply; this one stays' },
         ...(skillCache?.list ?? []).map((k) => ({ kind: 'cmd', cmd: k.name, label: `/${k.name}`, path: k.description }))];
     }
     const refQuery = () => { const t = $('msg') as HTMLTextAreaElement; return t.value.slice(0, t.selectionStart).match(/(?:^|\s)@([^\s@]*)$/); };
-    const refClose = () => { refHits = []; refsEl.classList.add('hidden'); };
+    const refClose = () => { refHits = []; colonArmed = false; refsEl.classList.add('hidden'); };
     const refDraw = () => {
       refsEl.innerHTML = refHits.map((r, i) => `<button type="button" data-i="${i}" class="flex w-full items-baseline gap-2 px-3 py-2 text-left ${i === refSel ? 'ref-on bg-stone-100 dark:bg-stone-800' : ''}">`
         + (r.cmd ? `<span class="shrink-0 font-medium">${esc(r.label)}</span><span class="truncate text-xs text-stone-500">${esc(r.path)}</span>`
@@ -706,11 +925,21 @@ const name = agentName();
       refsEl.querySelector('.ref-on')?.scrollIntoView({ block: 'nearest' });
       refsEl.classList.toggle('hidden', !refHits.length);
     };
-    const refPick = (i: number) => {
+    const refPick = async (i: number) => {
       const t = $('msg') as HTMLTextAreaElement, m = refQuery(), r = refHits[i];
+      if (r?.paste) {
+        refClose();
+        const j = await fetch(`/api/skills?body=${encodeURIComponent(r.cmd!)}&folder=${encodeURIComponent(field('folder').value.trim())}`).then((x) => x.json()).catch(() => null);
+        const body = j?.body ?? '';
+        if (body.length > 8000) toast('Long skill: consider /name instead');
+        t.value = body ? `${body}\n\n---\n` : ''; grow(); renderBusy(); t.focus();
+        t.selectionStart = t.selectionEnd = t.value.length;
+        return;
+      }
       if (r?.cmd) {
         refClose();
         if (r.cmd === 'clear') { t.value = ''; grow(); renderBusy(); clearNow(); }
+        else if (r.cmd === 'fork') { t.value = ''; grow(); renderBusy(); forkNow(); }
         else { t.value = `/${r.cmd} `; grow(); renderBusy(); t.focus(); }
         return;
       }
@@ -729,6 +958,17 @@ const name = agentName();
         refHits = [...all.filter((c) => c.cmd.startsWith(q)), ...all.filter((c) => !c.cmd.startsWith(q) && c.cmd.includes(q))]; refSel = 0;
         return refDraw();
       }
+      const cl = colonQuery();
+      if (cl) {
+        const seq = ++refSeq;
+        await commands(); // ensures skillCache is filled for this folder
+        if (seq !== refSeq || !colonQuery()) return;
+        const q = cl[1].toLowerCase();
+        colonArmed = q.length > 0;
+        const all = (skillCache?.list ?? []).map((k) => ({ kind: 'cmd', cmd: k.name, label: `:${k.name}`, path: k.description, paste: true }));
+        refHits = [...all.filter((c) => c.cmd.startsWith(q)), ...all.filter((c) => !c.cmd.startsWith(q) && c.cmd.includes(q))]; refSel = 0;
+        return refDraw();
+      }
       const m = refQuery();
       if (!m) return refClose();
       const seq = ++refSeq;
@@ -740,8 +980,9 @@ const name = agentName();
     $('msg').addEventListener('keydown', (e) => {
       const k = e as KeyboardEvent;
       if (refHits.length) {
-        if (k.key === 'ArrowDown' || k.key === 'ArrowUp') { k.preventDefault(); refSel = (refSel + (k.key === 'ArrowDown' ? 1 : refHits.length - 1)) % refHits.length; refDraw(); return; }
-        if (k.key === 'Enter' || k.key === 'Tab') { k.preventDefault(); k.stopImmediatePropagation(); refPick(refSel); return; }
+        if (k.key === 'ArrowDown' || k.key === 'ArrowUp') { k.preventDefault(); colonArmed = true; refSel = (refSel + (k.key === 'ArrowDown' ? 1 : refHits.length - 1)) % refHits.length; refDraw(); return; }
+        if (k.key === 'Enter' && refHits[refSel]?.paste && !colonArmed) { refClose(); }
+        else if (k.key === 'Enter' || k.key === 'Tab') { k.preventDefault(); k.stopImmediatePropagation(); refPick(refSel); return; }
         if (k.key === 'Escape') { k.preventDefault(); refClose(); return; }
       }
       // Enter sends on a keyboard; on touch screens Enter is a new line and the button sends.
@@ -776,12 +1017,30 @@ const name = agentName();
     $('fresh-chat').onclick = freshChat;
     // /clear: the same fresh start. A chat with no messages yet has nothing to clear.
     function clearNow() { if (current) freshChat(); else toast('Nothing to clear yet'); }
+    // /fork: a new chat with this conversation up to its last finished reply. The original stays as it is.
+    async function forkNow() {
+      if (!current) return toast('Nothing to fork yet');
+      const srcId = current;
+      const r = await fetch('/api/chats', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ action: 'fork', id: srcId }) });
+      const j = await r.json().catch(() => ({}));
+      if (!r.ok) return toast(j.error ?? 'Could not fork');
+      await loadList(); open(j.chat.id);
+      toast('Forked. The original is unchanged', { label: 'Back', run: () => open(srcId) });
+    }
+    $('fork-chat').onclick = forkNow;
     async function archiveChats(ids: string[], archived: boolean) {
       const r = await fetch('/api/chats', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ action: 'archive', ids, archived }) });
       if (!r.ok) return toast((await r.json().catch(() => ({}))).error ?? 'Could not archive');
       toast(archived ? `Archived ${ids.length}` : `Restored ${ids.length}`);
       await loadList();
     }
+    $('pin-chat').onclick = async () => {
+      const c = chats.find((x) => x.id === current);
+      if (!c) return;
+      const r = await fetch('/api/chats', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ action: 'pin', ids: [c.id], pinned: !c.pinned }) });
+      if (!r.ok) return toast('Could not pin');
+      await loadList(); renderThread();
+    };
     $('archive-chat').onclick = async () => {
       const c = chats.find((x) => x.id === current);
       if (!c) return;
@@ -832,6 +1091,23 @@ const name = agentName();
       await loadList();
       toast(failed ? `Deleted ${ids.length - failed}, ${failed} failed` : `Deleted ${ids.length}`);
     };
+    // Drag a chat onto a project card to file it there, or onto any loose chat row to make it loose again.
+    $('list').addEventListener('dragstart', (e) => {
+      const a = (e.target as HTMLElement).closest('[data-chat]') as HTMLElement | null;
+      if (a && e.dataTransfer) { e.dataTransfer.setData('text/koji-chat', a.dataset.chat!); e.dataTransfer.effectAllowed = 'move'; }
+    });
+    const dropOf = (e: DragEvent) => (e.dataTransfer?.types.includes('text/koji-chat') ? ((e.target as HTMLElement).closest('[data-proj-drop]') as HTMLElement | null) : null);
+    let dropHi: HTMLElement | null = null;
+    const hi = (el: HTMLElement | null) => { dropHi?.classList.remove('ring-2', 'ring-orange-400'); dropHi = el; el?.classList.add('ring-2', 'ring-orange-400'); };
+    $('list').addEventListener('dragover', (e) => { const t = dropOf(e); if (t) { e.preventDefault(); hi(t); } else hi(null); });
+    $('list').addEventListener('dragleave', (e) => { if (!$('list').contains(e.relatedTarget as Node)) hi(null); });
+    $('list').addEventListener('drop', (e) => {
+      const t = dropOf(e); hi(null);
+      if (!t) return;
+      e.preventDefault();
+      const id = e.dataTransfer!.getData('text/koji-chat'), to = t.dataset.projDrop || null;
+      if ((chats.find((c) => c.id === id)?.project ?? null) !== to) fileChats([id], to);
+    });
     // Right-click a chat in the list to rename it.
     $('list').addEventListener('contextmenu', (e) => {
       const a = (e.target as HTMLElement).closest('[data-chat]') as HTMLElement | null;
@@ -843,7 +1119,36 @@ const name = agentName();
     document.addEventListener('click', async (e) => {
       const el = e.target as HTMLElement;
       const a = el.closest('[data-chat]') as HTMLElement | null;
-      if (a && selecting && a.parentElement?.id === 'list') {
+      const sug = el.closest('[data-sug-yes],[data-sug-no]') as HTMLElement | null;
+      if (sug) {
+        const yes = !!sug.dataset.sugYes, sid = sug.dataset.sugYes ?? sug.dataset.sugNo!;
+        sug.closest('div')?.querySelectorAll('button').forEach((b) => ((b as HTMLButtonElement).disabled = true));
+        const r = await fetch('/api/chats', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ action: 'suggestion', sid, yes }) });
+        const j = await r.json().catch(() => ({}));
+        if (!r.ok) toast(j.error ?? 'Could not do that');
+        else if (yes) { toast(`Filed ${j.filed} under ${projLabel(j.project)}`); projOpen.has(j.project) || projOpen.flip(j.project); }
+        else toast('Got it, won’t ask again');
+        await loadList();
+        return;
+      }
+      const pm = el.closest('[data-proj-main]') as HTMLElement | null;
+      if (pm) {
+        const name = pm.dataset.projMain!;
+        const had = chats.find((c) => c.main && c.project === name && !c.archived);
+        if (had) return open(had.id);
+        const r = await fetch('/api/chats', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ action: 'main', project: name }) });
+        const j = await r.json().catch(() => ({}));
+        if (!r.ok) return toast(j.error ?? 'Could not open the main thread');
+        await loadList();
+        return open(j.chat.id);
+      }
+      const tog = el.closest('[data-proj-toggle]') as HTMLElement | null;
+      if (tog) { projOpen.flip(tog.dataset.projToggle!); renderList(); return; }
+      const older = el.closest('[data-proj-older]') as HTMLElement | null;
+      if (older) { olderOpen.flip(older.dataset.projOlder!); renderList(); return; }
+      const setProj = el.closest('[data-set-proj]') as HTMLElement | null;
+      if (setProj && current) { toggleProjects(false); await fileChats([current], setProj.dataset.setProj || null); return; }
+      if (a && selecting && a.closest('#list')) {
         e.preventDefault();
         const id = a.dataset.chat!;
         if (!picked.delete(id)) picked.add(id);
@@ -873,14 +1178,27 @@ const name = agentName();
         return;
       }
       if (el.closest('[data-stop-job]')) { if (await postJson('/api/control', { action: 'stop' })) toast('Stopped'); return; }
+      const sl = el.closest('[data-stop-leftover]') as HTMLElement | null;
+      if (sl) { if (await postJson('/api/control', { action: 'stop-leftover', id: sl.dataset.stopLeftover })) { toast('Stopped'); await loadList(); renderThread(); } return; }
       if (el.closest('[data-stop-chat]')) {
-        if (current && await postJson('/api/control', { action: 'stop', chatId: current })) toast(el.closest('[data-send-now]') ? 'Stopped: your next message starts now' : 'Stopped');
+        if (current && await postJson('/api/control', { action: 'stop', chatId: current, sendNow: !!el.closest('[data-send-now]') })) toast(el.closest('[data-send-now]') ? 'Stopped: your next message starts now' : 'Stopped');
         return;
       }
       if (el.closest('[data-new-chat]')) { $('new-btn').click(); return; }
       if (el.closest('[data-fresh-chat]')) { freshChat(); return; }
       const st = el.closest('[data-starter]') as HTMLElement | null;
       if (st) { const t = $('msg') as HTMLTextAreaElement; t.value = `Let's look at ${st.dataset.starter} (${st.dataset.title}). `; grow(); renderBusy(); t.focus(); t.selectionStart = t.selectionEnd = t.value.length; return; }
+      const al = el.closest('[data-alongside]') as HTMLElement | null;
+      if (al) {
+        const r = await fetch('/api/chats', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ action: 'alongside', qid: al.dataset.alongside }) });
+        const j = await r.json().catch(() => ({}));
+        if (!r.ok) return toast(j.error ?? 'Could not start it');
+        toast(j.queued ? `Couldn’t start it, so it’s back in the queue: ${j.note}` : 'Running alongside');
+        await loadList(); renderThread();
+        return;
+      }
+      const ss = el.closest('[data-stop-side]') as HTMLElement | null;
+      if (ss) { if (await postJson('/api/control', { action: 'stop', chatId: ss.dataset.stopSide })) toast('Stopped'); await loadList(); renderThread(); return; }
       const u = el.closest('[data-unqueue]') as HTMLElement | null;
       if (u) {
         const r = await fetch('/api/chats', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ action: 'unqueue', qid: u.dataset.unqueue }) });
@@ -903,9 +1221,31 @@ const name = agentName();
       if (zoomBtn) { openPageViewer(zoomBtn.dataset.zoom!); return; }
       const fold = el.closest('[data-fold]') as HTMLElement | null;
       if (fold) { const k = fold.dataset.fold!; if (!foldOpen.delete(k)) foldOpen.add(k); renderThread(); return; }
+      const sp = el.closest('[data-speak]') as HTMLElement | null;
+      if (sp) {
+        const i = Number(sp.dataset.speak);
+        if (speakingIndex === i) { stopSpeaking(); speakingIndex = null; renderThread(); return; }
+        speakingIndex = i; renderThread();
+        speak(messages[i]?.text ?? '', () => { if (speakingIndex === i) { speakingIndex = null; renderThread(); } });
+        return;
+      }
+      // Copy prompt on an error: a fix-it prompt with this chat's details, for this app or any agent
+      const ap = el.closest('[data-agent-prompt]') as HTMLElement | null;
+      if (ap) {
+        const m = messages[Number(ap.dataset.agentPrompt)], chat = chats.find((c) => c.id === current);
+        if (!m || !chat) return;
+        const asked = [...messages.slice(0, Number(ap.dataset.agentPrompt))].reverse().find((x) => x.role === 'user');
+        copyAgentPrompt({
+          what: `A chat turn failed in the chat "${chat.title}"`,
+          error: m.text, when: m.time,
+          context: [`Chat id: ${chat.id}`, `Harness: ${chat.harness} · ${chat.model}${chat.effort ? ` · ${chat.effort}` : ''}`, ...(chat.folder ? [`Chat folder: ${chat.folder}`] : []), ...(asked ? [`The message it was answering: ${asked.text.slice(0, 300)}`] : [])],
+          look: [`archive/chats/*/${chat.id}.jsonl (this chat)`, 'logs/*-chat.jsonl (the newest one near that time)', 'app/src/lib/chats.ts, app/src/lib/engine.ts, app/src/lib/queue.ts'],
+        });
+        return;
+      }
       const c = el.closest('[data-copy], [data-copy-code]') as HTMLElement | null;
       if (c) {
-        const text = c.dataset.copy != null ? messages[Number(c.dataset.copy)]?.text ?? '' : c.nextElementSibling?.textContent ?? '';
+        const text = c.dataset.copy != null ? messages[Number(c.dataset.copy)]?.text ?? '' : originalText(c.nextElementSibling);
         try { await navigator.clipboard.writeText(text); }
         catch { // no clipboard API over plain http (e.g. a phone on Tailscale)
           const ta = Object.assign(document.createElement('textarea'), { value: text });
@@ -939,7 +1279,7 @@ const name = agentName();
       const parts = sideMsgs.map((m) => m.role === 'user'
         ? `<div class="flex justify-end"><div class="max-w-[85%] whitespace-pre-wrap wrap-anywhere rounded-[20px] bg-amber-100 px-3.5 py-2.5 text-sm dark:bg-amber-950">${esc(m.text)}</div></div>`
         : m.role === 'error' ? `<div class="wrap-anywhere rounded-lg bg-red-100 px-3 py-2 text-sm text-red-800 dark:bg-red-950 dark:text-red-200">${esc(m.text)}</div>`
-        : m.role === 'note' ? `<div class="text-center text-xs text-stone-500">${esc(m.text)}</div>`
+        : m.role === 'note' ? noteHtml(m)
         : `<div class="md px-1 text-sm">${m.html ?? esc(m.text)}</div>`);
       if (run) parts.push(`<div class="px-1 text-sm"><div class="whitespace-pre-wrap wrap-anywhere">${esc(sideStream)}</div><span class="animate-pulse text-stone-500">${sideStream ? 'Working' : `${AGENT} is thinking`}</span></div>`);
       $('side-thread').innerHTML = parts.join('') || `<p class="text-sm text-stone-500">Ask anything about this chat. The answer stays here; the main chat doesn't change.</p>`;
@@ -999,8 +1339,17 @@ const name = agentName();
       await loadList(); await loadChat();
       if (sideOpen()) await loadSide();
     });
+    es.addEventListener('leftovers', async () => {
+      if (document.activeElement instanceof HTMLSelectElement) return;
+      await loadList(); renderThread();
+    });
     es.addEventListener('chat', (e) => {
       const d = JSON.parse((e as MessageEvent).data);
+      if (d.reload) {
+        if (d.chatId === current && !(document.activeElement instanceof HTMLSelectElement)) void loadChat();
+        if (d.chatId === sideId && sideOpen()) void loadSide();
+        return;
+      }
       if (sideId && d.chatId === sideId) { if (d.delta) { sideStream += d.delta; renderSide(); } return; }
       if (d.chatId !== current) return;
       const stick = nearBottom();
@@ -1041,6 +1390,7 @@ const name = agentName();
       setTimeout(() => draft(decodeURIComponent(hash.slice(7))));
     }
 
+    addEventListener('pagehide', () => stopSpeaking());
     renderView();
     loadList().then(() => loadChat(true));
   </script>

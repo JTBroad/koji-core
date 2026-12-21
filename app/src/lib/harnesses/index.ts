@@ -362,7 +362,7 @@ const AGY_CMD = process.platform === 'win32' && process.env.LOCALAPPDATA && fs.e
 // chain, redirect or run a subcommand (PowerShell runs "(...)" in an argument). Quoted text may hold those, since both
 // sh and PowerShell take them literally there: '...' anything but ', "..." anything but " $ ` (which still expand).
 // PowerShell also reads curly quotes (‘ ’ ‚ ‛ “ ” „) as quotes, so they're barred everywhere to keep both readings in step.
-// So rg -i "geek|protection" memory/ works. (Checked on agy 1.5.18: "Get-ChildItem x; date" is denied by a rule built this way.)
+// So rg -i "alpha|beta" memory/ works. (Checked on agy 1.5.18: "Get-ChildItem x; date" is denied by a rule built this way.)
 // On Windows agy runs PowerShell, so the read-only PowerShell names are granted next to their Unix ones.
 const AGY_ARGS = '( ([^;&|`$<>()"\'‘’‚‛“”„\\r\\n]|"[^"`$‘’‚‛“”„\\r\\n]*"|\'[^\'‘’‚‛“”„\\r\\n]*\')*)?';
 const AGY_READ = ['ls', 'dir', 'cat', 'type', 'date', 'grep', 'rg', 'pwd', 'Get-ChildItem', 'Get-Content', 'Get-Item', 'Get-Date', 'Get-Location', 'Test-Path', 'Select-String'];
@@ -484,6 +484,12 @@ const agy: Adapter = {
       st.deniedLast = false;
       const line = [u ? `${u.total_tokens ?? 0} tokens` : '', denied ? `denied: ${denied}` : '', res.error ? `error: ${short(res.error, 200)}` : ''].filter(Boolean).join(' · ') || undefined;
       const done = { ok: res.status === 'SUCCESS' && !!text, costUsd: null, text, sessionId: res.conversation_id || st.conv, retry };
+      // Out of quota (seen 2026-12-19): "Individual quota reached. ... Resets in 136h24m44s." Report it as a limit with its reset time.
+      if (/quota/i.test(res.error ?? '')) {
+        const m = /resets in (?:(\d+)h)?(?:(\d+)m)?(?:(\d+)s)?/i.exec(res.error);
+        const secs = m && m[0].length > 10 ? (+(m[1] ?? 0)) * 3600 + (+(m[2] ?? 0)) * 60 + (+(m[3] ?? 0)) : 0;
+        return { line, done, limit: { resetsAt: secs ? new Date(Date.now() + secs * 1000).toISOString() : null } };
+      }
       if (!st.chat && text) return { line: short(text, 160), done };
       return { line, done };
     }

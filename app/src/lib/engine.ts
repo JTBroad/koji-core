@@ -2,8 +2,8 @@ import { EventEmitter } from 'node:events';
 import fs from 'node:fs';
 import path from 'node:path';
 import { spawn as crossSpawn } from 'cross-spawn';
-import { spawn, type ChildProcess } from 'node:child_process';
-import { KOJI_HOME, LOGS_DIR, ensureDir } from './paths';
+import { spawn, execFileSync, type ChildProcess } from 'node:child_process';
+import { KOJI_HOME, LOGS_DIR, STATE_DIR, ensureDir, readJson, writeJson } from './paths';
 import { getControl, effortFor, type CycleJob } from './control';
 import { canonicalModel, currentModels } from './models';
 import { appendRun, lastRunEnded, monthSpendUsd, readRuns, type Job, type Run } from './runs';
@@ -15,9 +15,10 @@ import os from 'node:os';
 import { named } from './identity';
 import { expandSlash } from './skills';
 import { EFFORT_REFUSED, effortUnsupported, rememberEffortUnsupported } from './effort-support';
-import { getChat, folderPreamble, sessionIdFor, clearPendingMove, appendMessage, archiveBytes, markSeen, sessionOf, priorTotal, withHandoff, forkSource } from './chats';
+import { getChat, folderPreamble, mainPreamble, sessionIdFor, clearPendingMove, appendMessage, archiveBytes, markSeen, sessionOf, priorTotal, withHandoff, forkSource, chatArchiveFile, readMessages, markLanded, foldPrompt, type ChatMeta } from './chats';
+import { browserCommand } from '../../open-url.mjs';
 import { listInbox, createItem, deleteItem, markedForDelete, sweepRepeats, sweepChatReports, stampChat, getItem, itemRunner } from './inbox';
-import { listQueue, unqueue } from './queue';
+import { listQueue, unqueue, enqueue } from './queue';
 import { sendDueReminders, dueScheduled, scheduledStarted } from './reminders';
 import { cleanWorkpads } from './workpads';
 import { autoUpdate } from './engineupdate';
@@ -34,6 +35,9 @@ const TICK_MS = 60 * 1000; // cheap: file and git checks only; models run only w
 const RETRY_AFTER_FAIL_MS = 2 * 3600 * 1000; // a failed/stopped run waits this long before the clock retries
 const LIMIT_RETRY_AFTER_MS = 60_000; // a run stopped on a usage limit retries this long after the reset
 const COMMIT_PREFIX: Record<CycleJob, string> = { dream: 'dream cycle', improve: 'improve' };
+
+const NOTHING_TO_FOLD = 'Nothing to fold in.'; // run() answer for a fold-in whose answers another fold-in already took
+const SIDE_NOTE = '[Koji: this is a side-by-side run. The main chat may still be working on its own request; leave that to it and only handle the message below. Your answer is posted into the main chat. If you change files, end with a line "Files changed:" listing them.]';
 
 const PROMPTS: Record<Job, string> = {
   dream:
@@ -62,6 +66,60 @@ const short = (s: unknown, n: number) => {
   return t.length > n ? t.slice(0, n - 1) + '…' : t;
 };
 
+/** Stop a process and everything it started. */
+function killTree(pid: number, child?: ChildProcess) {
+  if (process.platform === 'win32') {
+    spawn('taskkill', ['/pid', String(pid), '/T', '/F'], { windowsHide: true });
+  } else {
+    try { process.kill(-pid, 'SIGTERM'); } catch { try { child?.kill('SIGTERM'); } catch { try { process.kill(pid, 'SIGTERM'); } catch { /* already gone */ } } }
+  }
+}
+
+export type Leftover = { id: string; pid: number; pids?: number[]; chatId: string | null; job: Run['job']; harness: string; started: string; note: string };
+const LEFTOVERS_FILE = path.join(STATE_DIR, 'leftovers.json');
+const LEFTOVER_MAX_MS = 24 * 3600_000; // drop old entries on load so pid reuse never kills a stranger
+
+function pidAlive(pid: number): boolean {
+  try { process.kill(pid, 0); return true; } catch { return false; }
+}
+
+/** Collect descendant PIDs of `rootPid` on Windows, so Stop can still kill orphans after the harness exits. */
+function descendantPids(rootPid: number): number[] {
+  if (process.platform !== 'win32') return [];
+  try {
+    const out = execFileSync(
+      'powershell',
+      ['-NoProfile', '-Command', 'Get-CimInstance Win32_Process | ForEach-Object { "$($_.ProcessId),$($_.ParentProcessId)" }'],
+      { encoding: 'utf8', windowsHide: true, timeout: 4000 },
+    );
+    const children = new Map<number, number[]>();
+    for (const line of out.split(/\r?\n/)) {
+      const [p, pp] = line.split(',').map(Number);
+      if (!Number.isFinite(p) || !Number.isFinite(pp)) continue;
+      if (!children.has(pp)) children.set(pp, []);
+      children.get(pp)!.push(p);
+    }
+    const found: number[] = [];
+    const queue = [rootPid];
+    const seen = new Set<number>([rootPid]);
+    while (queue.length) {
+      const cur = queue.shift()!;
+      for (const ch of children.get(cur) ?? []) {
+        if (seen.has(ch)) continue;
+        seen.add(ch);
+        found.push(ch);
+        queue.push(ch);
+      }
+    }
+    return found;
+  } catch { return []; }
+}
+
+function leftoverAlive(l: Leftover): boolean {
+  if (l.pids?.length) return l.pids.some(pidAlive) || pidAlive(l.pid);
+  return pidAlive(l.pid);
+}
+
 export interface Current {
   run: Run;
   log: string[];
@@ -72,6 +130,7 @@ export interface Current {
 class Engine extends EventEmitter {
   /** Every job running now, by run id. Chats may overlap each other and one cycle (up to `maxChats` chats); cycles run one at a time. */
   active = new Map<string, Current>();
+  private leftovers = new Map<string, Leftover>(); // processes that outlived their reply (see grace); Stop ends them
   private timer: NodeJS.Timeout | null = null;
   private pending = new Map<string, string>(); // path -> commit message, held while a job runs
   private scanItems: ScanItem[] = []; // items the running scan was given
@@ -85,6 +144,8 @@ class Engine extends EventEmitter {
     const all = [...this.active.values()];
     return all.find((a) => a.run.job !== 'chat') ?? all[all.length - 1] ?? null;
   }
+
+  sendNext: string | null = null; // Send now: this chat's queued message starts before any other chat's (cleared once it starts)
 
   /** Chat ids replying right now. */
   get chatsReplying(): string[] {
@@ -108,8 +169,9 @@ class Engine extends EventEmitter {
       return solo ? named(`Busy: Koji is running the ${solo} job.`) : named(`Busy: Koji is replying in ${all.length} chat${all.length === 1 ? '' : 's'}.`);
     }
     if (chatId && this.chatsReplying.includes(chatId)) return 'This chat is still replying.';
+    if (chatId && getChat(chatId)?.alongsideOf) return null; // side-by-side runs aren't capped by design; delete this line to cap them
     const max = getControl().maxChats;
-    const replying = this.chatsReplying.length;
+    const replying = this.chatsReplying.filter((id) => !getChat(id)?.alongsideOf).length; // side runs don't take a slot either
     if (replying >= max) return named(`Busy: Koji is already replying in ${replying} chats (the limit is ${max}: maxChats in state/control.json).`);
     return null;
   }
@@ -119,14 +181,31 @@ class Engine extends EventEmitter {
   drainQueue() {
     if (this.draining) return;
     const started = new Set<string>();
-    for (const q of listQueue()) {
+    const all = listQueue();
+    if (this.sendNext && !all.some((q) => q.chatId === this.sendNext)) this.sendNext = null;
+    // Send now: that chat's messages go first, so another chat's older message can't take the slot its Stop freed
+    for (const q of this.sendNext ? [...all.filter((q) => q.chatId === this.sendNext), ...all.filter((q) => q.chatId !== this.sendNext)] : all) {
       if (q.notBefore && new Date(q.notBefore).getTime() > Date.now()) { started.add(q.chatId); continue; } // waiting for a reset time; later messages in this chat wait behind it
       if (started.has(q.chatId) || this.blockedFor('chat', q.chatId)) continue; // keep order within a chat
       unqueue(q.id);
-      const err = this.run('chat', 'queue', { chatId: q.chatId, message: q.message });
-      if (err && getChat(q.chatId)) appendMessage(q.chatId, { time: new Date().toISOString(), role: 'error', text: `Your queued message couldn't run: ${err}` });
+      const err = this.run('chat', 'queue', { chatId: q.chatId, message: q.message, fold: q.fold });
+      if (!err && q.chatId === this.sendNext) this.sendNext = null;
+      // The error keeps the message's text: it left the queue and never became a user line, so this is the only copy
+      if (err && err !== NOTHING_TO_FOLD && getChat(q.chatId)) appendMessage(q.chatId, { time: new Date().toISOString(), role: 'error', text: `Your queued message couldn't run: ${err}${q.fold ? '' : `\n\nIt said:\n${q.message}`}` });
       started.add(q.chatId);
     }
+  }
+
+  /** A side run ended: post its answer (or a failure line) in the main chat, and queue one fold-in there.
+   *  The queue drain at the end of the run's finish() starts it as soon as the main chat is free. */
+  private landAlongside(side: ChatMeta, mainId: string, text: string | null, at: string) {
+    markLanded(side.id);
+    const asked = readMessages(side.id).filter((m) => m.role === 'user').at(-1)?.text.slice(0, 120) ?? '';
+    appendMessage(mainId, text
+      ? { time: at, role: 'assistant', text, alongside: side.id, asked, harness: side.harness, model: side.model } // no costUsd: the side chat already counted it
+      : { time: at, role: 'error', text: `A side-by-side run didn't finish. Open its thread to see why.`, alongside: side.id, asked });
+    if (text && !listQueue().some((q) => q.chatId === mainId && q.fold)) enqueue(mainId, '(fold-in)', undefined, true);
+    this.emit('chat', { chatId: mainId, reload: true });
   }
 
   /** The run id of the reply in progress in this chat, if any. */
@@ -208,10 +287,40 @@ class Engine extends EventEmitter {
 
   start() {
     if (this.timer) return;
+    this.loadLeftovers();
     this.sweepDeletes(); // items marked while the app was down
     setTimeout(() => this.tick(), 30_000); // catch up shortly after boot
     this.timer = setInterval(() => this.tick(), TICK_MS);
     startTimers(); // script timers: their own plain clock, no model calls (see timers.ts)
+  }
+
+  private loadLeftovers() {
+    const saved = readJson<Leftover[]>(LEFTOVERS_FILE, []);
+    const cutoff = Date.now() - LEFTOVER_MAX_MS;
+    let changed = false;
+    for (const l of saved) {
+      if (new Date(l.started).getTime() >= cutoff && leftoverAlive(l)) this.leftovers.set(l.id, l);
+      else changed = true;
+    }
+    if (changed) this.saveLeftovers();
+  }
+
+  private saveLeftovers() { writeJson(LEFTOVERS_FILE, [...this.leftovers.values()]); }
+  private addLeftover(l: Leftover) { this.leftovers.set(l.id, l); this.saveLeftovers(); this.emit('leftovers'); }
+  private dropLeftover(id: string) { if (this.leftovers.delete(id)) { this.saveLeftovers(); this.emit('leftovers'); } }
+  private sweepLeftovers() {
+    let changed = false;
+    for (const [id, l] of this.leftovers) if (!leftoverAlive(l)) { this.leftovers.delete(id); changed = true; }
+    if (changed) { this.saveLeftovers(); this.emit('leftovers'); }
+  }
+  get leftoverJobs(): Leftover[] { return [...this.leftovers.values()]; }
+  stopLeftover(id: string): boolean {
+    const l = this.leftovers.get(id);
+    if (!l) return false;
+    if (l.pids?.length) for (const p of l.pids) if (pidAlive(p)) killTree(p);
+    if (pidAlive(l.pid)) killTree(l.pid);
+    this.dropLeftover(id);
+    return true;
   }
 
   /** When a cycle last *succeeded*: newest of its last commit and its last successful run. */
@@ -258,6 +367,7 @@ class Engine extends EventEmitter {
       }
     } catch { /* retried next tick */ }
     sendDueReminders().catch(() => {}); // free; push for inbox items whose remind: time has passed
+    this.sweepLeftovers(); // drop leftover jobs that finished on their own (or after a restart)
     try { cleanWorkpads(); } catch { /* free; clears finished or stale workpads in work/ */ }
     if (!this.active.size && !this.draining) autoUpdate().catch(() => {}); // free; a copy checks for engine updates hourly and applies them (lib/engineupdate.ts). Off switch: the Engine card
     this.drainQueue(); // your waiting messages go before cycles (and run even when paused, like any chat)
@@ -307,13 +417,21 @@ class Engine extends EventEmitter {
   }
 
   /** Start a job. Returns an error message if it can't start. */
-  run(job: Job, trigger: Run['trigger'], opts: { items?: ScanItem[]; intent?: string; siblings?: string[]; chatId?: string; message?: string; harness?: HarnessId; slug?: string; scheduled?: boolean } = {}): string | null {
+  run(job: Job, trigger: Run['trigger'], opts: { items?: ScanItem[]; intent?: string; siblings?: string[]; chatId?: string; message?: string; shown?: string; fold?: boolean; harness?: HarnessId; slug?: string; scheduled?: boolean } = {}): string | null {
     if (this.draining) return named('Koji is restarting the app. Try again in a minute.');
     const blocked = this.blockedFor(job, opts.chatId);
     if (blocked) return blocked;
     // Chat: the harness, model, and effort come from the conversation itself.
     const chat = job === 'chat' ? getChat(opts.chatId ?? '') : null;
     if (job === 'chat' && !chat) return 'That chat is not available.';
+    // Side answers the model hasn't been given yet: a fold-in turn is made of them; any other turn here carries them in front of the message.
+    // Built now so late ones come along. Only a successful reply marks them given (foldedUpTo), so a failed turn leaves them for the next one.
+    const fold = job === 'chat' && !chat!.alongsideOf ? foldPrompt(chat!.id, !opts.fold) : null;
+    if (opts.fold) {
+      if (!fold) return NOTHING_TO_FOLD; // e.g. an earlier turn already took them
+      opts = { ...opts, message: fold.prompt, shown: fold.label };
+    }
+    const carried = !opts.fold && fold ? fold.prompt : '';
     if (job === 'chat' && !opts.message?.trim()) return 'Empty message.';
     const c = getControl();
     if (job !== 'check' && c.monthlyCapUsd != null && monthSpendUsd() >= c.monthlyCapUsd) return 'Monthly cap reached.';
@@ -353,14 +471,13 @@ class Engine extends EventEmitter {
       : job === 'beat' ? beatPrompt(intent, buildDigest(), isQuiet(c.heartbeat), opts.siblings)
       : PROMPTS[job];
     const seenBefore = chat ? sessionOf(chat, s.harness as HarnessId) : null; // null: this harness hasn't run the chat yet
-    const handoff = chat ? withHandoff(chat, s.harness as HarnessId, expandSlash(opts.message!, chat.folder)) : null; // what this harness missed, before the new message
+    const handoff = chat ? withHandoff(chat, s.harness as HarnessId, [carried, expandSlash(opts.message!, chat.folder)].filter(Boolean).join('\n\n'), adapter.caps.fork) : null; // what this harness missed, before the new message
     // A workspace-folder chat runs inside that folder; Koji's own folder is added so its identity and memory stay reachable.
     const folder = chat?.folder ?? null;
     if (folder && !fs.existsSync(folder)) return `This chat's folder is gone: ${folder}. Start a new chat.`;
     const spec: RunSpec = {
-      prompt: chat ? (folder && !seenBefore ? `${folderPreamble(folder)}
-
-${handoff!.prompt}` : handoff!.prompt) : named(prompt), // prompts and digests say "Koji"
+      // A new session gets the folder's preamble (folder chats) and the project brief pointer (main threads) before the message
+      prompt: chat ? [!seenBefore && folder ? folderPreamble(folder) : '', !seenBefore && chat.main && chat.project ? mainPreamble(chat.project) : '', !seenBefore && chat.alongsideOf ? SIDE_NOTE : '', handoff!.prompt].filter(Boolean).join('\n\n') : named(prompt), // prompts and digests say "Koji"
       model: s.model,
       effort,
       maxUsd: s.maxUsd,
@@ -382,6 +499,19 @@ ${handoff!.prompt}` : handoff!.prompt) : named(prompt), // prompts and digests s
     const run: Run = { id, job, trigger, harness: s.harness, model: s.model, effort, started: started.toISOString(), logFile: path.relative(KOJI_HOME, logFile) };
     const cur: Current = { run, log: [], stopReason: null };
     this.active.set(id, cur);
+    // A command's note (app/open-url.mjs) is written to the chat file by another process. Watch the file while this
+    // run lasts, so the page reloads when the note lands (a login link can't wait for the reply to end).
+    let noteWatch: ReturnType<typeof fs.watch> | null = null;
+    let noteTimer: ReturnType<typeof setTimeout> | undefined;
+    if (chat) {
+      const file = chatArchiveFile(chat.id);
+      try {
+        if (file) noteWatch = fs.watch(file, () => {
+          clearTimeout(noteTimer);
+          noteTimer = setTimeout(() => this.emit('chat', { chatId: chat.id, reload: true }), 150);
+        });
+      } catch { /* no file yet, or the platform can't watch it: the page still reloads at the end */ }
+    }
     holdAwake(true);
     this.scanItems = job === 'scan' ? opts.items ?? [] : [];
     this.scanDirty.clear();
@@ -401,7 +531,7 @@ ${handoff!.prompt}` : handoff!.prompt) : named(prompt), // prompts and digests s
         const from = seenBefore ? 'what it missed' : `the last ${handoff!.sent} of ${handoff!.total} messages`;
         appendMessage(chat.id, { time: started.toISOString(), role: 'note', text: `Continuing on ${adapter.label}. It was given ${from}, not the old tool state.` });
       }
-      appendMessage(chat.id, { time: started.toISOString(), role: 'user', text: opts.message!.trim() });
+      appendMessage(chat.id, { time: started.toISOString(), role: 'user', text: (opts.shown ?? opts.message!).trim(), ...(opts.fold ? { fold: true } : {}) });
       run.items = [chat.id];
       if (this.active.size === 1) inboxBefore = new Set(listInbox().map((i) => i.slug)); // alone, so any new item is this chat's
     }
@@ -424,15 +554,33 @@ ${handoff!.prompt}` : handoff!.prompt) : named(prompt), // prompts and digests s
     let denyRetries = 0;
     const launch = (command: string, argv: string[]) => {
     let buf = '';
+    // A harness can send its answer and then not exit, because a background job it started (whisper, a
+    // download) still holds its output pipe. Wait a minute after the answer, then finish the reply anyway
+    // and leave that job running. Seen 12-16: a 44 s reply was logged as a 30-min timeout.
+    let grace: ReturnType<typeof setTimeout> | undefined;
+    const browserCmd = chat && getControl().openUrlsInChat !== false
+      ? browserCommand(process.execPath, path.join(KOJI_HOME, 'app', 'open-url.mjs'))
+      : null;
     const child = crossSpawn(command, argv, {
       cwd,
-      env: { ...process.env, KOJI_JOB: job, KOJI_MODEL: s.model ?? '', ...(chat ? { KOJI_CHAT: chat.id } : {}) }, // KOJI_JOB: app/up.mjs knows it's inside a job (don't wait on our own restart). KOJI_CHAT: app/new-chat.mjs starts from this chat. KOJI_MODEL + KOJI_JOB: app/ask.mjs logs who delegated.
+      env: {
+        ...process.env,
+        KOJI_JOB: job,
+        KOJI_MODEL: s.model ?? '',
+        ...(chat ? { KOJI_CHAT: chat.id } : {}),
+        ...(browserCmd ? { BROWSER: browserCmd } : {}),
+      }, // KOJI_JOB: app/up.mjs knows it's inside a job (don't wait on our own restart). KOJI_CHAT: app/new-chat.mjs starts from this chat. KOJI_MODEL + KOJI_JOB: app/ask.mjs logs who delegated. BROWSER: app/open-url.mjs posts links to the chat.
       stdio: ['ignore', 'pipe', 'pipe'],
       windowsHide: true,
       detached: process.platform !== 'win32', // own process group, so Stop can end the whole tree
     });
     cur.child = child;
+    child.on('exit', () => {
+      const l = this.leftovers.get(run.id);
+      if (l && !leftoverAlive(l)) this.dropLeftover(run.id);
+    });
     child.stdout!.on('data', (chunk: Buffer) => {
+      if (finished) return; // finished early (see grace): the log is closed
       out.write(chunk);
       buf += chunk.toString('utf8');
       let i;
@@ -446,6 +594,14 @@ ${handoff!.prompt}` : handoff!.prompt) : named(prompt), // prompts and digests s
           if (chat) { this.emit('chat', { chatId: chat.id, line: p.line }); steps.push(p.line.slice(0, 160)); if (steps.length > 40) steps.shift(); stepCount++; }
         }
         if (p.done) done = { summary: short(p.done.text, 300), ...p.done };
+        if (p.done && !grace) grace = setTimeout(() => {
+          addLine(`${adapter.label} sent its answer but did not exit within a minute (a background job is likely holding it open); finishing the reply and leaving that job running.`);
+          if (child.pid) {
+            const pids = descendantPids(child.pid);
+            this.addLeftover({ id: run.id, pid: child.pid, ...(pids.length ? { pids } : {}), chatId: chat?.id ?? null, job, harness, started: run.started, note: steps.at(-1) ?? 'background job' });
+          }
+          onEnd(0);
+        }, 60_000);
         if (p.usage) saveUsage(harness, p.usage);
         if (p.limit) hitLimit = p.limit;
       }
@@ -461,6 +617,7 @@ ${handoff!.prompt}` : handoff!.prompt) : named(prompt), // prompts and digests s
     const onEnd = (codeOrErr: number | Error | null) => {
       if (finished) return;
       finished = true;
+      clearTimeout(grace);
       if (effortRefused && effort && !retried && !cur.stopReason && !done) {
         retried = true;
         effortRefused = false;
@@ -493,6 +650,8 @@ ${handoff!.prompt}` : handoff!.prompt) : named(prompt), // prompts and digests s
 
     const finish = (codeOrErr: number | Error | null) => {
       clearTimeout(limit);
+      noteWatch?.close(); // the reply append below is the last write this run needs to show; the page reloads on 'change'
+      clearTimeout(noteTimer);
       if (codeOrErr instanceof Error) addLine(`could not start ${adapter.cmd}: ${codeOrErr.message}`);
       const after = headHash();
       run.ended = new Date().toISOString();
@@ -517,9 +676,15 @@ ${handoff!.prompt}` : handoff!.prompt) : named(prompt), // prompts and digests s
       if (chat) {
         const ok = run.result === 'success' && done;
         appendMessage(chat.id, ok
-          ? { time: run.ended, role: 'assistant', text: done!.text, harness: chat.harness, model: chat.model, effort, costUsd: done!.costUsd, ...(done!.ctx ? { ctx: done!.ctx } : {}), ...(stepCount ? { steps, stepCount } : {}) }
+          ? { time: run.ended, role: 'assistant', text: done!.text, harness: chat.harness, model: chat.model, effort, costUsd: done!.costUsd, ...(done!.ctx ? { ctx: done!.ctx } : {}), ...(stepCount ? { steps, stepCount } : {}), ...(fold ? { foldedUpTo: fold.upTo } : {}) }
           : { time: run.ended, role: 'error', text: run.result === 'stopped' ? 'Stopped.' : run.result === 'timeout' ? `This reply hit the ${s.maxMinutes}-minute limit and stopped. Work already saved is kept. "Continue" can hit the same limit, so for a long job ask Koji to run it as an inbox task instead.` : run.result === 'limited' ? `${adapter.label} hit its usage limit${run.limitResetAt ? `; it resets ${new Date(run.limitResetAt).toLocaleString()}` : ''}.` : `The ${adapter.label} run failed. ${done?.text ?? (lastStderr ? short(lastStderr, 200) : 'See the log on the Status page.')}`.trim(),
               ...(run.result === 'limited' ? { limited: true, limitResetAt: run.limitResetAt ?? null } : {}) });
+        // A side-by-side run's first answer also lands in the main chat (null chat: Undo deleted it, so nothing lands).
+        const sideNow = getChat(chat.id);
+        if (sideNow?.alongsideOf && !sideNow.landed && getChat(sideNow.alongsideOf)) {
+          if (run.result === 'stopped') markLanded(sideNow.id); // stopped from main: nothing lands, and later turns in the side chat stay there
+          else this.landAlongside(sideNow, sideNow.alongsideOf, ok ? done!.text : null, run.ended);
+        }
         if (!(run.result === 'error' && !done) && run.result !== 'limited') markSeen(chat.id, harness, done?.sessionId, total); // after the reply is saved: the harness has now seen all of it
         clearPendingMove(chat.id);
         run.summary = `chat: ${getChat(chat.id)?.title ?? ''}`;
@@ -616,11 +781,7 @@ ${handoff!.prompt}` : handoff!.prompt) : named(prompt), // prompts and digests s
       if ((id && k !== id) || !child?.pid) continue;
       a.stopReason = reason;
       any = true;
-      if (process.platform === 'win32') {
-        spawn('taskkill', ['/pid', String(child.pid), '/T', '/F'], { windowsHide: true });
-      } else {
-        try { process.kill(-child.pid, 'SIGTERM'); } catch { child.kill('SIGTERM'); }
-      }
+      killTree(child.pid, child);
     }
     return any;
   }

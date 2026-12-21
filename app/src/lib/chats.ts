@@ -17,6 +17,9 @@ export interface ChatMeta {
   title: string;
   named?: boolean; // the user renamed it: the first message no longer sets the title
   archived?: boolean; // hidden from the chat list until "Archived" is shown; nothing is deleted
+  project?: string; // the project (projects/<name>/) this chat is filed under; the list nests it on that project's card
+  pinned?: boolean; // stays at the top of the chat list (a main thread pins its project's card)
+  main?: boolean; // this chat is its project's main thread: one rolling chat that starts fresh sessions from projects/<name>/brief.md
   harness: HarnessId;
   model: string;
   effort: string | null;
@@ -27,7 +30,13 @@ export interface ChatMeta {
   folder?: string; // workspace folder: the chat runs there (its skills and instructions load) with Koji's identity added. Unset = Koji's own folder.
   dirs?: string[]; // extra folders the chat can read and edit (each run gets --add-dir). Can change any time.
   openedFrom?: string; // the chat whose agent opened this one (app/new-chat.mjs); the page jumps there once
+  openedAt?: string; // when an agent last sent the user here (an existing main thread can be opened again); a new value jumps the page
+  carry?: string; // text the agent carried over: the page puts it in the composer when it jumps here
   sideOf?: string; // a side chat: its first turn forks this chat's session, so it knows the context but the main chat never sees it
+  forkOf?: string; // made by /fork from this chat; turn one forks its session (like sideOf, but the thread is copied)
+  forkedUpTo?: number; // how many message lines were copied in; a harness that forked the session already has them
+  alongsideOf?: string; // a side-by-side run started from this chat's queue; its answer lands there
+  landed?: boolean; // its first answer was posted to the main chat (later turns stay here)
   fresh?: string; // after a move: the session id for the next run in the new folder (the chat id is taken by the old folder's session)
   pendingMove?: boolean; // a move happened during a run: that run's end must not mark the new folder's session as seen
   harnessSession?: string; // legacy: Codex's own session id, from before `sessions`
@@ -51,6 +60,11 @@ export interface ChatMessage {
   restart?: boolean; // on a note: sessions were dropped here (a move or a fresh start), so the model's context starts over
   steps?: string[]; // on a reply: its last 40 tool steps (trimmed), shown folded above the answer
   stepCount?: number; // on a reply: how many steps it took in all
+  link?: string; // on a note: a URL a command asked to open (app/open-url.mjs), never auto-opened
+  alongside?: string; // on a landed answer (or failure) in the main chat: the side chat's id
+  asked?: string; // on a landed answer: the question the side run was given (first 120 chars)
+  fold?: boolean; // on a user line: Koji's own fold-in turn, not something the user typed
+  foldedUpTo?: number; // on a main chat's reply: side answers before this message line reached the model (set only when the turn succeeded)
 }
 
 const INDEX = path.join(STATE_DIR, 'chats.json');
@@ -68,6 +82,12 @@ function saveMeta(meta: ChatMeta) {
 }
 
 const archiveFile = (meta: ChatMeta) => path.join(ARCHIVE_DIR, meta.created.slice(0, 7), `${meta.id}.jsonl`);
+
+/** Full path to a chat's JSONL archive file, or null if the chat does not exist. */
+export function chatArchiveFile(id: string): string | null {
+  const meta = getChat(id);
+  return meta ? archiveFile(meta) : null;
+}
 
 /** An absolute path to an existing folder, as the OS spells it; otherwise an error message. */
 export function checkFolder(raw: string): { folder: string } | { error: string } {
@@ -101,6 +121,47 @@ export function createChat(harness: HarnessId, model: string, effort: string | n
   return meta;
 }
 
+/** A project's main thread: the one it already has, or a new chat marked as it. */
+export function mainThread(project: string, harness: HarnessId, model: string, effort: string | null): ChatMeta {
+  const had = listChats().find((c) => c.main && c.project === project && !c.archived);
+  if (had) return had;
+  const meta: ChatMeta = { ...createChat(harness, model, effort), project, main: true, named: true, title: `${project.charAt(0).toUpperCase()}${project.slice(1).replace(/-/g, ' ')} · main thread` };
+  saveMeta(meta);
+  return meta;
+}
+
+/** An agent sends the user elsewhere (app/new-chat.mjs): a project's main thread (made if missing) or a new loose chat,
+ *  with `carry` waiting in its composer. The page jumps there and shows the text; the user presses Send. */
+export function sendUserTo(from: ChatMeta, project: string | null, carry: string): ChatMeta {
+  const target = project ? mainThread(project, from.harness, from.model, from.effort) : createChat(from.harness, from.model, from.effort, undefined, from.id);
+  const meta: ChatMeta = { ...target, openedFrom: from.id, openedAt: new Date().toISOString(), ...(carry ? { carry } : {}) };
+  saveMeta(meta);
+  return meta;
+}
+
+/** Said at the start of every session in a main thread: which project, and to read and keep its brief. */
+export function mainPreamble(project: string): string {
+  return `[Koji: this chat is the main thread for the project "${project}" (projects/${project}/project.md). Before replying, read projects/${project}/brief.md if it exists. It is the short, current state of the project: where it stands, decisions, open questions. Keep it that way: when something is decided or changes, update brief.md right then (create it if missing, under 60 lines, tight) and commit it by path. A new segment can start at any turn (cache expiry, model switch, full context) with only the brief and the last few turns, so the brief must already hold everything that matters. Topic switches: if the user brings up something that belongs to another project (or to none), don't move on your own. Ask in one line (e.g. "This sounds like it belongs to another project. Move it to that thread?") and stop there. On yes, run \`node "$KOJI_HOME/app/new-chat.mjs" --project <name> --carry "<their message, plus one line of context>"\` (no --project: a new loose chat) and say it's waiting in the composer there. On no, or when the drift is clearly on purpose, keep going here and don't ask again about that topic. A big new subtopic within this project while the context is heavy: update the brief, then run \`node "$KOJI_HOME/app/new-chat.mjs" --fresh\` so the next message starts a new segment, and say so. Other chats filed under this project are listed in state/chats.json with "project": "${project}"; look one up only if it matters. This session may be a fresh start after a rollover, so trust the brief and the catch-up below over guesses.]`;
+}
+
+// Main thread rollover: start a fresh session (brief + short catch-up) instead of carrying a heavy context.
+// Mid-conversation only when the context is about 75% full. After a gap longer than Claude's prompt cache (1 h),
+// the next reply would re-read everything at full price anyway, so any sizable context rolls then.
+// Checked when the user sends, so the cut always lands between turns, never inside one. A model or harness switch
+// on a main thread also rolls (see switchChat): the old cache is useless to the new model.
+const MAIN_WINDOW = 200_000; // tokens: the smallest context window among the models chats run
+const MAIN_CACHE_MS = 3600_000; // Claude's prompt cache lifetime
+const MAIN_MIN_CTX = 40_000; // below this, re-reading is cheaper than a fresh start's brief + catch-up
+export function rolloverReason(meta: ChatMeta): string | null {
+  if (!meta.main || !meta.turns || !Object.keys(meta.sessions ?? {}).length) return null;
+  const msgs = readMessages(meta.id);
+  const last = msgs.at(-1);
+  const ctx = [...msgs].reverse().find((m) => m.role === 'assistant')?.ctx ?? 0; // only Claude reports it
+  if (ctx >= MAIN_WINDOW * 0.75) return 'the context was about 75% full';
+  if (last && Date.now() - new Date(last.time).getTime() > MAIN_CACHE_MS && ctx >= MAIN_MIN_CTX) return 'the cache had expired, so re-reading everything would cost full price';
+  return null;
+}
+
 /** Why this chat can't get a side chat right now, or null if it can. */
 export function sideBlocker(main: ChatMeta, canFork: boolean): string | null {
   if (!canFork) return 'This harness cannot fork a session, so side chats are off here.';
@@ -130,10 +191,85 @@ export function detachSideChat(id: string): ChatMeta | null {
   return getChat(id);
 }
 
-/** The session a side chat's first turn forks from, or undefined when it's not a side chat (or the main chat has no session on this harness). */
+/** Why this chat can't be forked now, or null. `running`: a reply is in progress (fork from a finished reply only). */
+export function forkBlocker(src: ChatMeta, running: boolean): string | null {
+  if (running) return 'Wait for the reply to finish, then fork.';
+  if (!readMessages(src.id).some((m) => m.role === 'assistant')) return 'Nothing to fork yet: no finished reply.';
+  return null;
+}
+
+/** /fork: a new chat with this chat's thread up to its last finished reply. Same harness, model, effort, folders. */
+export function forkChat(src: ChatMeta, note?: string): ChatMeta {
+  const all = readMessages(src.id);
+  const lastReply = all.map((m) => m.role).lastIndexOf('assistant');
+  const copy = all.slice(0, lastReply + 1);
+  const now = new Date().toISOString();
+  const meta: ChatMeta = {
+    id: crypto.randomUUID(), title: `Fork: ${src.title}`, named: true, harness: src.harness, model: src.model, effort: src.effort,
+    created: now, updated: now, turns: 0, costUsd: 0,
+    forkOf: src.id, forkedUpTo: copy.length,
+    ...(src.folder ? { folder: src.folder } : {}), ...(src.dirs?.length ? { dirs: src.dirs } : {}),
+    ...(src.project ? { project: src.project } : {}), // stays under the same project, but is never its main thread
+  };
+  saveMeta(meta);
+  for (const m of copy) appendMessage(meta.id, m);
+  appendMessage(meta.id, { time: now, role: 'note', text: note ?? `Forked from "${src.title}". Everything above is a copy; the original chat is unchanged.` });
+  // costUsd: copied messages shouldn't double-count the original's spend. sessions {}: the copied user lines bumped turns,
+  // and turns > 0 with no sessions reads as an old chat whose session is its own id, so turn one would resume a session that doesn't exist.
+  const fresh = { ...getChat(meta.id)!, costUsd: 0, sessions: {} };
+  saveMeta(fresh);
+  return fresh;
+}
+
+/** The message asks to run now / side by side, not after the current reply. The words must open or close the message
+ *  ("side by side: what day is it", "check the weather, in parallel"), so a message that only mentions them
+ *  ("the side by side chats aren't working") stays a normal one. A negation ("don't", "not") turns it off. */
+export function wantsAlongside(text: string): boolean {
+  const t = text.toLowerCase().trim();
+  if (/\b(don'?t|do not|not|no need to)\s+(run\s+)?(it\s+|this\s+)?(now|side[- ]by[- ]side|alongside|in parallel)/.test(t)) return false;
+  const words = String.raw`(run (it |this )?now|side[- ]by[- ]side|alongside|in parallel)`;
+  const lead = String.raw`((please|ok|okay|koji|hey koji|(do|run|ask) (it|this))[\s,]+)?`;
+  return new RegExp(String.raw`^\W*${lead}${words}\b`).test(t) || new RegExp(String.raw`\b${words}([\s,]+please)?[\s.!?]*$`).test(t);
+}
+
+/** A side run: a fork of `main` (copied messages + forked session) that reports back to it. Not started yet. */
+export function createAlongside(main: ChatMeta, message: string): ChatMeta {
+  const side = forkChat(main, `Running alongside "${main.title}". Its answer also lands there.`);
+  const meta = { ...getChat(side.id)!, alongsideOf: main.id, title: `Alongside: ${message.replace(/\s+/g, ' ').trim().slice(0, 50)}` };
+  saveMeta(meta);
+  return meta;
+}
+
+/** The side run's first answer was posted to the main chat; later turns stay in the side chat. */
+export function markLanded(id: string) {
+  const m = getChat(id);
+  if (m) saveMeta({ ...m, landed: true });
+}
+
+/** Side answers in this chat that no successful turn has given to the model yet, as one prompt. Null if there are none.
+ *  `carry`: they ride along with the user's own message instead of a fold-in turn. `upTo` goes on the reply as foldedUpTo. */
+export function foldPrompt(mainId: string, carry = false): { prompt: string; label: string; upTo: number } | null {
+  const all = readMessages(mainId);
+  const from = Math.max(0, ...all.map((m) => (m.role === 'assistant' && m.foldedUpTo) || 0));
+  const landed = all.slice(from).filter((m) => m.alongside && m.role === 'assistant');
+  if (!landed.length) return null;
+  const parts = landed.map((m, i) => `--- Side run ${i + 1}: "${m.asked ?? ''}" ---\n${m.text.trim()}`);
+  const ask = carry
+    ? `First take these in, then answer the user's message after them. Mention any file two runs both changed (check their "Files changed:" lines).`
+    : `In a few lines: what each one changes for this thread, any file two runs both changed (check their "Files changed:" lines), ` +
+      `and the next step. Then do that next step if it's small and reversible.`;
+  return {
+    label: `Folding in ${landed.length} side-by-side answer${landed.length === 1 ? '' : 's'}`,
+    prompt: `[Koji: side-by-side runs finished. Their answers are below and are already shown to the user, so don't repeat them. ${ask}]\n\n${parts.join('\n\n')}`,
+    upTo: all.length,
+  };
+}
+
+/** The session a side chat's or fork's first turn forks from, or undefined when none applies. */
 export function forkSource(meta: ChatMeta, h: HarnessId): string | undefined {
-  const main = meta.sideOf ? getChat(meta.sideOf) : null;
-  return main ? sessionOf(main, h)?.id : undefined;
+  // If the original got a new turn after /fork and before the fork's first turn, its session is ahead of the copy (rare).
+  const src = meta.sideOf ? getChat(meta.sideOf) : meta.forkOf ? getChat(meta.forkOf) : null;
+  return src ? sessionOf(src, h)?.id : undefined;
 }
 
 /** This harness's session on the chat, or null if it hasn't seen the chat yet. Older chats only had their first harness. */
@@ -159,7 +295,7 @@ export function clearPendingMove(id: string) {
  *  stored that raw total on each reply, so the last one stands in. 0 for a new session. */
 export function priorTotal(meta: ChatMeta, h: HarnessId): number {
   const s = sessionOf(meta, h);
-  const from = s ? meta : meta.sideOf ? getChat(meta.sideOf) : null;
+  const from = s ? meta : meta.sideOf ? getChat(meta.sideOf) : meta.forkOf ? getChat(meta.forkOf) : null;
   const ses = s ?? (from ? sessionOf(from, h) : null);
   if (!from || !ses) return 0;
   if (typeof ses.total === 'number') return ses.total;
@@ -188,6 +324,10 @@ export function switchChat(id: string, harness: HarnessId, model: string, effort
   const old = sessionOf(meta, meta.harness);
   const sessions = meta.sessions ?? (old ? { [meta.harness]: { ...old, upTo: readMessages(id).length } } : undefined);
   saveMeta({ ...meta, harness, model, effort, ...(sessions ? { sessions } : {}) });
+  // A main thread starts a new segment instead: the brief carries the state, so the new model needn't re-read it all
+  if (meta.main && meta.turns && (meta.harness !== harness || meta.model !== model)) {
+    return freshStart(id, `New segment: switched to ${model}, so the next reply starts a fresh session from the project brief and a short catch-up. Everything above stays here.`);
+  }
   return getChat(id);
 }
 
@@ -229,12 +369,12 @@ export function moveChat(id: string, folder: string | null, running = false): Ch
  * Fresh start (t3code's /clear): same chat, same folder, but the next message starts a new harness session that gets
  * a short handoff (about 16k tokens at most) instead of resuming and re-reading the whole history. Only when idle.
  */
-export function freshStart(id: string): ChatMeta | null {
+export function freshStart(id: string, note = 'Fresh start. The next message begins a new session with a short catch-up instead of re-reading the whole chat.', running = false): ChatMeta | null {
   const meta = getChat(id);
   if (!meta) return null;
   const { sessions: _s, harnessSession: _h, ...rest } = meta;
-  saveMeta({ ...rest, sessions: {}, fresh: crypto.randomUUID() });
-  appendMessage(id, { time: new Date().toISOString(), role: 'note', restart: true, text: 'Fresh start. The next message begins a new session with a short catch-up instead of re-reading the whole chat.' });
+  saveMeta({ ...rest, sessions: {}, fresh: crypto.randomUUID(), ...(running ? { pendingMove: true } : {}) }); // running: this run's end mustn't resume the old session
+  appendMessage(id, { time: new Date().toISOString(), role: 'note', restart: true, text: note });
   return getChat(id);
 }
 
@@ -265,6 +405,32 @@ export function setArchived(ids: string[], archived: boolean): number {
   return n;
 }
 
+/** Pin or unpin chats: pinned ones stay at the top of the list. Pinning a main thread pins its project's card. */
+export function setPinned(ids: string[], pinned: boolean): number {
+  let n = 0;
+  for (const id of ids) {
+    const meta = getChat(id);
+    if (!meta || !!meta.pinned === pinned) continue;
+    const { pinned: _p, ...rest } = meta;
+    saveMeta(pinned ? { ...rest, pinned: true } : rest);
+    n++;
+  }
+  return n;
+}
+
+/** File chats under a project (null = loose again). Returns how many changed. */
+export function setChatProject(ids: string[], project: string | null): number {
+  let n = 0;
+  for (const id of ids) {
+    const meta = getChat(id);
+    if (!meta || (meta.project ?? null) === project) continue;
+    const { project: _p, ...rest } = meta;
+    saveMeta(project ? { ...rest, project } : rest);
+    n++;
+  }
+  return n;
+}
+
 /** Said once per harness session in a folder chat: the folder's own files load by themselves, so this adds who the agent is. */
 export function folderPreamble(folder: string): string {
   const read = (f: string) => { try { return fs.readFileSync(path.join(KOJI_HOME, 'brain', f), 'utf8').trim(); } catch { return ''; } };
@@ -279,6 +445,7 @@ ${read('voice.md')}]`);
 
 // The handoff: a harness that hasn't seen part of the chat gets it as plain text before the new message.
 const HANDOFF_TOKENS = 16_000; // counted as 1 token per 4 characters
+const MAIN_HANDOFF_TOKENS = 4_000; // a main thread's new segment leans on the brief, so only the last few turns come along
 
 /**
  * Build the prompt for `message` on harness `h`. A harness resuming its own session gets only what it missed
@@ -286,17 +453,18 @@ const HANDOFF_TOKENS = 16_000; // counted as 1 token per 4 characters
  * messages that fit about 16k tokens, then the archive path for the rest. Returns the message unchanged when
  * there is nothing to catch up on.
  */
-export function withHandoff(meta: ChatMeta, h: HarnessId, message: string): { prompt: string; sent: number; total: number } {
+export function withHandoff(meta: ChatMeta, h: HarnessId, message: string, canFork = false): { prompt: string; sent: number; total: number } {
   const everything = readMessages(meta.id); // upTo counts archive lines, errors and notes included
   const seen = sessionOf(meta, h);
-  const talk = (m: ChatMessage) => m.role === 'user' || m.role === 'assistant';
-  // Messages this harness already saw (or wrote itself) aren't missed.
-  const todo = everything.filter((m, i) => talk(m) && (!seen || (i >= seen.upTo && m.harness !== h)));
+  const talk = (m: ChatMessage) => (m.role === 'user' || m.role === 'assistant') && !m.alongside && !m.fold; // landed answers and fold-in lines reach the model through the fold-in prompt only
+  // Messages this harness already saw (or wrote itself, or got via a session fork) aren't missed.
+  const forked = canFork && !seen && meta.forkedUpTo && h === meta.harness && forkSource(meta, h) ? meta.forkedUpTo : 0;
+  const todo = everything.filter((m, i) => i >= forked && talk(m) && (!seen || (i >= seen.upTo && m.harness !== h)));
   if (!todo.length) return { prompt: message, sent: 0, total: everything.length };
 
   const fmt = (m: ChatMessage) => `${m.role === 'user' ? 'User' : 'Koji'}${m.role === 'assistant' && m.harness ? ` (${m.harness})` : ''}: ${m.text.trim()}`;
-  const first = !seen && todo[0].role === 'user' ? todo[0] : null;
-  let budget = HANDOFF_TOKENS * 4 - message.length - (first ? fmt(first).length : 0); // the new message is never cut
+  const first = !seen && !meta.main && todo[0].role === 'user' ? todo[0] : null; // a main thread's opening is in the brief
+  let budget = (meta.main ? MAIN_HANDOFF_TOKENS : HANDOFF_TOKENS) * 4 - message.length - (first ? fmt(first).length : 0); // the new message is never cut
   const kept: ChatMessage[] = [];
   for (let i = todo.length - 1; i >= (first ? 1 : 0); i--) {
     const cost = fmt(todo[i]).length;

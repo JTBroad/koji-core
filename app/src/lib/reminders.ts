@@ -3,6 +3,9 @@ import { listInbox, setSchedule, type InboxItem } from './inbox';
 import { parseRepeat, nextRemind } from './repeat';
 import { notify } from './push';
 import { STATE_DIR, readJson, writeJson } from './paths';
+import { getControl } from './control';
+import { isQuiet } from './heartbeat';
+import { KOJI_SOURCES, reachOutRules, sentToday, countOne } from './reachout';
 
 // An open inbox item with `remind: 2026-10-06T18:00` (local time) sends a push once that time
 // passes. What was already sent is kept in state/reminded.json, so a restart never repeats one.
@@ -15,17 +18,26 @@ const plain = (md: string) => md.replace(/[`*_#>]/g, '').replace(/\s+/g, ' ').tr
 export async function sendDueReminders() {
   const sent = readJson<Record<string, string>>(FILE, {});
   let changed = false;
-  for (const i of listInbox()) {
-    const when = i.extra?.remind;
-    if (!when || i.status !== 'open' || i.for !== 'user' || sent[i.slug] === when) continue;
-    const t = new Date(when).getTime();
-    if (Number.isNaN(t) || t > Date.now()) continue;
+  const due = listInbox()
+    .filter((i) => i.extra?.remind && i.status === 'open' && i.for === 'user' && sent[i.slug] !== i.extra.remind)
+    .filter((i) => { const t = new Date(i.extra!.remind).getTime(); return !Number.isNaN(t) && t <= Date.now(); })
+    .sort((a, b) => new Date(a.extra!.remind).getTime() - new Date(b.extra!.remind).getTime());
+  for (const i of due) {
+    const when = i.extra!.remind;
+    const kojis = KOJI_SOURCES.includes(i.from ?? '');
+    if (kojis) {
+      const hb = getControl().heartbeat;
+      const rules = reachOutRules();
+      if (rules.holdInQuiet && isQuiet(hb)) continue;                                     // waits until quiet hours end
+      if (rules.maxPerDay != null && sentToday(hb.timeZone) >= rules.maxPerDay) continue; // waits for tomorrow
+    }
     sent[i.slug] = when; // mark first: a failed send is not retried every minute
     changed = true;
     // A re-ask (dream cycle) shows its own line; an item with choices gets Later instead of Done, so a tap can't close a question unanswered.
     const last = i.updates.at(-1)?.replace(/^\S+ \(koji\):\s*/, '') ?? '';
     const text = last.startsWith('re-ask:') ? `Still useful? ${last.slice(7).trim()}` : i.body;
     await notify(i.title, plain(text).slice(0, 160), `/inbox?i=${encodeURIComponent(i.slug)}`, i.slug, { choices: !!i.extra?.choices });
+    if (kojis) countOne(getControl().heartbeat.timeZone);
   }
   if (changed) writeJson(FILE, sent);
 }

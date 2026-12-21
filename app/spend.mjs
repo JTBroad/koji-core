@@ -42,7 +42,7 @@ const weekOf = (ymd) => {
 };
 
 const sum = (list) => list.reduce((s, r) => s + r.usd, 0);
-const money = (n) => '$' + n.toFixed(4);
+const money = (n) => (n > 0 && n < 0.01 ? '<$0.01' : '$' + n.toFixed(2));
 const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
 
 // yesterday by job
@@ -90,7 +90,7 @@ const html = `<!doctype html>
 </style></head>
 <body>
 <h1>Spend</h1>
-<div class="meta">Yesterday (${esc(yesterday)}, ${esc(TZ)}): ${money(yTotal)} across ${yRuns.length} runs. Generated ${esc(now.toISOString())} from state/runs.jsonl.</div>
+<div class="meta">Yesterday (${esc(yesterday)}, ${esc(TZ)}): ${money(yTotal)} across ${yRuns.length} runs. Generated ${esc(now.toLocaleString('en-US', { timeZone: TZ, dateStyle: 'medium', timeStyle: 'short' }))} from state/runs.jsonl.</div>
 
 <h2>Yesterday by job</h2>
 ${jobs.length ? `<table><tr><th>Job</th><th class="n">Runs</th><th class="n">Spend</th></tr>

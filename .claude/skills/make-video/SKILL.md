@@ -39,7 +39,7 @@ this stack: `pages/ai-video-music-2026.html`. Copy the teaser folder as the star
       ("Koji", "$0") need an `"asr"` field with the spelling whisper hears, or write the line plainly ("for free").
    4. `sh $N/mix_voice.sh music.wav voices/intro.wav mix.wav 1` ducks the music 8 dB, starts the voice at 1 s, masters to about -14 LUFS.
    5. After step 5 (render), mux: `ffmpeg -i video.mp4 -i mix.wav -map 0:v -map 1:a -c:v copy -c:a aac -shortest out.mp4`.
-   Tested 2026-11-17: 5 s line, whisper matched word for word, ~5 s to speak on CPU. Test clip: `downloads/video/narration-test.mp4`.
+   Tested 2026-11-17: 5 s line, whisper matched word for word, ~5 s to speak on CPU.
    I can't hear it: whisper only proves the words, not the taste. Ask the user to listen.
 5. **Render.** `npm run render`. Check frames with the contact sheet and `snapshots/` before calling it done.
 6. **Tell the user the exact path** of the mp4, per `brain/user.md`.

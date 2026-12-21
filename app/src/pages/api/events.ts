@@ -17,15 +17,18 @@ export const GET: APIRoute = ({ request }) => {
       const onLog = (line: string) => send('log', line);
       const onChange = () => send('change', {});
       const onChat = (e: unknown) => send('chat', e);
+      const onLeftovers = () => send('leftovers', {});
       engine.on('log', onLog);
       engine.on('change', onChange);
       engine.on('chat', onChat);
+      engine.on('leftovers', onLeftovers);
       const ping = setInterval(() => send('ping', {}), 25_000);
       cleanup = () => {
         clearInterval(ping);
         engine.off('log', onLog);
         engine.off('change', onChange);
         engine.off('chat', onChat);
+        engine.off('leftovers', onLeftovers);
       };
       request.signal.addEventListener('abort', cleanup);
       send('change', {});

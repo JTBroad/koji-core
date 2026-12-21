@@ -4,6 +4,9 @@
 // message starts a fresh session in that folder, with the chat so far as a handoff.
 // `--attach <path>` / `--detach <path>` add or remove an extra folder on the chat you're in: it stays in its folder,
 // and from the next message it can also read and edit that one (the page lists it under "Also attached").
+// `--project <name> [--carry "<text>"]` sends the user to that project's main thread (made if missing); `--carry` alone
+// opens a new loose chat. The page jumps there with the text waiting in the composer. Ask the user before doing this.
+// `--fresh` starts a new segment for the chat you're in: from the next message, a fresh session (a main thread reads its brief).
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -31,6 +34,13 @@ if (attachAt >= 0 && !args[attachAt + 1]) {
   process.exit(1);
 }
 const here = args.includes('--here');
+const fresh = args.includes('--fresh');
+const val = (flag) => { const i = args.indexOf(flag); return i >= 0 ? args[i + 1] ?? '' : null; };
+const project = val('--project'), carry = val('--carry');
+if (project === '' || (project && !fs.existsSync(path.join(HOME, 'projects', project, 'project.md')))) {
+  console.error(`No project "${project}". Names are the folders in projects/.`);
+  process.exit(1);
+}
 if (here && at < 0) {
   console.error('--here needs --folder <path>: where to move this chat.');
   process.exit(1);
@@ -45,7 +55,7 @@ try {
     bundle: true, platform: 'node', format: 'esm', outfile: out, logLevel: 'silent',
     banner: { js: "import { createRequire as __cr } from 'node:module'; const require = __cr(import.meta.url);" },
   });
-  const { getChat, createChat, moveChat, checkFolder, setChatDir } = await import(pathToFileURL(out).href);
+  const { getChat, createChat, moveChat, checkFolder, setChatDir, freshStart, sendUserTo } = await import(pathToFileURL(out).href);
 
   const source = getChat(from);
   if (!source) {
@@ -65,6 +75,16 @@ try {
     }
     const chat = setChatDir(from, path.resolve(dir), attach);
     console.log(`${attach ? 'Attached' : 'Detached'} ${dir}. Attached now: ${chat.dirs?.join(', ') || 'none'}. Takes effect on the next message.`);
+    process.exit(0);
+  }
+  if (fresh) {
+    freshStart(from, 'New segment: the topic changed, so the next message starts a fresh session (a main thread reads its brief). Everything above stays here.', true);
+    console.log('Done. This reply finishes in the current session; the next message starts a new segment.');
+    process.exit(0);
+  }
+  if (project !== null || carry !== null) {
+    const chat = sendUserTo(source, project, carry ?? '');
+    console.log(`Sent the user to ${project ? `the ${project} main thread` : 'a new chat'}${carry ? ' with the text in its composer' : ''}: /chat?id=${chat.id}`);
     process.exit(0);
   }
   let folder;

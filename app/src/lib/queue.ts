@@ -11,14 +11,15 @@ export interface Queued {
   message: string;
   at: string; // when it was queued
   notBefore?: string; // don't start before this time (a "Resume at reset" after a usage limit)
+  fold?: boolean; // a fold-in turn: the message is built when it starts (see engine.run), `message` is only a placeholder
 }
 
 const FILE = path.join(STATE_DIR, 'queue.json');
 
 export const listQueue = (): Queued[] => readJson<Queued[]>(FILE, []);
 
-export function enqueue(chatId: string, message: string, notBefore?: string): Queued {
-  const q: Queued = { id: crypto.randomUUID(), chatId, message, at: new Date().toISOString(), ...(notBefore ? { notBefore } : {}) };
+export function enqueue(chatId: string, message: string, notBefore?: string, fold?: boolean): Queued {
+  const q: Queued = { id: crypto.randomUUID(), chatId, message, at: new Date().toISOString(), ...(notBefore ? { notBefore } : {}), ...(fold ? { fold: true } : {}) };
   writeJson(FILE, [...listQueue(), q]);
   return q;
 }

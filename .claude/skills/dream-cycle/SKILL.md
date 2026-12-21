@@ -46,6 +46,17 @@ cycle that changes nothing is a fine outcome.
    decisions, lessons, or reusable ideas that no daily entry or chat captured, and write a note only
    if it would change what Koji does or says. Don't restate what the commits already record.
 
+   **Project suggestions.** Look at loose chats (no `project` in `state/chats.json`, not archived) and suggest
+   where they belong, for the Yes / No strip in the chat list. Append to `state/project-suggestions.json` (a JSON array):
+   `{ "id": "<short-slug>", "kind": "move" | "new", "project": "<kebab-name>", "goal": "<new only: one line>",
+   "chats": ["<chat id>", ...], "why": "<under 60 chars>", "status": "open", "created": "<ISO>" }`.
+   - `move` into an existing project when the chat clearly belongs there. `new` only for 3+ chats on one ongoing
+     subject the user keeps coming back to. One-off questions stay loose.
+   - Never repeat an answered one: skip any chat already listed with that project, whatever its status. At most 5 open at once.
+   - Never suggest anything about the Private section, and keep work from a separate section (the Sections list in `brain/user.md`) in projects of its own.
+   - **Feed the briefs.** For a project with chats filed under it that changed since the watermark, fold any new
+     decision or open question into `projects/<name>/brief.md` (create it if the project has a main thread). Keep it under 60 lines.
+
    **Skill harvest.** Look for a procedure that took real effort and will come up again: the same steps
    done twice, or a task with gotchas that cost time (versions, flags, fonts, paths). Pick **at most one**.
    Draft it as `.claude/skills/<name>/SKILL.md` with `DRAFT (awaiting the user's review)` at the start of its
@@ -57,7 +68,7 @@ cycle that changes nothing is a fine outcome.
 5. **Tidy the inbox.** Delete `status: done` items older than 7 days. Keep done project tasks (`project:`) until
    their project is `done`, so its progress stays visible. To delete, add `delete: yes` to the frontmatter; the app removes
    the file after the run (a model's `rm` gets blocked unattended).
-   **Stale questions:** re-ask once, then park. Get today with `date +%F` and count from it. A candidate is an open
+   **Stale questions:** Before filing a `for: user` item or setting `remind:`, read `brain/reach-out.md` (if it exists) and follow its Raise / Skip / How. Re-ask once, then park. Get today with `date +%F` and count from it. A candidate is an open
    `for: user` item whose last update is 14+ days old, whose `from:` is `heartbeat`, `dream-cycle`, `improve`,
    `improvement-cycle`, `inbox-scan`, or `chat`, whose first update isn't `(user)`, and which has no future `remind:`,
    no `repeat:`, no `project:`, no `after:`. For each:
@@ -70,9 +81,15 @@ cycle that changes nothing is a fine outcome.
    Name each re-asked or parked item in the receipt (step 8).
    Also move `GOALS.md` Log entries older than 14 days to the end of `GOALS-log.md`, unchanged. Skip this if the file has no `GOALS-log.md` pointer.
 
+5b. **Local steps.** If `local.md` sits next to this file, do its steps now. It holds this instance's own
+   additions and never ships.
+
 6. **Verify.** Every `[[link]]` in `memory/` resolves (including notes in sections) and every
    note is in `_index.md`. Run `node .claude/skills/memory/lint.mjs` and fix anything it flags
    before committing.
+
+   Then run `node app/spend.mjs` to refresh `pages/spend.html` (no model calls). Nothing else rebuilds it,
+   so it went stale for two weeks in Nov–Dec 2026. Commit the page with the rest.
 
 7. **Commit** with a message starting `dream cycle:` (this is the watermark), e.g.
    `dream cycle: +1 note, 2 updated, 5 daily entries discarded, 1 inbox item cleared`.

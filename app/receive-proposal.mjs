@@ -32,7 +32,8 @@ const wt = path.join(tmp, 'tree');
 let wtMade = false;
 const cleanup = () => {
   if (wtMade) git(['worktree', 'remove', '--force', wt]);
-  fs.rmSync(tmp, { recursive: true, force: true });
+  // Windows can hold a temp file a moment longer (indexer, antivirus). Retry, and never let cleanup change the exit code.
+  try { fs.rmSync(tmp, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 }); } catch {}
   git(['worktree', 'prune']);
 };
 process.on('exit', cleanup);

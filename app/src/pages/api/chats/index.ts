@@ -1,5 +1,5 @@
 import type { APIRoute } from 'astro';
-import { listChats, createChat, checkFolder, setChatFolder, moveChat, suggestFolders, setChatDir, renameChat, setArchived, getChat, readMessages, switchChat, previewOf, searchChats, sideBlocker, createSideChat, detachSideChat, freshStart, type HarnessId } from '../../../lib/chats';
+import { listChats, createChat, checkFolder, setChatFolder, moveChat, suggestFolders, setChatDir, renameChat, setArchived, setPinned, setChatProject, getChat, readMessages, switchChat, previewOf, searchChats, sideBlocker, createSideChat, detachSideChat, forkBlocker, forkChat, createAlongside, wantsAlongside, deleteChat, freshStart, mainThread, rolloverReason, type HarnessId } from '../../../lib/chats';
 import { harnessList, unusable, ADAPTERS, HARNESS_IDS } from '../../../lib/harnesses';
 import { engine } from '../../../lib/engine';
 import { modelEffort, EFFORTS, getControl } from '../../../lib/control';
@@ -7,6 +7,9 @@ import { branchOf } from '../../../lib/git';
 import { listQueue, enqueue, unqueue } from '../../../lib/queue';
 import { limitedHarnesses } from '../../../lib/runs';
 import { fallbackFor } from '../../../lib/fallback';
+import { listProjects, briefOf, briefStamp } from '../../../lib/projects';
+import { renderMarkdown } from '../../../lib/markdown';
+import { openSuggestions, answerSuggestion } from '../../../lib/suggestions';
 
 // Every harness for the UI, flagged when it's sitting on a usage limit.
 function harnessesNow() {
@@ -26,6 +29,17 @@ function sendOrQueue(id: string, message: string) {
   return err ? json({ error: err }, 409) : json({ ok: true });
 }
 
+// Run a message side by side with this chat's reply: a forked chat that reports back here. If it can't start, the message waits in the queue.
+function startSide(mainId: string, message: string) {
+  const main = getChat(mainId);
+  if (!main) return json({ error: 'Chat not found.' }, 404);
+  const side = createAlongside(main, message);
+  const err = engine.run('chat', 'manual', { chatId: side.id, message });
+  if (err) { deleteChat(side.id); enqueue(mainId, message); engine.emit('change'); return json({ ok: true, queued: true, note: err }); }
+  engine.emit('change');
+  return json({ ok: true, alongside: side.id });
+}
+
 const json = (data: unknown, status = 200) =>
   new Response(JSON.stringify(data), { status, headers: { 'content-type': 'application/json' } });
 
@@ -33,6 +47,12 @@ export const GET: APIRoute = ({ url }) => {
   // ?q=words: just the ids of chats whose messages match, for the list's search box
   const q = url.searchParams.get('q');
   if (q !== null) return json({ ids: searchChats(q.slice(0, 200)) });
+  // ?brief=<project>: projects/<name>/brief.md as HTML, for the Brief panel
+  const brief = url.searchParams.get('brief');
+  if (brief !== null) {
+    const b = briefOf(brief);
+    return json(b ? { html: renderMarkdown(b.text), updated: b.updated, path: `projects/${brief}/brief.md` } : { html: null, updated: '', path: `projects/${brief}/brief.md` });
+  }
   const replying = engine.chatsReplying;
   const chats = listChats();
   return json({
@@ -42,7 +62,13 @@ export const GET: APIRoute = ({ url }) => {
     modelEffort: modelEffort(),
     // solo: a non-chat job holding the repo; replying: chats working now; full: no room for another chat
     busy: { solo: engine.soloJob, replying, full: replying.length >= getControl().maxChats },
-    queue: listQueue(),
+    leftovers: engine.leftoverJobs,
+    queue: listQueue().filter((q) => !q.fold), // a pending fold-in is Koji's, not a message to edit or run alongside
+    alongside: getControl().alongside !== false,
+    // Cards in the chat list: name, status, and the goal's first line as the "where it stands" line
+    projects: listProjects().map((p) => ({ name: p.name, status: p.status, line: p.goal.trim().split(/\s*\n/)[0].slice(0, 140), briefAt: briefStamp(p.name) })),
+    // The Yes / No strip at the top of the list
+    suggestions: openSuggestions(),
   });
 };
 
@@ -73,6 +99,14 @@ export const POST: APIRoute = async ({ request }) => {
     // "Open as its own chat": the side chat becomes a normal chat.
     const chat = detachSideChat(String(b.id ?? ''));
     return chat ? json({ ok: true, chat }) : json({ error: 'Chat not found.' }, 404);
+  }
+  if (b.action === 'fork') {
+    // /fork: a new chat with this chat's thread up to its last finished reply. The original is untouched.
+    const src = getChat(String(b.id ?? ''));
+    if (!src) return json({ error: 'Chat not found.' }, 404);
+    const why = forkBlocker(src, engine.chatsReplying.includes(src.id));
+    if (why) return json({ error: why }, 409);
+    return json({ ok: true, chat: forkChat(src) });
   }
   if (b.action === 'folder') {
     // Point a chat at a workspace folder (empty = Koji's own folder). A started chat moves there.
@@ -111,6 +145,42 @@ export const POST: APIRoute = async ({ request }) => {
     const ids = Array.isArray(b.ids) ? b.ids.map(String).slice(0, 500) : [];
     return json({ ok: true, changed: setArchived(ids, b.archived !== false) });
   }
+  if (b.action === 'pin') {
+    // Pin (or unpin) chats to the top of the list. Reversible.
+    const ids = Array.isArray(b.ids) ? b.ids.map(String).slice(0, 500) : [];
+    const changed = setPinned(ids, b.pinned !== false);
+    engine.emit('change');
+    return json({ ok: true, changed });
+  }
+  if (b.action === 'project') {
+    // File chats under a project, or make them loose again (project: null). Reversible.
+    const ids = Array.isArray(b.ids) ? b.ids.map(String).slice(0, 500) : [];
+    const name = b.project ? String(b.project) : null;
+    if (name && !listProjects().some((p) => p.name === name)) return json({ error: 'No such project.' }, 404);
+    const changed = setChatProject(ids, name);
+    engine.emit('change');
+    return json({ ok: true, changed });
+  }
+  if (b.action === 'main') {
+    // Open a project's main thread, making it on first use (first usable harness, its default model)
+    const project = String(b.project ?? '');
+    if (!listProjects().some((p) => p.name === project)) return json({ error: 'No such project.' }, 404);
+    const harness = harnessesNow().find((h) => h.enabled && h.available && !h.limited)?.id as HarnessId | undefined;
+    if (!harness) return json({ error: 'No harness is turned on and free right now.' }, 409);
+    const models = ADAPTERS[harness].models;
+    const model = models.find((m) => m.startsWith('claude-sonnet-')) ?? models[0];
+    const chat = mainThread(project, harness, model, modelEffort()[model] ?? null);
+    engine.emit('change');
+    return json({ ok: true, chat });
+  }
+  if (b.action === 'suggestion') {
+    // Answer a project suggestion. Yes makes the project (if new) and files the chats; No is remembered.
+    const r = answerSuggestion(String(b.sid ?? ''), b.yes === true);
+    if ('error' in r) return json({ error: r.error }, 409);
+    if (r.paths.length) engine.commitOrQueue(r.paths, `projects: +${r.project} from a chat-list suggestion via app`);
+    engine.emit('change');
+    return json({ ok: true, ...r });
+  }
   if (b.action === 'switch') {
     // Change an existing chat's harness, model, or effort. The next message carries a handoff if the new harness missed anything.
     const id = String(b.id ?? '');
@@ -144,6 +214,11 @@ export const POST: APIRoute = async ({ request }) => {
     const message = String(b.message ?? '').slice(0, 50_000);
     if (!message.trim()) return json({ error: 'Empty message.' }, 400);
     if (sendTo.archived) setArchived([id], false); // talking to it again brings it back to the list
+    // A main thread rolls over between turns: a fresh session that starts from the project brief plus a short catch-up
+    const roll = !engine.chatsReplying.includes(id) && !listQueue().some((q) => q.chatId === id) ? rolloverReason(sendTo) : null;
+    if (roll) freshStart(id, `New segment: ${roll}, so this reply starts a fresh session from the project brief and a short catch-up. Everything above stays here.`);
+    // "run now" / "side by side" while this chat is replying: skip the queue (never inside a side chat: no side runs of side runs)
+    if (getControl().alongside !== false && engine.chatsReplying.includes(id) && !sendTo.alongsideOf && wantsAlongside(message)) return startSide(id, message);
     // No room right now (a cycle, this chat still replying, or maxChats): wait in the queue instead of failing.
     // Also queue behind this chat's earlier queued messages, so they keep their order.
     return sendOrQueue(id, message);
@@ -175,9 +250,30 @@ export const POST: APIRoute = async ({ request }) => {
     switchChat(id, to.harness as HarnessId, to.model, effort);
     return sendOrQueue(id, 'continue');
   }
+  if (b.action === 'alongside') {
+    // The Run alongside button on a queued message
+    if (getControl().alongside === false) return json({ error: 'Side-by-side runs are off (alongside in state/control.json).' }, 409);
+    const q = unqueue(String(b.qid ?? ''));
+    if (!q) return json({ error: 'That message already started or was removed.' }, 409);
+    return startSide(q.chatId, q.message);
+  }
+  if (b.action === 'unalongside') {
+    // The toast's Undo: stop the side run, drop its chat, and put the message back in the main chat's queue
+    const side = getChat(String(b.id ?? ''));
+    if (!side?.alongsideOf || side.landed) return json({ error: 'Too late to undo: it already finished.' }, 409);
+    const message = readMessages(side.id).filter((m) => m.role === 'user').at(-1)?.text ?? '';
+    const run = engine.runForChat(side.id);
+    if (run) engine.stop('stopped', run);
+    deleteChat(side.id); // finish() then finds no chat and lands nothing
+    if (message) enqueue(side.alongsideOf, message);
+    engine.drainQueue();
+    engine.emit('change');
+    return json({ ok: true });
+  }
   if (b.action === 'unqueue') {
     // Cancel or edit a queued message: it leaves the queue and its text comes back.
     const q = unqueue(String(b.qid ?? ''));
+    engine.drainQueue(); // removing a timed "continue" can free the message behind it
     engine.emit('change');
     return q ? json({ ok: true, message: q.message }) : json({ error: 'That message already started or was removed.' }, 409);
   }
