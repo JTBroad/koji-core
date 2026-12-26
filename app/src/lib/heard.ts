@@ -15,9 +15,9 @@ const sound = (w: string) => w.replace(/^wr/, 'r').replace(/^kn/, 'n').replace(/
 const bones = (w: string) => sound(w).replace(/(?<=.)h/g, '').replace(/(?<=..[^aeiouy])e$/, '').replace(/[aeiouy]+/g, 'a');
 /** Said all day, so never a spelling of the name. */
 const ALL_DAY = /^(hey|hi|hello|yo|oh|ok|okay|yes|yeah|yep|yup|no|nope|sure|right|alright|good|great|cool|nice|fine|what|who|where|when|why|how|which|you|me|he|she|we|they|it|this|that|here|there|now|then|please|sorry|bye|go|see|do|not|done|and|the|so|too|to|thanks|one|two|three|\p{L})$/u;
-/** Known mishearings. `sure`: as good as the name. `maybe`: a real word, so only when it's clearly a call (tested with 12 made-up voices). */
-const KNOWN: Record<string, { sure: string[]; maybe: string[] }> = {
-  koji: { sure: ['coj', ...['k', 'g'].flatMap((a) => ['j', 'dj', 'dg', 'd', 'g'].map((b) => `${a}o${b}i`))], maybe: ['code', 'cojing', 'coaching'] },
+/** Known mishearings. `sure`: as good as the name. `maybe`: a real word, so only when it's clearly a call (tested with 12 made-up voices). `bye`: too common for that, so only as the last word after thanks ("Thanks, City." was real). */
+const KNOWN: Record<string, { sure: string[]; maybe: string[]; bye: string[] }> = {
+  koji: { sure: ['coj', ...['k', 'g'].flatMap((a) => ['j', 'dj', 'dg', 'd', 'g'].map((b) => `${a}o${b}i`))], maybe: ['code', 'cojing', 'coaching'], bye: ['city'] },
 };
 /** Names that are also everyday words ("Are we free on Friday?"): only when it's clearly a call. */
 const EVERYDAY = new Set(('monday tuesday wednesday thursday friday saturday sunday april may june august summer autumn winter dawn sunny sky star sun moon storm rain river ocean ' +
@@ -30,11 +30,11 @@ const same = (a: string[], b: string[]) => a.length === b.length && a.every((x, 
 function spellings(names: Names) {
   const [name = '', ...learned] = typeof names === 'string' ? [names] : names, by = (s: string) => words(s).map(sound), n = by(name), k = KNOWN[words(name).join(' ')], daily = EVERYDAY.has(words(name).join(' '));
   const soft = learned.length ? new Set([name, ...learned].map(words).filter((x) => x.length === 1).map((x) => bones(x[0])).filter((x) => x.length > 2)) : new Set<string>();
-  return { soft, sure: [...(daily ? [] : [n]), ...(k?.sure ?? []).map(by)].filter((x) => x.length), maybe: [...(daily ? [n] : []), ...[...learned, ...(k?.maybe ?? [])].map(by)].filter((x) => x.length).sort((a, b) => b.length - a.length) };
+  return { soft, bye: k?.bye ?? [], sure: [...(daily ? [] : [n]), ...(k?.sure ?? []).map(by)].filter((x) => x.length), maybe: [...(daily ? [n] : []), ...[...learned, ...(k?.maybe ?? [])].map(by)].filter((x) => x.length).sort((a, b) => b.length - a.length) };
 }
 /** What was heard, with the name marked. A `maybe` only counts where a name goes in a call: "Hey Echo, …", "Echo, …", "…, Echo?", "Thanks, Echo". `loose`: anywhere. */
 function marked(heard: string, names: Names, loose = false): Tok[] {
-  const raw = (plain(heard).match(/[\p{L}\p{N}]+|[.,!?;:]/gu) ?? []).map((x) => (/[,;:]/.test(x) ? ',' : /[.!?]/.test(x) ? '.' : x)), { sure, maybe, soft } = spellings(names), out: Tok[] = [];
+  const raw = (plain(heard).match(/[\p{L}\p{N}]+|[.,!?;:]/gu) ?? []).map((x) => (/[,;:]/.test(x) ? ',' : /[.!?]/.test(x) ? '.' : x)), { sure, maybe, soft, bye } = spellings(names), out: Tok[] = [];
   /** Where these words end if they start at i, or 0. A period inside is fine: "Mr. Robot". */
   const ends = (i: number, n: string[]) => { for (let k = 0; k < n.length; k++, i++) { if (k && raw[i] === '.') i++; if (!/[\p{L}\p{N}]/u.test(raw[i] ?? '') || sound(raw[i]) !== n[k]) return 0; } return i; };
   const call = (i: number, end: number) => {
@@ -49,6 +49,7 @@ function marked(heard: string, names: Names, loose = false): Tok[] {
     let end = Math.max(0, ...sure.map((n) => ends(i, n)));
     for (const n of maybe) { const e = ends(i, n); if (e > end && (loose || call(i, e))) end = e; }
     if (!end && soft.size && /[\p{L}\p{N}]/u.test(raw[i]) && !ALL_DAY.test(raw[i]) && soft.has(bones(raw[i])) && ((loose && !i) || call(i, i + 1))) end = i + 1;
+    if (!end && bye.includes(raw[i]) && (raw[i + 1] ?? '.') === '.' && /(^| )(thanks|thx|thank you)( ,)?$/.test(raw.slice(0, i).join(' '))) end = i + 1;
     out.push({ w: end ? '@' : raw[i], src: raw.slice(i, end || i + 1).filter((x) => !/^[.,]$/.test(x)) });
     i = end || i + 1;
   }

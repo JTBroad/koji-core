@@ -81,12 +81,15 @@ assert.equal(afterEcho('The back up ran and one thing needs you. Koji, move the 
 assert.equal(afterEcho('The light is broken. Fix it, Koji.', 'Koji', said), 'The light is broken. Fix it, Koji.', 'your own words stay');
 assert.equal(called('Hey Max, hello', 'Max'), 'yes'); assert.equal(called('Hey Koji, hello', 'Max'), 'no', 'another name');
 // "Thanks, Koji" ends a talk
-for (const t of ['Thanks, Koji.', 'Oh yeah, thanks, Koji.', 'Thank you.', 'Thanks.', 'Okay cool, thank you so much, Cody!', 'Awesome. Thank you. Koji.', 'Thanks, code.', 'Thanks Koji, that’s all.', 'No thanks, Koji.', 'Perfect, thanks for the help.']) assert.equal(thanked(t, 'Koji'), 'bye', t);
+for (const t of ['Thanks, Koji.', 'Oh yeah, thanks, Koji.', 'Thank you.', 'Thanks.', 'Okay cool, thank you so much, Cody!', 'Awesome. Thank you. Koji.', 'Thanks, code.', 'Thanks, City.', 'Okay, thank you, City.', 'Thanks Koji, that’s all.', 'No thanks, Koji.', 'Perfect, thanks for the help.']) assert.equal(thanked(t, 'Koji'), 'bye', t);
 for (const t of ['Add milk to the list, thanks Koji.', 'Add milk to the list. Thanks.', 'add milk thanks koji', 'Koji, move the dentist to Friday, thank you.']) assert.equal(thanked(t, 'Koji'), 'send', t);
 for (const t of ['Thanks, Koji, now add milk.', 'Tell her thanks.', 'Write a thank you note.', 'Koji, add milk.', 'Thanks to Koji it works now.', 'Is Thanksgiving on Thursday?', '']) assert.equal(thanked(t, 'Koji'), 'no', t);
 for (const t of ['Yes, thanks, Koji.', 'No thanks.', 'Sounds good, thank you.']) assert.equal(thanked(t, 'Koji', true), 'send', `an answer: ${t}`);
 for (const t of ['Thanks, Koji.', 'Oh, thank you, Koji.']) assert.equal(thanked(t, 'Koji', true), 'bye', `not an answer: ${t}`);
 assert.equal(thanked('Thanks, Max.', 'Max'), 'bye', 'another name');
+// "City" is Koji misheard only as the last word after thanks, and only for a Koji
+for (const t of ['Thanks, city hall called back.', 'Which city?', 'Thanks to the city.', 'Thanks, City, now add milk.']) assert.equal(thanked(t, 'Koji'), 'no', t);
+assert.equal(called('City, state and zip.', 'Koji'), 'no'); assert.equal(thanked('Thanks, City.', 'Max'), 'no', 'only for a Koji');
 // Any other name works as well as Koji, and Koji's own mishearings stay with Koji
 for (const [n, t] of [['Max', 'Macs, add milk.'], ['Zoë', 'Zoe, add milk.'], ['Wren', 'Can you fix it, Ren?'], ['Mr. Robot', 'Hey Mr. Robot, add milk.'], ['Søren', 'Hey Soren, add milk.'], ['Mary Ann', 'Mary Ann, add milk.']]) assert.equal(called(t, n), 'yes', `${n}: ${t}`);
 for (const [n, t] of [['Andy', 'Hey Angie, dinner is ready.'], ['Max', 'Hey Cody, add milk.'], ['Luna', 'Hey Lena, dinner is ready.'], ['Friday', 'Are we free on Friday night?'], ['Friday', 'How about Thursday, Friday, or Sunday?'], ['Max', 'What is the max?']]) assert.equal(called(t, n), 'no', `${n}: ${t}`);

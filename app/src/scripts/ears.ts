@@ -29,6 +29,7 @@ const MS = 20 /* set in public/ears.js */, PRE = 900, SURE_MS = 400, PAUSE = 400
 const LOOK = 1500, LOOK_AT = 4000, KEEP = 15_000; // name only: how often to look for the name, in how much sound, and how much from before it to keep
 const SHORT = 80, WINDOW = 300, PEEK_PAUSE = 240, PEEK_MAX = 3000; // a short word: this much sound within the window
 const MIN_VOICE = 0.12; // seconds: a short "yes" is about 0.3
+const RETRY = [500, 1000, 2000]; // waits before asking again when the connection drops (a phone in a car)
 
 /** Mic pieces as the 16 kHz sound the models want. */
 async function to16k(parts: Float32Array[], rate: number): Promise<Float32Array> {
@@ -64,16 +65,25 @@ export async function openEars(o: Opts): Promise<Ears> {
   let recent: boolean[] = [], peek = false;
   let pre: Float32Array[] = [], clip: Float32Array[] | null = null, seq = 0;
   let strict = false, known = true, lastName = 0; // known: it's for Koji (always, unless name only)
-  let over = false, sure = false, asking = false, asked = false, ms = 0, quiet = 0, lastLook = 0, lastVoice = Date.now(), closed = false, state: EarState = 'quiet';
+  let over = false, sure = false, asking = false, asked = false, ms = 0, quiet = 0, more = 0, lastText = '', lastLook = 0, lastVoice = Date.now(), closed = false, state: EarState = 'quiet';
 
   const post = async (path: string, parts: Float32Array[]) => {
-    const x = await to16k(parts, ctx.sampleRate);
-    const r = await fetch(path, { method: 'POST', body: (path === '/api/transcribe' ? loudEnough(x) : x) as BodyInit }), j = await r.json().catch(() => ({}));
+    const my = seq, x = await to16k(parts, ctx.sampleRate), body = (path === '/api/transcribe' ? loudEnough(x) : x) as BodyInit;
+    // The mic keeps recording meanwhile, so asking again loses nothing. A dead connection can hang, so it gets a time limit that fits the clip.
+    const go = async (tries: number): Promise<Response> => {
+      try { return await fetch(path, { method: 'POST', body, signal: AbortSignal.timeout(8000 + Math.round(x.byteLength / 50)) }); }
+      catch (e) {
+        if (tries >= RETRY.length || closed || my !== seq) throw e;
+        await new Promise((done) => setTimeout(done, RETRY[tries]));
+        return go(tries + 1);
+      }
+    };
+    const r = await go(0), j = await r.json().catch(() => ({}));
     if (!r.ok) throw new Error(j.error ?? `Error ${r.status}`);
     return j;
   };
   const last = (n: number) => clip!.slice(-Math.round(n / MS));
-  const reset = () => { clip = null; pre = []; seq++; hits = 0; recent = []; peek = sure = asking = asked = false; state = 'quiet'; };
+  const reset = () => { clip = null; pre = []; seq++; hits = more = 0; lastText = ''; recent = []; peek = sure = asking = asked = false; state = 'quiet'; };
   const nothing = () => { reset(); o.nothing(); };
   /** One question to the server at a time; the answer is ignored if the clip is gone by then. */
   async function ask(fn: () => Promise<void>) {
@@ -100,15 +110,19 @@ export async function openEars(o: Opts): Promise<Ears> {
   });
   /** A pause. Done? Turn it into words; still going? Wait. `force`: a long pause, or the Send button. */
   const check = (force: boolean) => ask(async () => {
-    const my = seq, len = clip!.length;
+    const my = seq;
     if (!force) {
       const { done } = await post('/api/turn', last(8000));
       if (my !== seq || quiet < PAUSE) return; // dropped, or talking again
       if (done < 0.5) return;
     }
     if (known) state = 'checking';
-    const { text } = await post('/api/transcribe', clip!.slice(0, len));
+    more = 0;
+    const len = clip!.length;
+    const { text } = await post('/api/transcribe', clip!.slice()); // all of it: a word can have come while the server was looking at the pause
     if (my !== seq) return;
+    // Another word came while this was on its way: not done after all, so look again at the next pause. The same words twice: it was only noise.
+    if ((more >= SHORT || (more && quiet < PAUSE)) && ms < MAX && text !== lastText) { lastText = text; asked = false; if (known) state = 'talking'; return; }
     if (!force && (quiet < PAUSE || trailsOff(text))) { if (known) state = 'talking'; return; }
     if (over && saidStop(text ?? '', o.spoken(), o.names())) { reset(); return o.stop(); }
     const was = over, echo = was && isEcho(text ?? '', o.spoken());
@@ -119,7 +133,8 @@ export async function openEars(o: Opts): Promise<Ears> {
       if (c === 'bare') { reset(); return o.name(was); }
       if (c === 'no' && !known) return nothing();
     }
-    reset(); o.words(strict && was ? o.clean(text) : text, was);
+    const tail = clip!.slice(len).slice(-PRE / MS); reset(); pre = tail; // a next word may be starting right now
+    o.words(strict && was ? o.clean(text) : text, was);
   });
 
   /** A short sound over Koji: only worth stopping for if it was "stop". */
@@ -152,7 +167,7 @@ export async function openEars(o: Opts): Promise<Ears> {
       return;
     }
     clip.push(f); ms += MS;
-    if (peek ? sound : hits > 1 && loud) { quiet = 0; asked = false; } else quiet += MS;
+    if (peek ? sound : hits > 1 && loud) { quiet = 0; more += MS; asked = false; } else quiet += MS;
     if (peek && long) { peek = false; state = 'maybe'; if (known) o.maybe(over); }
     if (!known && o.speaking()) over = true; // Koji didn't wait, so its voice can be in here too
     if (asking) return;
