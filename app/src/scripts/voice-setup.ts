@@ -1,6 +1,7 @@
 // Status → Setup → Voice: what voice needs, one button to get it, and Remove for each part. Talks to /api/voice-setup.
 import { copyAgentPrompt, promptButton } from './agent-prompt';
 import { voicePickers, warm } from './say';
+import { mountTeachName } from './teach-name';
 import { $, AGENT, esc, postJson } from './ui';
 
 type Part = 'ears' | 'voice';
@@ -15,7 +16,7 @@ const SIZE: Record<Part, number> = { ears: 500, voice: 200 };
 
 export function mountVoiceSetup() {
   const top = $('voice-top'), parts = $('voice-parts'), fold = $('voice-fold') as HTMLDetailsElement;
-  let s: Setup | null = null, timer: ReturnType<typeof setTimeout> | undefined, picks: (() => void) | null = null, first = true;
+  let s: Setup | null = null, timer: ReturnType<typeof setTimeout> | undefined, picks: (() => void) | null = null, first = true, teach = false;
   const canMic = !!navigator.mediaDevices?.getUserMedia; // browsers only give the mic to https and to this same computer
 
   const row = (title: string, help: string, right = '') =>
@@ -51,7 +52,7 @@ export function mountVoiceSetup() {
     parts.innerHTML = (['ears', 'voice'] as Part[]).map((p) => row(NAME[p], ABOUT[p],
       s!.busy ? '' : s![p] ? button(`remove:${p}`, 'Remove') : p === 'voice' && !s!.python ? '<span class="text-xs text-stone-500">Needs Python</span>' : button(`install:${p}`, 'Install'))).join('');
     $('voice-set').classList.toggle('hidden', !s.voice);
-    if (s.voice && !picks) void warm().then(() => { picks = voicePickers($('set-voice') as HTMLSelectElement, $('set-speed') as HTMLSelectElement); });
+    if (s.voice && !picks) void warm().then(() => { picks = voicePickers($('set-voice') as HTMLSelectElement, $('set-speed') as HTMLSelectElement); if (s?.ears && canMic && !teach) { teach = true; mountTeachName(); } });
     if (!s.voice) picks = null;
     if (first) { first = false; if (location.hash === '#voice') $('voice').scrollIntoView({ block: 'start' }); }
   }

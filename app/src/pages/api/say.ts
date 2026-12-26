@@ -1,14 +1,18 @@
 import type { APIRoute } from 'astro';
-import { setControl, type Control } from '../../lib/control';
+import { getControl, setControl, type Control } from '../../lib/control';
+import { agentName } from '../../lib/identity';
 import { SPEEDS } from '../../lib/stretch';
 import { mySpeed, myVoice, sayWav, voices, warmVoice } from '../../lib/tts';
 
 const json = (o: unknown, status = 200) => new Response(JSON.stringify(o), { status, headers: { 'content-type': 'application/json' } });
 
+/** How this mic mishears the name (taught in Setup). They belong to one name, so a renamed agent starts clean. */
+const heardAs = () => { const h = getControl().nameHeard; return h?.name === agentName() && Array.isArray(h.as) ? h.as : []; };
+
 // GET: which voices are installed (none: the page hides voice mode). ?warm: load the voice now, someone is about to listen.
 export const GET: APIRoute = ({ url }) => {
   if (url.searchParams.has('warm')) warmVoice();
-  return json({ voice: myVoice(), speed: mySpeed(), voices: voices() });
+  return json({ voice: myVoice(), speed: mySpeed(), voices: voices(), heardAs: heardAs() });
 };
 
 // POST { text, voice? }: one line as a WAV.
@@ -21,7 +25,7 @@ export const POST: APIRoute = async ({ request }) => {
   catch (e) { return json({ error: `The voice failed: ${(e as Error).message}` }, 500); }
 };
 
-// PUT { voice?, speed? }: how Koji sounds from now on, on every device.
+// PUT { voice?, speed?, heardAs? }: how Koji sounds, and what else counts as its name, from now on, on every device.
 export const PUT: APIRoute = async ({ request }) => {
   const b = await request.json().catch(() => ({}));
   const set: Partial<Control> = {};
@@ -32,6 +36,10 @@ export const PUT: APIRoute = async ({ request }) => {
   if (b.speed !== undefined) {
     if (!SPEEDS.includes(b.speed)) return json({ error: `Pick a speed from ${SPEEDS.join(', ')}.` }, 400);
     set.voiceSpeed = b.speed;
+  }
+  if (b.heardAs !== undefined) {
+    if (!Array.isArray(b.heardAs) || b.heardAs.length > 20 || !b.heardAs.every((x: unknown) => typeof x === 'string' && /^[\p{L}\p{N}][\p{L}\p{N} ]{0,29}$/u.test(x))) return json({ error: 'Those spellings can’t be saved.' }, 400);
+    set.nameHeard = { name: agentName(), as: [...new Set<string>(b.heardAs)] };
   }
   setControl(set);
   return json({ ok: true });

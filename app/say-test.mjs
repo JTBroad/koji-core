@@ -9,7 +9,7 @@ import { build } from 'esbuild';
 const here = path.dirname(fileURLToPath(import.meta.url));
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'say-test-')), out = path.join(dir, 'bundle.mjs');
 await build({ stdin: { contents: "export * from './src/lib/say'; export * from './src/lib/stretch'; export * from './src/lib/heard'; export { renderSpoken } from './src/lib/markdown';", resolveDir: here, loader: 'ts' }, bundle: true, platform: 'node', format: 'esm', outfile: out, logLevel: 'silent' });
-const { splitSaid, detailsOf, hideTags, sentences, liveLines, renderSpoken, trim, stretch, SPEEDS, DEFAULT_SPEED, isEcho, isHush, isMurmur, saidStop, trailsOff, called, afterEcho, thanked, talkTime } = await import(pathToFileURL(out).href);
+const { splitSaid, detailsOf, hideTags, sentences, liveLines, renderSpoken, trim, stretch, SPEEDS, DEFAULT_SPEED, isEcho, isHush, isMurmur, saidStop, trailsOff, called, afterEcho, thanked, talkTime, misheard, TEACH } = await import(pathToFileURL(out).href);
 fs.rmSync(dir, { recursive: true, force: true });
 
 const reply = '<say>Quiet night. The backup ran, and one thing needs you.</say>\n\n- Backup: 2:10 AM\n- `memory/daily.md`';
@@ -61,10 +61,10 @@ assert.equal(trim(new Float32Array(500), rate).length, 500, 'all quiet stays as 
 const said = ["Quiet night. The backup ran, and one thing needs you.", "Your dentist moved to Tuesday at three."];
 for (const t of ['the backup ran and one thing needs you', 'dentist moved to choose day at three', 'one thing', '...']) assert.ok(isEcho(t, said), `echo: ${t}`);
 for (const t of ['What needs me?', 'Can you move the dentist to Friday instead?', 'yes', 'Tell me about the backup, when did it last run?']) assert.ok(!isEcho(t, said), `not an echo: ${t}`);
-for (const t of ['Stop.', 'Okay, stop talking.', 'Wait a second.', 'Hold on, please.', 'Koji, stop.', 'Never mind.']) assert.ok(isHush(t), `hush: ${t}`);
+for (const t of ['Stop.', 'Okay, stop talking.', 'Wait a second.', 'Hold on, please.', 'Koji, stop.', 'Never mind.']) assert.ok(isHush(t, 'Koji'), `hush: ${t}`);
 for (const t of ['Stop the heartbeat.', 'Wait for the build and tell me.', 'Yes.']) assert.ok(!isHush(t), `a message: ${t}`);
 const told = ['Just say stop while I am talking, and the backup ran.'];
-for (const t of ['Stop.', 'The backup ran. Okay, stop.', 'Koji, stop.', 'Cody, stop.']) assert.ok(saidStop(t, told), `stop: ${t}`);
+for (const t of ['Stop.', 'The backup ran. Okay, stop.', 'Koji, stop.', 'Cody, stop.']) assert.ok(saidStop(t, told, 'Koji'), `stop: ${t}`);
 for (const t of ['just say stop', 'the backup ran', 'Move the dentist and then stop.', '']) assert.ok(!saidStop(t, told), `not a stop: ${t}`);
 for (const t of ['Mm.', 'Well.', 'Hmm.', 'Um', 'Oh.']) assert.ok(isMurmur(t), `murmur: ${t}`);
 for (const t of ['Mm-hmm.', 'Uh-huh.', 'Okay.', 'Yes.', 'No.', 'Well, do it.']) assert.ok(!isMurmur(t), `an answer: ${t}`);
@@ -87,6 +87,20 @@ for (const t of ['Thanks, Koji, now add milk.', 'Tell her thanks.', 'Write a tha
 for (const t of ['Yes, thanks, Koji.', 'No thanks.', 'Sounds good, thank you.']) assert.equal(thanked(t, 'Koji', true), 'send', `an answer: ${t}`);
 for (const t of ['Thanks, Koji.', 'Oh, thank you, Koji.']) assert.equal(thanked(t, 'Koji', true), 'bye', `not an answer: ${t}`);
 assert.equal(thanked('Thanks, Max.', 'Max'), 'bye', 'another name');
+// Any other name works as well as Koji, and Koji's own mishearings stay with Koji
+for (const [n, t] of [['Max', 'Macs, add milk.'], ['Zoë', 'Zoe, add milk.'], ['Wren', 'Can you fix it, Ren?'], ['Mr. Robot', 'Hey Mr. Robot, add milk.'], ['Søren', 'Hey Soren, add milk.'], ['Mary Ann', 'Mary Ann, add milk.']]) assert.equal(called(t, n), 'yes', `${n}: ${t}`);
+for (const [n, t] of [['Andy', 'Hey Angie, dinner is ready.'], ['Max', 'Hey Cody, add milk.'], ['Luna', 'Hey Lena, dinner is ready.'], ['Friday', 'Are we free on Friday night?'], ['Friday', 'How about Thursday, Friday, or Sunday?'], ['Max', 'What is the max?']]) assert.equal(called(t, n), 'no', `${n}: ${t}`);
+for (const [n, t] of [['Friday', 'Hey Friday.'], ['Max', 'Max'], ['Mr. Robot', 'Mr. Robot.']]) assert.equal(called(t, n), 'bare', `${n}: ${t}`);
+for (const [n, t] of [['Max', 'Max, stop.'], ['Mr. Robot', 'Mr. Robot, stop talking.'], ['Friday', 'Friday stop.']]) assert.ok(saidStop(t, told, n), `stop: ${t}`);
+for (const n of ['Mr. Robot', 'Friday', 'Wren']) assert.equal(thanked(`Thanks, ${n}.`, n), 'bye', n);
+// Taught: a misheard spelling counts where a name goes, not in the middle of a sentence, and other vowels are fine
+const aiko = ['Aiko', 'echo', 'i go'];
+for (const t of ['Hey Echo, add milk.', 'Iko, add milk.', 'Can you fix it, Eiko?', 'Hey I go, add milk.']) assert.equal(called(t, aiko), 'yes', t);
+for (const t of ['There was an echo in the room.', 'I go there on Mondays.', 'Okay.', 'Oh, okay, thanks.']) assert.equal(called(t, aiko), 'no', t);
+assert.equal(thanked('Thanks, Echo.', aiko), 'bye'); assert.ok(saidStop('Echo, stop.', told, aiko)); assert.equal(called('Hey Echo, add milk.', 'Aiko'), 'no', 'not before it was taught');
+const [hey, front, back] = TEACH;
+assert.equal(misheard('Hey, Echo.', 'Aiko', hey), 'echo'); assert.equal(misheard("I go, what's the weather today?", 'Aiko', front), 'i go'); assert.equal(misheard('Can you help me, Aiko?', 'Aiko', back), '', 'heard right');
+for (const [t, l] of [['Hey.', hey], ['Hey you.', hey], ['What time is it?', front], ['Can you help me?', back], ['Can you help me with all of this, Aiko?', back], ['', hey]]) assert.equal(misheard(t, 'Aiko', l), null, `no use: ${t}`);
 let clock = 0; const tt = talkTime(30, () => clock);
 assert.ok(!tt.open(true), 'nothing started'); tt.spoke(); assert.ok(!tt.open(), 'Koji speaking first starts nothing');
 tt.heard(); clock = 29; assert.ok(tt.open(), 'no name needed'); clock = 31; assert.ok(!tt.open(), 'quiet closed it'); assert.ok(tt.open(true), 'open while Koji answers');

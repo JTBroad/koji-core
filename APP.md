@@ -53,7 +53,8 @@ Reads `memory/`, `pages/`. Read-only for now. Koji edits memory, and the user re
   and `node app/voice-out.mjs`, each with `remove`. With both, the wave button in chat turns the message box into a voice bar:
   tap to talk, or hands-free. Voice and speed are in the same Setup section. Above the bar, the third choice
   (Say "<name>") is hands-free that waits for the agent's name. The name starts a talk, follow-ups don't need it, and
-  "thanks, <name>" or 30 seconds of quiet ends it.
+  "thanks, <name>" or 30 seconds of quiet ends it. It works from the name the agent was given at setup. If the mic spells that name
+  wrong, press Start at **Teach <name> its name** in the same Setup section and read three short lines; tap a learned spelling to forget it.
   Without them, the voice button stays hidden and Read aloud uses the browser's voice.
 - **Long replies:** a reply may run 12 hours and is stopped after 2 hours of silence (`chatMaxMinutes` and
   `chatQuietMinutes` in `state/control.json`). Background work waits while a chat replies.

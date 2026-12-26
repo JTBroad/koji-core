@@ -79,6 +79,7 @@ export interface Control {
   usageCeilingPct?: number; // background work waits past this share of a plan window (5 h); the week stays on pace. Default 90
   usageBoost?: { pct: number; until: string; skipWeek?: boolean }; // a one-off 5 h line until `until` (ISO); skipWeek also ignores the week pace until then
   voice?: string; // the voice Koji speaks with (lib/tts.ts). Default: the first installed one
+  nameHeard?: { name: string; as: string[] }; // how the mic mishears the agent's name, taught in Setup. Kept with the name: a rename drops them
   voiceSpeed?: number; // how fast it talks, one of SPEEDS (lib/stretch.ts). Default DEFAULT_SPEED
   harnesses: Record<HarnessId, boolean>; // which harnesses show up as options (chat and every job)
   dream: CycleSettings;

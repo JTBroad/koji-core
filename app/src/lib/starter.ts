@@ -51,7 +51,8 @@ export function fileStarterItems(): string[] {
     make('Talk out loud (optional)', 'user', [
       'Talk instead of type, and hear the answers. It runs on this computer at no extra cost, and speaks English only.',
       'On the Status page, open **Setup**, go to **Voice** and press **Install**. It says what is missing and when it is ready.',
-      'Then open a chat and tap the wave button by the message box. Skip this if you would rather type. Close it either way.',
+      'Then press **Start** next to **Teach Koji its name**, so hands-free knows how you say it.',
+      'Open a chat and tap the wave button by the message box. Skip this if you would rather type. Close it either way.',
     ].join('\n')),
     make('Connect your phone (optional)', 'user', [
       'Serve the app over HTTPS (Tailscale works), open it on your phone, and turn on **Phone notifications** on the Status page.',

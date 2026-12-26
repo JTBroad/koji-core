@@ -40,6 +40,7 @@ export function mountVoice(o: {
   let filler: ReturnType<typeof setTimeout> | undefined, awake: { release(): Promise<void> } | null = null;
   let free = localStorage.getItem(FREE) === '1', canFree = false, muted = false, ears: Ears | null = null, opening = 0;
   let nameOnly = localStorage.getItem(NAME) === '1', waiting = false, rest: ReturnType<typeof setTimeout> | undefined; // waiting: the name was said, the rest comes next
+  const names = () => [AGENT, ...(voiceInfo.heardAs ?? [])]; // taught in Status → Setup → Voice
   const convo = talkTime(TALK_MS); // only used with nameOnly
   let asked = false; // Koji's last reply had a question in it
   const asks = (s: string) => /\?["”’)*_]*\s*$/m.test(s);
@@ -87,14 +88,14 @@ export function mountVoice(o: {
     try {
       const e = await openEars({
         speaking: () => { const now = nowSaying(); return !waiting && !!now || Date.now() - (lately.at(-1)?.at ?? 0) < 700; },
-        spoken: () => lately.map((l) => l.text),
+        spoken: () => lately.map((l) => l.text), names,
         maybe: (over) => { if (over) duck(true); },
         voice: () => { hold(true); if (saying()) pause(true); },
         nothing: () => { if (!waiting) { pause(false); hold(false); } },
         strict: () => nameOnly && !waiting && !convo.open(saying()),
         patient: () => nameOnly,
-        called: (text, over) => called(text, AGENT, over ? lately.map((l) => l.text) : []),
-        clean: (text) => afterEcho(text, AGENT, lately.map((l) => l.text)),
+        called: (text, over) => called(text, names(), over ? lately.map((l) => l.text) : []),
+        clean: (text) => afterEcho(text, names(), lately.map((l) => l.text)),
         name: () => { hold(true); if (saying()) pause(true); waitForRest(true); chime(); },
         words: (text, over) => void freeWords(text, over),
         stop: () => { waitForRest(false); if (saying()) { quiet = o.working(); hush(); } pause(false); hold(false); }, // just be quiet
@@ -109,7 +110,7 @@ export function mountVoice(o: {
     } finally { starting = false; if (my !== opening) void listenFreely(); }
   }
   async function freeWords(text: string, over: boolean) {
-    const end = nameOnly ? thanked(text, AGENT, asked) : 'no';
+    const end = nameOnly ? thanked(text, names(), asked) : 'no';
     if (end === 'bye') { // only thanks: nothing to send. An answer still being written goes on, one that's done stops talking
       waitForRest(false); convo.end();
       if (saying() && !o.working()) hush();
@@ -137,6 +138,7 @@ export function mountVoice(o: {
     unlock();
     if (m !== 'tap') { nameOnly = m === 'name'; localStorage.setItem(NAME, nameOnly ? '1' : '0'); }
     if (waiting) { waitForRest(false); pause(false); hold(false); }
+    if (m === 'name' && !voiceInfo.heardAs?.length) toast(`If I miss “${AGENT}”, teach me how you say it: Status → Setup → Voice`);
     ears?.drop(); setFree(m !== 'tap'); // what's being said right now started under the old rule
   };
 

@@ -6,7 +6,7 @@ import { toast } from './ui';
 
 export interface Voice { name: string; kind: string; helper?: boolean }
 /** The installed voices and the one Koji uses. Empty: none installed, so voice mode hides and Read aloud uses the browser's. */
-export let voiceInfo: { voice: string; speed: number; voices: Voice[] } = { voice: '', speed: DEFAULT_SPEED, voices: [] };
+export let voiceInfo: { voice: string; speed: number; voices: Voice[]; heardAs?: string[] } = { voice: '', speed: DEFAULT_SPEED, voices: [] };
 const read = (q = '') => fetch('/api/say' + q).then((r) => r.json()).then((j) => { voiceInfo = j; return !!j.voices?.length; }).catch(() => false);
 export const voiceReady: Promise<boolean> = typeof window === 'undefined' ? Promise.resolve(false) : read();
 /** Load the voice ahead of the first line, and pick up a voice or speed changed on another device. */

@@ -11,6 +11,7 @@ export interface Ears { state: () => EarState; level: () => number; finish: () =
 interface Opts {
   speaking: () => boolean; // Koji's voice is in the room, or was a moment ago
   spoken: () => string[]; // what it said lately
+  names: () => string[]; // its name, and the ways the mic mishears it
   maybe: (over: boolean) => void; // a sound; `over`: while Koji talks
   voice: () => void; // someone really is talking
   nothing: () => void; // a noise, or Koji's own echo: carry on
@@ -92,7 +93,7 @@ export async function openEars(o: Opts): Promise<Ears> {
   const lookForName = () => ask(async () => {
     const my = seq, { text } = await post('/api/transcribe', last(LOOK_AT));
     if (my !== seq || !text) return;
-    if (over && quiet >= PEEK_PAUSE && saidStop(text, o.spoken())) { // not in the middle of a line: "Quiet night" isn't "quiet"
+    if (over && quiet >= PEEK_PAUSE && saidStop(text, o.spoken(), o.names())) { // not in the middle of a line: "Quiet night" isn't "quiet"
       reset(); return o.stop();
     }
     if (o.called(text, over) !== 'no') { known = true; state = 'talking'; o.voice(); }
@@ -109,7 +110,7 @@ export async function openEars(o: Opts): Promise<Ears> {
     const { text } = await post('/api/transcribe', clip!.slice(0, len));
     if (my !== seq) return;
     if (!force && (quiet < PAUSE || trailsOff(text))) { if (known) state = 'talking'; return; }
-    if (over && saidStop(text ?? '', o.spoken())) { reset(); return o.stop(); }
+    if (over && saidStop(text ?? '', o.spoken(), o.names())) { reset(); return o.stop(); }
     const was = over, echo = was && isEcho(text ?? '', o.spoken());
     if (echo && text) guard = Math.min(4, guard * 1.3);
     if (!text || echo || isMurmur(text)) return nothing();
@@ -127,7 +128,7 @@ export async function openEars(o: Opts): Promise<Ears> {
     const { voice } = await post('/api/turn?voice', heard);
     const { text } = voice ? await post('/api/transcribe', heard) : { text: '' };
     if (my !== seq) return;
-    if (saidStop(text ?? '', o.spoken())) { reset(); return o.stop(); }
+    if (saidStop(text ?? '', o.spoken(), o.names())) { reset(); return o.stop(); }
     if (!peek || (quiet < PEEK_PAUSE && ms < PEEK_MAX)) return; // it went on: heard in full by now, or looked at again at the next pause
     const tail = last(PRE); reset(); pre = tail; // "Koji," and then "stop"
   });
