@@ -134,11 +134,13 @@ const name = agentName();
       <section id="engine" class="hidden px-4 py-3 text-sm">
         <div class="flex flex-wrap items-center justify-between gap-3">
           <div class="min-w-0 flex-1 basis-48">Engine<div id="engine-note" class="set-help"></div></div>
-          <div class="flex shrink-0 gap-2"><button id="engine-check" class="btn" type="button">Check</button><button id="engine-apply" class="btn btn-primary hidden" type="button">Apply update</button></div>
+          <div class="flex shrink-0 gap-2"><button id="engine-undo" class="btn hidden" type="button">Undo update</button><button id="engine-check" class="btn" type="button">Check</button><button id="engine-apply" class="btn btn-primary hidden" type="button">Apply update</button></div>
         </div>
-        <label class="mt-2 flex items-center gap-2 text-xs text-stone-500"><input id="engine-auto" type="checkbox"> Update on its own (checks hourly; core and important updates go in at once, others once a day)</label>
+        <label class="mt-2 flex items-center gap-2 text-xs text-stone-500"><input id="engine-auto" type="checkbox"> Update on its own (checks hourly; urgent updates go in at once, others once a day)</label>
+        <label class="mt-1 flex items-center gap-2 text-xs text-stone-500"><input id="engine-news" type="checkbox"> Tell me what's new (a chat that comes to the top of your list after an update)</label>
         <div id="engine-auto-note" class="text-xs text-stone-400"></div>
-        <div id="engine-files" class="mt-2 hidden max-h-56 overflow-auto text-xs"></div>
+        <div id="engine-notes" class="mt-2 hidden space-y-1 text-sm"></div>
+        <details id="engine-files" class="mt-2 hidden text-xs"><summary class="cursor-pointer text-stone-500"></summary><div class="mt-1 max-h-56 overflow-auto"></div></details>
         <div id="engine-conflicts" class="mt-2 hidden space-y-2 text-sm"></div>
         <div id="engine-src" class="mt-2 hidden flex gap-2"><input id="engine-path" class="input flex-1" spellcheck="false" placeholder="a git URL, the main Koji's folder, or an exported bundle" aria-label="Where updates come from"><button id="engine-save" class="btn" type="button">Save</button></div>
       </section>
@@ -703,24 +705,39 @@ const name = agentName();
 
     // Engine card: only shows in a copy. Asks the server to dry-run app/sync-engine.mjs against the base repo's git URL or the main Koji's folder.
     const ENGINE_WORD: Record<string, string> = { add: 'new', update: 'updated', merge: 'merged', delete: 'removed', conflict: 'needs a merge' };
+    let engineUndo: { version: string; back: string | null } | null = null; // the update the Undo button takes back
+    function engineBase(j: any) {
+      $('engine').classList.remove('hidden');
+      naInput('engine-auto').checked = j.auto?.enabled !== false;
+      $('engine-auto-note').textContent = j.auto?.lastResult ? `Last automatic check: ${j.auto.lastResult}` : '';
+      naInput('engine-news').checked = j.news !== false;
+      engineUndo = j.undo ?? null;
+      $('engine-undo').classList.toggle('hidden', !engineUndo);
+    }
     async function engineCheck(source?: string) {
       const note = $('engine-note');
       note.textContent = 'Checking…';
+      if ($('engine').classList.contains('hidden')) { // first look: the card with its switches and Undo now, the answer when the check is done
+        const q = await fetch('/api/engine-update?quick=1').then((r) => r.json()).catch(() => ({}));
+        if (q.copy) engineBase(q);
+      }
       const r = source === undefined ? await fetch('/api/engine-update') : await fetch('/api/engine-update', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ action: 'source', path: source }) });
       const j = await r.json().catch(() => ({}));
       if (!r.ok) { note.textContent = j.error ?? 'Could not check.'; return; }
       if (!j.copy) return; // the main agent has nothing to update from
-      $('engine').classList.remove('hidden');
-      naInput('engine-auto').checked = j.auto?.enabled !== false;
-      $('engine-auto-note').textContent = j.auto?.lastResult ? `Last automatic check: ${j.auto.lastResult}` : '';
+      engineBase(j);
       const needSource = j.state === 'unset' || j.state === 'missing';
       $('engine-src').classList.toggle('hidden', !needSource);
       $('engine-src').classList.toggle('flex', needSource);
       if (needSource) naInput('engine-path').value = j.source ?? '';
       ($('engine-apply') as HTMLButtonElement).classList.toggle('hidden', !j.behind);
+      // What the waiting update brings, in plain lines; the files are folded under it
+      $('engine-notes').classList.toggle('hidden', !j.behind || !j.notes);
+      $('engine-notes').innerHTML = esc(j.notes ?? '').split('\n').filter(Boolean).map((l: string) => `<p>${l.replace(/\*\*(.+?)\*\*/g, '<b>$1</b>')}</p>`).join('');
       const files: any[] = j.files ?? [];
       $('engine-files').classList.toggle('hidden', !files.length);
-      $('engine-files').innerHTML = files.map((f) => `<div class="flex gap-2 py-0.5"><span class="w-24 shrink-0 text-stone-500">${esc(ENGINE_WORD[f.action] ?? f.action)}</span><code class="break-all">${esc(f.f)}</code></div>`).join('');
+      $('engine-files').querySelector('summary')!.textContent = `${files.length} file${files.length === 1 ? '' : 's'}`;
+      $('engine-files').querySelector('div')!.innerHTML = files.map((f) => `<div class="flex gap-2 py-0.5"><span class="w-24 shrink-0 text-stone-500">${esc(ENGINE_WORD[f.action] ?? f.action)}</span><code class="break-all">${esc(f.f)}</code></div>`).join('');
       const conflicts: string[] = j.conflicts ?? [];
       $('engine-conflicts').classList.toggle('hidden', !conflicts.length);
       $('engine-conflicts').innerHTML = conflicts.map((f) => `<div class="flex flex-wrap items-center gap-2"><code class="mr-auto break-all">${esc(f)}</code><button class="btn" type="button" data-resolve="${esc(f)}" data-choice="mine">Keep mine</button><button class="btn" type="button" data-resolve="${esc(f)}" data-choice="theirs">Take theirs</button></div>`).join('');
@@ -728,13 +745,27 @@ const name = agentName();
       note.innerHTML = j.state === 'unset' ? `Paste a git URL or the folder of the main ${esc(AGENT)} to check for updates.`
         : j.state === 'missing' ? `Can’t find <code class="break-all">${esc(j.source)}</code> on this machine. Paste the right folder or a git URL.`
         : j.state === 'error' ? `<span class="text-red-600">${esc(j.error)}</span>`
-        : j.behind ? `Update available${j.version ? ` (${esc(j.version)})` : ''}: ${files.filter((f) => f.action !== 'keep' && f.action !== 'skip').length} files. Your own edits are kept. One commit, undone with <code>git revert HEAD</code>.`
+        : j.behind && j.undone ? `You undid ${esc(j.version ?? 'this update')}, so it stays away until a newer version comes out. <b>Apply update</b> brings it back.`
+        : j.behind ? `Update available${j.version ? ` (${esc(j.version)})` : ''}. Your own edits are kept, and you can undo it.`
         : `Up to date${j.have ? ` · engine ${ver}<code>${esc(j.have)}</code>` : ''}. ${files.length ? 'Your local edits are kept.' : ''}`;
     }
     $('engine-check').onclick = () => engineCheck();
     $('engine-auto').onchange = async (e) => {
       await fetch('/api/engine-update', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ action: 'auto', enabled: (e.target as HTMLInputElement).checked }) });
       engineCheck();
+    };
+    $('engine-news').onchange = (e) => fetch('/api/engine-update', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ action: 'news', enabled: (e.target as HTMLInputElement).checked }) });
+    $('engine-undo').onclick = async () => {
+      if (!engineUndo || !confirm(`Undo ${engineUndo.version}?${engineUndo.back ? ` You go back to ${engineUndo.back}.` : ''} Your notes and chats stay. The app restarts.`)) return;
+      const b = $('engine-undo') as HTMLButtonElement;
+      b.disabled = true; b.textContent = 'Undoing…';
+      try {
+        const r = await fetch('/api/engine-update', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ action: 'undo' }) });
+        const j = await r.json().catch(() => ({}));
+        if (!r.ok) { $('engine-note').innerHTML = `<span class="whitespace-pre-wrap break-words text-red-600">${esc(j.error ?? 'Could not undo')}</span>`; return; } // the files it names need to be readable, so not a toast
+        toast(j.restart ? 'Undone. Rebuilding; this page reconnects when the app is back.' : 'Undone. Run node app/up.mjs to rebuild.');
+        engineCheck();
+      } finally { b.disabled = false; b.textContent = 'Undo update'; }
     };
     $('engine-conflicts').onclick = async (e) => {
       const b = (e.target as HTMLElement).closest<HTMLButtonElement>('button[data-resolve]');
@@ -746,7 +777,7 @@ const name = agentName();
     };
     $('engine-save').onclick = () => engineCheck(naInput('engine-path').value.trim());
     $('engine-apply').onclick = async () => {
-      if (!confirm('Apply the engine update? It becomes one commit you can revert, and the app restarts.')) return;
+      if (!confirm('Apply the engine update? You can undo it, and the app restarts.')) return;
       const b = $('engine-apply') as HTMLButtonElement;
       b.disabled = true; b.textContent = 'Applying…';
       try {

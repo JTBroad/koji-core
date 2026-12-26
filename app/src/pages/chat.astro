@@ -239,7 +239,7 @@ const name = agentName();
     const SPEAKER_ICON = '<svg viewBox="0 0 24 24" class="size-3.5" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M11 5 6 9H3v6h3l5 4z"/><path d="M15.5 8.5a5 5 0 0 1 0 7"/><path d="M18.5 5.5a9 9 0 0 1 0 13"/></svg>';
     const STOP_SPEAK_ICON = '<svg viewBox="0 0 24 24" class="size-3.5" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="6" y="6" width="12" height="12" rx="2"/></svg>';
 
-    type Chat = { id: string; title: string; preview?: string; harness: string; model: string; effort: string | null; updated: string; turns: number; costUsd: number; folder?: string; task?: string; dirs?: string[]; branch?: string | null; archived?: boolean; openedFrom?: string; sideOf?: string; project?: string; main?: boolean; pinned?: boolean; openedAt?: string; carry?: string; alongsideOf?: string; landed?: boolean };
+    type Chat = { id: string; title: string; preview?: string; harness: string; model: string; effort: string | null; updated: string; turns: number; costUsd: number; folder?: string; task?: string; dirs?: string[]; branch?: string | null; archived?: boolean; openedFrom?: string; sideOf?: string; project?: string; main?: boolean; pinned?: boolean; openedAt?: string; carry?: string; alongsideOf?: string; landed?: boolean; feed?: string };
     type Proj = { name: string; status: string; line: string; briefAt?: string };
     let projects: Proj[] = [];
     let briefShown: { project: string; at: string } | null = null; // the Brief panel's project and file stamp (null: closed)
@@ -346,8 +346,8 @@ const name = agentName();
       const state = (c: Chat) => {
         const t = c.task ? taskOf.get(c.task) : undefined;
         const run = busy.replying.includes(c.id) || t?.run === 'working';
-        // A result can land in a task's thread you never opened: that's new too
-        return { run, unread: !run && c.id !== current && (seen[c.id] ? c.updated > seen[c.id] : !!t && c.updated > oneSince()) };
+        // A result can land in a task's thread you never opened: that's new too, and so is a thread the app posts to (What's new)
+        return { run, unread: !run && c.id !== current && (seen[c.id] ? c.updated > seen[c.id] : !!c.feed || (!!t && c.updated > oneSince())) };
       };
       const DOT = { run: '<span class="size-2 shrink-0 animate-pulse rounded-full bg-orange-500" title="Working" aria-label="Working"></span>', unread: '<span class="size-2 shrink-0 rounded-full bg-green-500" title="New reply" aria-label="New reply"></span>' };
       // New list: a task of Koji's says where it stands, instead of its age
@@ -609,7 +609,7 @@ const name = agentName();
         ${open ? `<div class="-ml-1.5 mt-0.5 flex items-center gap-1 text-[11px] text-stone-400 tabular-nums dark:text-stone-500">
           <button type="button" data-copy="${i}" class="grid size-7 shrink-0 place-items-center rounded-md hover:bg-stone-200 hover:text-stone-800 dark:hover:bg-stone-800 dark:hover:text-stone-200" title="Copy" aria-label="Copy"><svg viewBox="0 0 24 24" class="size-3.5" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="9" width="12" height="12" rx="2" /><path d="M5 15H4a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1h10a1 1 0 0 1 1 1v1" /></svg></button>
           ${canSpeak() ? `<button type="button" data-speak="${i}" class="grid size-7 shrink-0 place-items-center rounded-md hover:bg-stone-200 hover:text-stone-800 dark:hover:bg-stone-800 dark:hover:text-stone-200" title="${speakingIndex === i ? 'Stop reading' : 'Read aloud'}" aria-label="${speakingIndex === i ? 'Stop reading' : 'Read aloud'}">${speakingIndex === i ? STOP_SPEAK_ICON : SPEAKER_ICON}</button>` : ''}
-          <span class="min-w-0 truncate" title="${esc(label(m.harness))} · ${esc(m.model)}">${esc(modelLabel(m.model))}${esc(effort)}${took}${m.costUsd != null ? ` · ${money(m.costUsd)}` : ''}</span></div>` : ''}</div>`;
+          <span class="min-w-0 truncate" title="${m.model ? `${esc(label(m.harness))} · ${esc(m.model)}` : ''}">${m.model ? esc(modelLabel(m.model)) : 'Posted by the app'}${esc(effort)}${took}${m.costUsd != null ? ` · ${money(m.costUsd)}` : ''}</span></div>` : ''}</div>`;
     }
 
     function liveHtml() {

@@ -38,6 +38,7 @@ export interface ChatMeta {
   forkedUpTo?: number; // how many message lines were copied in; a harness that forked the session already has them
   alongsideOf?: string; // a side-by-side run started from this chat's queue; its answer lands there
   task?: string; // this chat is the thread of inbox/<task>.md (lib/task-threads.ts); one thread per task at most
+  feed?: string; // the app itself posts here ("whats-new", lib/whats-new.ts). One thread per feed; unread even before it was ever opened
   voice?: boolean; // the last message came from voice mode, so its reply starts with a spoken part (lib/say.ts)
   landed?: boolean; // its first answer was posted to the main chat (later turns stay here)
   fresh?: string; // after a move: the session id for the next run in the new folder (the chat id is taken by the old folder's session)
@@ -144,6 +145,15 @@ export const threadOf = (slug: string): ChatMeta | null => listChats().find((c) 
  *  turns or replies but no `sessions` reads as an old one whose session doesn't exist (same as forkChat). */
 export function createTaskChat(slug: string, title: string, project: string | undefined, r: { harness: HarnessId; model: string; effort: string | null }): ChatMeta {
   const meta: ChatMeta = { ...createChat(r.harness, r.model, r.effort), title: title.slice(0, 120), named: true, task: slug, sessions: {}, ...(project ? { project } : {}) };
+  saveMeta(meta);
+  return meta;
+}
+
+/** The thread the app posts a feed into: the one it has, archived or not, or a new one. `sessions: {}` as in createTaskChat. */
+export function feedThread(feed: string, title: string, r: { harness: HarnessId; model: string; effort: string | null }): ChatMeta {
+  const had = listChats().find((c) => c.feed === feed);
+  if (had) return had;
+  const meta: ChatMeta = { ...createChat(r.harness, r.model, r.effort), title, named: true, feed, sessions: {} };
   saveMeta(meta);
   return meta;
 }

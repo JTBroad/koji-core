@@ -70,12 +70,16 @@ branch to a public place**, and don't add a public remote to it. For a backup, u
 ## Updates
 Updates come from the base repo, https://github.com/JTBroad/koji-core. Each release is a tag (`v0.1.0`, `v0.2.0`, ...).
 The **Engine** card on the Status page checks for a newer one, lists what would change, and applies it as one commit
-(`git revert HEAD` undoes it). Your own edits are kept; a file changed on both sides is merged, or kept as yours with
+(**Undo update** takes it back, and that version stays away until a newer one). Your own edits are kept; a file changed on both sides is merged, or kept as yours with
 the incoming text saved next to it. By hand, it is the same thing:
 ```
 node app/sync-engine.mjs https://github.com/JTBroad/koji-core          # what would change
 node app/sync-engine.mjs https://github.com/JTBroad/koji-core --apply  # one commit
+node app/sync-engine.mjs --undo                                        # take the last one back
 ```
+After an update, a chat called **What's new** comes to the top of your list. Ask about any of it there. If an update can't go in,
+you get a task that says why.
+
 Use this, not `git merge origin/main`. Onboarding wrote your agent's name into engine files, so a plain merge
 conflicts in every one of them. The sync knows about the name.
 

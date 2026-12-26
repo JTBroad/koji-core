@@ -1,6 +1,6 @@
 // Checks app/auto-update.mjs (when a copy updates itself).
 // Usage: node app/auto-update-test.mjs
-import { decide, dueForCheck, isHot, newestTag, yankedTags, compareTags, isGitUrl, CHECK_EVERY_MS, NORMAL_EVERY_MS, RETRY_FAILED_MS } from './auto-update.mjs';
+import { decide, dueForCheck, isHot, newestTag, yankedTags, compareTags, isGitUrl, failureKind, checkFailsTooLong, CHECK_EVERY_MS, NORMAL_EVERY_MS, RETRY_FAILED_MS } from './auto-update.mjs';
 
 let bad = 0;
 const check = (name, ok) => { console.log(`${ok ? 'ok  ' : 'FAIL'} ${name}`); if (!ok) bad++; };
@@ -20,6 +20,12 @@ check('important update goes in even if one was tried an hour ago', decide({ beh
 check('a rev that failed an hour ago is not retried, even core', !decide({ behind: true, rev: 'a', priority: 'core' }, { failedRev: 'a', failedAt: ago(3600_000) }, now).apply);
 check('a rev that failed a day ago is retried', decide({ behind: true, rev: 'a', priority: 'core' }, { failedRev: 'a', failedAt: ago(RETRY_FAILED_MS) }, now).apply);
 check('a newer rev is tried even if an older one failed', decide({ behind: true, rev: 'b', priority: 'core' }, { failedRev: 'a', failedAt: ago(60_000) }, now).apply);
+check('an undone version is not taken again, not even an important one', !decide({ behind: true, rev: 'a', priority: 'important', undone: true }, {}, now).apply);
+check('a newer version is taken after an undone one', decide({ behind: true, rev: 'b', priority: 'normal' }, { failedRev: 'a', failedAt: '2099-01-01T00:00:00.000Z' }, now).apply);
+check('the far-ahead mark an undo leaves keeps older updaters away too', !decide({ behind: true, rev: 'a', priority: 'core' }, { failedRev: 'a', failedAt: '2099-01-01T00:00:00.000Z' }, now).apply);
+check('failures are told apart', failureKind('Build check failed, so the sync was reverted. See x') === 'build' && failureKind('Uncommitted changes in engine files here. Commit') === 'edits' && failureKind('Could not reach https://x: no') === 'reach' && failureKind('boom') === 'other');
+const fails = (days, count) => checkFailsTooLong({ since: ago(days * 24 * 3600_000), count }, now);
+check('a failing check is a task after 3 days and enough tries, not before', fails(3, 24) && !fails(2, 48) && !fails(5, 2) && !checkFailsTooLong(undefined, now));
 
 const TAGS = ['v0.9.0', 'v0.10.1', 'v0.10.0', 'vnext', 'v1.0.0-rc1'].map((t, i) => `${i} refs/tags/${t}`).join(String.fromCharCode(10));
 check('newest release tag is picked by number, not by text', newestTag(TAGS) === 'v0.10.1');

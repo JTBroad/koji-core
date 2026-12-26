@@ -77,7 +77,7 @@ Use the **New agent** card on the Status page, or run `node app/new-instance.mjs
 app, skills, and soul with fresh memory and nothing personal. Then do **First time** in the new folder.
 
 **Updates.** A copy gets a newer engine from its own Status page: the **Engine** card checks, lists what would
-change, and **Apply update** brings it in as one commit (`git revert` undoes it). Its own memory, inbox, and edits to
+change, and **Apply update** brings it in as one commit (**Undo update** takes it back). A **What's new** chat then says what changed. Its own memory, inbox, and edits to
 engine files are kept. The source is the base repo, https://github.com/JTBroad/koji-core (the newest `v*` tag), or
 the folder a copy was made from. By hand: `node app/sync-engine.mjs <git-url-or-folder> [--apply]`. Don't use
 `git merge` for this: onboarding writes the agent's name into engine files, and the sync allows for that.

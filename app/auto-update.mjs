@@ -1,8 +1,8 @@
 // When does a copy bring in an engine update on its own? Pure decisions, no I/O, so they can be tested (auto-update-test.mjs).
 // The app (src/lib/engineupdate.ts) checks every CHECK_EVERY_MS. An update marked core or important (the bundle's
-// `priority`, set by a `core:` or `important:` commit subject at publish time) is tried at once. A normal one is tried
+// `priority`, set by a `core:` or `important:` commit subject at publish time, or a mark in app/whats-new.md) is tried at once. A normal one is tried
 // too, but at most once a day. An update that failed (conflict-free but unwritable, or reverted for a broken build) is
-// not retried for a day, so a bad release can't loop.
+// not retried for a day, so a bad release can't loop. One that was undone here waits for a newer version.
 export const CHECK_EVERY_MS = 3600_000;
 export const NORMAL_EVERY_MS = 24 * 3600_000;
 export const RETRY_FAILED_MS = 24 * 3600_000;
@@ -34,12 +34,26 @@ const since = (iso, now) => (iso ? now - Date.parse(iso) : Infinity);
 export const dueForCheck = (st, now = Date.now()) => since(st.lastCheck, now) >= CHECK_EVERY_MS;
 
 /**
- * `j` is sync-engine's dry run ({behind, rev, priority}); `st` the saved status ({lastTried, failedRev, failedAt}).
+ * `j` is sync-engine's dry run ({behind, rev, version, priority, undone}); `st` the saved status ({lastTried, failedRev, failedAt}).
  * Returns {apply: boolean, why}.
  */
 export function decide(j, st, now = Date.now()) {
   if (!j.behind) return { apply: false, why: 'up to date' };
+  if (j.undone) return { apply: false, why: `${j.version ?? j.rev} was undone here, waiting for a newer version` };
   if (st.failedRev === j.rev && since(st.failedAt, now) < RETRY_FAILED_MS) return { apply: false, why: `${j.rev} failed earlier, waiting a day before trying again` };
   if (!isHot(j.priority) && since(st.lastTried, now) < NORMAL_EVERY_MS) return { apply: false, why: 'one normal update a day; this one waits' };
   return { apply: true, why: isHot(j.priority) ? `${j.priority} update, trying now` : 'normal update, trying now' };
 }
+
+/** Why did a sync not go in? From its output. 'build' already filed its own task; 'reach' is usually just being offline. */
+export function failureKind(out) {
+  if (/Build check failed, so the sync was reverted/.test(out)) return 'build';
+  if (/Uncommitted changes in engine files/.test(out)) return 'edits';
+  if (/Could not (reach|clone) |source isn't reachable/.test(out)) return 'reach';
+  return 'other';
+}
+
+/** A check that can't get through is only worth a task after 3 days of it, and enough tries that the machine wasn't just off. */
+export const CHECK_FAILS_MS = 3 * 24 * 3600_000;
+export const CHECK_FAILS_MIN = 24;
+export const checkFailsTooLong = (f, now = Date.now()) => !!f && f.count >= CHECK_FAILS_MIN && now - Date.parse(f.since) >= CHECK_FAILS_MS;

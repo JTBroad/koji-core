@@ -39,11 +39,6 @@ export function lastChangeDates(relDir: string): Map<string, string> {
   return dates;
 }
 
-/** Short hash of the newest commit whose message starts with `prefix`, or ''. */
-export function lastCommitHash(prefix: string): string {
-  return git(['log', '-1', `--grep=^${prefix}`, '--format=%h']);
-}
-
 export function headHash(): string {
   return git(['rev-parse', '--short', 'HEAD']);
 }

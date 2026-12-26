@@ -2,7 +2,8 @@
 // Pass Koji's latest engine to a copy, keeping the copy's own edits. Run it inside the copy:
 //   node app/sync-engine.mjs <git-url-or-Koji-folder-or-bundle> [--apply]
 //   node app/sync-engine.mjs --resolve <path> mine|theirs      (finish one conflict, see below)
-// Dry run by default: prints what would happen. --apply writes it as one commit, "engine sync <rev>", so `git revert` undoes it.
+//   node app/sync-engine.mjs --undo                            (take back the last update, see below)
+// Dry run by default: prints what would happen. --apply writes it as one commit, "engine sync <rev>", so --undo takes it back.
 // Then it builds app/ into a temp folder. If the build fails, the sync is reverted and an inbox item says why (--no-check skips this).
 // Per engine file, with base = what the copy last got from upstream, ours = the copy now, theirs = incoming
 // (all renamed to this copy's name first, see app/engine.mjs):
@@ -17,6 +18,10 @@
 // text it saw. A bundle carries no seed text, so that item says "changed" without a diff. A first sync only records.
 // --resolve <path> mine|theirs finishes a conflict: mine keeps the file, theirs writes the saved incoming text over it. Either
 // way .engine-conflicts/<path> is removed (and the folder when empty), and it commits that alone: "engine conflict <path>: mine|theirs".
+// --undo finds the last "engine sync" commit by its hash and reverts that one, never HEAD (a copy commits notes all day, so HEAD is
+// often a note). If later work changed the same lines, it stops and changes nothing. The undone version stays away until a newer one.
+// What's new (app/whats-new.md, see whats-new.mjs): the dry run shows the notes for every version in between, and a version
+// marked (important) or (core) there makes the update go in at the next hourly check.
 // Base is found from .engine-version: {source, date, files: {path: sha1 of the last incoming text}}. A copy made before
 // `files` existed uses the file at the last commit that touched .engine-version. Files that differ from upstream (merged,
 // or kept ours) keep their last incoming text in .engine-base/<path>, so a later merge still has a base.
@@ -25,16 +30,18 @@ import os from 'node:os';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import { execFileSync, spawnSync } from 'node:child_process';
-import { listFiles, readFileAt, readSeedAt, isEngine, isSeed, renameFor } from './engine.mjs';
-import { newestTag, yankedTags, compareTags } from './auto-update.mjs';
+import { listFiles, readFileAt, readSeedAt, isEngine, isSeed, renameFor, renameText } from './engine.mjs';
+import { newestTag, yankedTags, compareTags, isHot } from './auto-update.mjs';
+import { NOTES_FILE, notesBetween, priorityBetween, newestNoted, notesText, syncsIn, versionAt } from './whats-new.mjs';
 
 const args = process.argv.slice(2);
 const apply = args.includes('--apply');
 const noCheck = args.includes('--no-check'); // skip the build check after --apply
 const asJson = args.includes('--json'); // dry run as one JSON line for the app's Engine card
 const resolveAt = args.indexOf('--resolve');
-const srcArg = resolveAt < 0 ? args.find((a) => !a.startsWith('--')) : null;
-if (!srcArg && resolveAt < 0) {
+const undo = args.includes('--undo');
+const srcArg = resolveAt < 0 && !undo ? args.find((a) => !a.startsWith('--')) : null;
+if (!srcArg && resolveAt < 0 && !undo) {
   console.error('Usage: node app/sync-engine.mjs <git-url-or-Koji-folder-or-bundle> [--apply]   (run inside the copy)');
   process.exit(1);
 }
@@ -83,6 +90,39 @@ const verPath = path.join(COPY, '.engine-version');
 if (!fs.existsSync(verPath)) fail('No .engine-version here. Run this inside a copy made by new-instance.mjs.');
 const ver = JSON.parse(fs.readFileSync(verPath, 'utf8'));
 try { git(['rev-parse', '--git-dir']); } catch { fail('The copy is not a git repo, so a sync could not be undone.'); }
+// Only engine files matter: the commit lists its paths, so a dirty inbox or memory note won't ride along.
+const dirtyEngine = () => git(['status', '--porcelain', '--', 'app', '.claude', '.gitignore', '.gitattributes', 'AGENTS.md', 'CLAUDE.md', 'APP.md', 'README.md', 'setup.sh', 'setup.ps1', 'brain/router.md', '.engine-version', '.engine-base', '.engine-conflicts']).trim();
+// ---- --undo: take back the last update ----
+if (undo) {
+  const last = syncsIn(COPY)[0];
+  if (!last) fail('No update to undo: this copy has not had one.');
+  if (last.undone) fail('The last update is already undone.');
+  const dirty = dirtyEngine();
+  if (dirty) fail('Uncommitted changes in engine files here. Commit or stash them first, then undo again:\n' + dirty);
+  const was = versionAt(COPY, last.hash) ?? last.rev, back = versionAt(COPY, `${last.hash}^`);
+  const r = spawnSync('git', ['revert', '--no-edit', last.hash], { cwd: COPY, encoding: 'utf8' });
+  if (r.status !== 0) {
+    const stuck = git(['diff', '--name-only', '--diff-filter=U']).split('\n').filter(Boolean);
+    // An inbox item the sync filed has moved on since (answered, done): it stays as it is now. Anything else is the user's work.
+    const mine = stuck.filter((f) => !f.startsWith('inbox/'));
+    const settled = stuck.length > 0 && !mine.length
+      && spawnSync('git', ['add', '--', ...stuck], { cwd: COPY }).status === 0
+      && spawnSync('git', ['-c', 'core.editor=true', 'revert', '--continue'], { cwd: COPY }).status === 0;
+    if (!settled) {
+      if (stuck.length) spawnSync('git', ['revert', '--abort'], { cwd: COPY });
+      fail(mine.length ? `Not undone: these files were changed again after the update, so undoing it would lose that work:\n${mine.join('\n')}\nNothing was changed.`
+        : `Not undone, and nothing was changed: ${(r.stderr || r.stdout).trim().split('\n')[0]}`);
+    }
+  }
+  // The version it goes back to may be too old to know about "undone". Every updater skips a rev that failed recently, so say that, far ahead.
+  const autoFile = abs('state/engine-auto.json');
+  let auto = {};
+  try { auto = JSON.parse(fs.readFileSync(autoFile, 'utf8')); } catch { /* none yet */ }
+  fs.mkdirSync(path.dirname(autoFile), { recursive: true });
+  fs.writeFileSync(autoFile, JSON.stringify({ ...auto, failedRev: last.rev, failedAt: '2099-01-01T00:00:00.000Z' }, null, 2));
+  console.log(`Undid ${was}${back && back !== was ? `, back on ${back}` : ''}. It stays away until a newer version comes out. Rebuild the app with: node app/up.mjs`);
+  process.exit(0);
+}
 // ---- --resolve <path> mine|theirs: finish one conflict ----
 // A conflict left ours in place, the incoming text in .engine-conflicts/<path>, and that same text as the merge base in
 // .engine-base/<path> with its hash in .engine-version. So "mine" only drops the saved text (the file then reads as a kept
@@ -106,7 +146,7 @@ if (resolveAt >= 0) {
   git(['add', '-A', '--', ...touched]);
   git(['commit', '-m', `engine conflict ${rel}: ${choice}`, '--', ...touched]);
   const left = fs.existsSync(abs('.engine-conflicts'));
-  console.log(`Resolved ${rel}: ${choice === 'mine' ? 'kept yours' : 'took the incoming text'}. Undo with: git revert HEAD` + (left ? '' : '\nNo conflicts left: mark the engine-conflict inbox item done.'));
+  console.log(`Resolved ${rel}: ${choice === 'mine' ? 'kept yours' : 'took the incoming text'}. Undo with: git revert ${git(['rev-parse', '--short', 'HEAD']).trim()}` + (left ? '' : '\nNo conflicts left: mark the engine-conflict inbox item done.'));
   process.exit(0);
 }
 
@@ -114,7 +154,7 @@ const agents = fs.existsSync(path.join(COPY, 'AGENTS.md')) ? fs.readFileSync(pat
 const name = agents.match(/> Your name is \*\*([^*]+)\*\*/)?.[1] ?? 'Koji';
 
 // ---- The incoming engine ----
-let rev, files, readIncoming, built, priority = 'normal'; // built + priority come from a bundle only
+let rev, files, readIncoming, built, priority = 'normal'; // built comes from a bundle only; priority from a bundle or the notes
 const seedIn = {}; // seed path -> {hash, text?}: upstream's fingerprint now; text only from a Koji folder
 if (fs.existsSync(path.join(src, 'manifest.json'))) {
   const m = JSON.parse(fs.readFileSync(path.join(src, 'manifest.json'), 'utf8'));
@@ -136,6 +176,14 @@ if (fs.existsSync(path.join(src, 'manifest.json'))) {
   readIncoming = (f) => readFileAt(src, 'HEAD', f);
 } else fail(`${srcUrl ?? src} has no manifest.json and is not a Koji folder.`);
 const rev7 = String(rev).slice(0, 7);
+
+// ---- What's new: the notes between the version this copy is on and the incoming one ----
+const readText = (read) => { try { return norm(read()); } catch { return ''; } };
+const notesIn = files.includes(NOTES_FILE) ? renameText(readText(() => readIncoming(NOTES_FILE)), 'Koji', name) : '';
+const onVersion = ver.version ?? newestNoted(readText(() => fs.readFileSync(abs(NOTES_FILE))));
+const notes = notesBetween(notesIn, onVersion, version);
+if (!isHot(priority)) priority = priorityBetween(notesIn, onVersion, version);
+const undone = !!syncsIn(COPY).find((s) => s.rev === rev7)?.undone; // it was here before and got taken back
 
 // ---- Helpers ----
 const readOurs = (f) => (fs.existsSync(abs(f)) ? renameFor(f, norm(fs.readFileSync(abs(f))), name) : null);
@@ -233,15 +281,16 @@ if (asJson) {
   // "behind" = something would be written; keep and skip never change a file, so they don't count. A notice writes an item.
   const behind = plan.some((p) => ['add', 'update', 'merge', 'delete', 'conflict', 'notice'].includes(p.action));
   const counts = Object.fromEntries([...order, 'same'].map((a) => [a, count(a)]));
-  console.log(JSON.stringify({ name, rev: rev7, ...(version && { version }), ...(haveYanked && { haveYanked }), priority, behind, counts, files: changes.map(({ f, action, note }) => ({ f, action, note })) }));
+  console.log(JSON.stringify({ name, rev: rev7, ...(version && { version }), ...(haveYanked && { haveYanked }), priority, behind, ...(undone && { undone }), ...(notes.length && { notes }), counts, files: changes.map(({ f, action, note }) => ({ f, action, note })) }));
   process.exit(0);
 }
 for (const p of changes) console.log(`${p.action.padEnd(8)} ${p.f}${p.note ? `  (${p.note})` : ''}`);
 console.log(`\n${name} <- engine ${version ? `${version} (${rev7})` : rev7}: ${count('add')} added, ${count('update')} updated, ${count('merge')} merged, ${count('delete')} deleted, ` +
   `${count('conflict')} conflicts, ${count('notice')} seed notices, ${count('keep')} local edits kept, ${count('skip')} skipped, ${count('same')} already current.`);
+if (!apply && notes.length) console.log(`\nWhat's new:\n${notesText(notes)}\n`);
+if (!apply && undone) console.log('You undid this version before. The automatic update skips it; --apply brings it back.');
 if (!apply) { console.log('Dry run. Add --apply to write it as one commit.'); process.exit(0); }
-// Only engine files matter: the commit lists its paths, so a dirty inbox or memory note won't ride along.
-const dirty = git(['status', '--porcelain', '--', 'app', '.claude', '.gitignore', '.gitattributes', 'AGENTS.md', 'CLAUDE.md', 'APP.md', 'README.md', 'setup.sh', 'setup.ps1', 'brain/router.md', '.engine-version', '.engine-base', '.engine-conflicts']).trim();
+const dirty = dirtyEngine();
 if (dirty) fail('Uncommitted changes in engine files here. Commit or stash them first so the sync commit stays clean:\n' + dirty);
 
 // ---- Apply ----
@@ -315,7 +364,7 @@ write('.engine-version', JSON.stringify({ source: rev, ...(srcUrl ? { url: srcUr
 const list = [...touched];
 git(['add', '-A', '--', ...list]);
 git(['commit', '-m', `engine sync ${rev7}`, '--', ...list]);
-console.log(`Committed "engine sync ${rev7}". Undo with: git revert HEAD`);
+console.log(`Committed "engine sync ${rev7}". Undo with: node app/sync-engine.mjs --undo`);
 
 // ---- Safety net: a sync that breaks the build is reverted at once ----
 const astroBin = path.join(COPY, 'app', 'node_modules', 'astro', 'bin', 'astro.mjs');
@@ -340,14 +389,14 @@ status: open
 created: ${today}
 ---
 
-The new engine did not build, so sync-engine ran \`git revert HEAD\`. This copy is back on its old engine and still works.
+The new engine did not build, so sync-engine took the update back. This copy is back on its old engine and still works.
 Last lines of the build output:
 
 \`\`\`
 ${tail}
 \`\`\`
 
-Tell upstream which file broke. To take the sync anyway, revert the revert, or fix the build and sync again.
+Tell upstream which file broke. The automatic update now waits for a newer version. To try this one again: Status → Setup → Engine → **Apply update**.
 
 ## Updates
 - ${today} (koji): created by sync-engine.

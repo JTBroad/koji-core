@@ -26,6 +26,7 @@ import { listQueue, unqueue, enqueue } from './queue';
 import { sendDueReminders, wakeLater, sendWakePush, dueScheduled, scheduledFor, scheduledStarted, retryScheduled } from './reminders';
 import { cleanWorkpads } from './workpads';
 import { autoUpdate } from './engineupdate';
+import { postWhatsNew, NEWS_NOTE } from './whats-new';
 import { watchLogin } from './authalert';
 import { startTimers } from './timers';
 import { onDoorNote, startDoor } from './door';
@@ -338,6 +339,7 @@ class Engine extends EventEmitter {
     if (this.timer) return;
     this.loadLeftovers();
     this.sweepDeletes(); // items marked while the app was down
+    try { postWhatsNew(); } catch (e) { console.error('[whats-new]', (e as Error).message); } // free; a copy that just updated says what changed
     setTimeout(() => this.tick(), 30_000); // catch up shortly after boot
     this.timer = setInterval(() => this.tick(), TICK_MS);
     onDoorNote((job) => { // a Grok Bot result shows in an open chat, then Koji's short reply under it
@@ -540,7 +542,7 @@ class Engine extends EventEmitter {
     const task = chat?.task && !marked ? startTurn(chat.task, opts.fold ? null : opts.message!, seenBefore?.task ?? null, folder ? path.join(KOJI_HOME, 'inbox', `${chat.task}.md`) : `inbox/${chat.task}.md`) : null;
     const spec: RunSpec = {
       // A new session gets the folder's preamble (folder chats) and the project brief pointer (main threads) before the message
-      prompt: chat ? [!seenBefore && folder ? folderPreamble(folder) : '', !seenBefore && chat.main && chat.project ? mainPreamble(chat.project) : '', !seenBefore && chat.alongsideOf ? SIDE_NOTE : '', task ? named(task.turn.note) : '', mark?.note ? named(mark.note) : '', chat.voice && !opts.fold ? named(voiceNote()) : '', handoff!.prompt].filter(Boolean).join('\n\n') : named(prompt), // prompts and digests say "Koji"
+      prompt: chat ? [!seenBefore && folder ? folderPreamble(folder) : '', !seenBefore && chat.main && chat.project ? mainPreamble(chat.project) : '', !seenBefore && chat.alongsideOf ? SIDE_NOTE : '', !seenBefore && chat.feed === 'whats-new' ? named(NEWS_NOTE) : '', task ? named(task.turn.note) : '', mark?.note ? named(mark.note) : '', chat.voice && !opts.fold ? named(voiceNote()) : '', handoff!.prompt].filter(Boolean).join('\n\n') : named(prompt), // prompts and digests say "Koji"
       model: s.model,
       effort,
       maxUsd: s.maxUsd,
