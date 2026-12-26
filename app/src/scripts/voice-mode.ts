@@ -1,5 +1,7 @@
 // Voice mode: the message box turns into a bar. Tap the mic, talk, tap again: it's sent, and Koji answers out loud and in text.
-// Hands-free (the switch above the bar): the mic stays open (ears.ts), a finished sentence is sent by itself, and talking over Koji cuts it off.
+// Hands-free (picked above the bar): the mic stays open (ears.ts), a finished sentence is sent by itself, and talking over Koji cuts it off.
+// Say "Koji" (the third choice there): hands-free, but anything without its name is ignored. The name alone opens a few seconds to say the rest.
+// A request with the name starts a talk: no name needed until "thanks, Koji", or half a minute with nobody talking (talkTime in lib/heard.ts).
 // Koji marks what to say with <say> (lib/say.ts); sentences are said as they stream in. Works in any chat and on every harness
 // (one that doesn't stream just speaks at the end). The switch is per browser, so the desktop doesn't talk when the phone does.
 import { $, toast, AGENT } from './ui';
@@ -8,6 +10,7 @@ import { lineKey, liveLines, sentences, type Line } from '../lib/say';
 import { isBroadcast, mask } from './broadcast';
 import { speakable } from './speak';
 import { openEars, type Ears } from './ears';
+import { afterEcho, called, talkTime, thanked } from '../lib/heard';
 import { chime, duck, hold, hush, level, nowSaying, onLine, pause, say, saying, unlock, voiceInfo, voicePickers, voiceReady, warm } from './say';
 
 const I = {
@@ -19,6 +22,7 @@ const I = {
 };
 const WAIT = ['Give me a second.', 'Let me think about that.', 'One moment.'];
 const FREE = 'koji.handsFree'; // per browser: the desktop can be hands-free while the phone isn't
+const NAME = 'koji.nameOnly', REST_MS = 8000, TALK_MS = 30_000; // per browser too; how long the name alone keeps the mic ready; how much quiet ends a talk
 const WAIT_MS = 6000, MAX_REC_MS = 290_000; // the server takes 5 minutes of sound
 
 export interface Heard { time: string; role: string; text: string; said?: Line[]; alongside?: string; ran?: boolean }
@@ -35,6 +39,10 @@ export function mountVoice(o: {
   let handled = new Set<string>(); // replies already spoken, or there before voice mode was turned on
   let filler: ReturnType<typeof setTimeout> | undefined, awake: { release(): Promise<void> } | null = null;
   let free = localStorage.getItem(FREE) === '1', canFree = false, muted = false, ears: Ears | null = null, opening = 0;
+  let nameOnly = localStorage.getItem(NAME) === '1', waiting = false, rest: ReturnType<typeof setTimeout> | undefined; // waiting: the name was said, the rest comes next
+  const convo = talkTime(TALK_MS); // only used with nameOnly
+  let asked = false; // Koji's last reply had a question in it
+  const asks = (s: string) => /\?["”’)*_]*\s*$/m.test(s);
   let lately: { text: string; at: number }[] = []; // what Koji said in the last seconds, to tell its echo from the user
   let repaint = () => {}; // the voice and speed lists in the bar
   const talk = $('voice-talk') as HTMLButtonElement, left = $('voice-left') as HTMLButtonElement;
@@ -43,15 +51,16 @@ export function mountVoice(o: {
     const fresh = ls.filter((l) => !said.has(lineKey(l)));
     if (!fresh.length) return;
     clearTimeout(filler);
-    fresh.forEach((l) => said.add(lineKey(l)));
+    fresh.forEach((l) => { said.add(lineKey(l)); asked ||= asks(l.text); });
     say(fresh.map((l) => (isBroadcast() ? { ...l, text: mask(l.text) } : l)));
   };
   const newTurn = () => { stream = ''; said = new Set(); quiet = false; clearTimeout(filler); };
 
+  const mode = () => (!free ? 'tap' : nameOnly ? 'name' : 'free');
   function view() {
     $('voice-bar').classList.toggle('hidden', !on || typing);
     $('voice-modes').classList.toggle('hidden', !on || typing || !canFree);
-    $('voice-modes').querySelectorAll<HTMLElement>('button').forEach((b) => b.setAttribute('aria-pressed', String((b.dataset.free === '1') === free)));
+    $('voice-modes').querySelectorAll<HTMLElement>('button').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.mode === mode())));
     void listenFreely();
     $('msg-box').classList.toggle('hidden', on && !typing);
     $('voice-on').setAttribute('aria-pressed', String(on));
@@ -65,7 +74,10 @@ export function mountVoice(o: {
   document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden') { awake = null; return; } void stayAwake(); if (ears?.dead()) { shutEars(); void listenFreely(); } }); // phones take the mic away in the background
 
   // Hands-free. The mic is open only while the bar is showing, in this mode, and not muted.
-  const shutEars = () => { opening++; if (!ears) return; ears.drop(); ears.close(); ears = null; };
+  /** The name alone was said: whatever comes in the next seconds is for Koji. Nothing came: back to waiting for the name. */
+  const waitForRest = (w: boolean) => { waiting = w; clearTimeout(rest); if (w) rest = setTimeout(restOver, REST_MS); };
+  const restOver = () => { if (ears && ears.state() !== 'quiet') { rest = setTimeout(restOver, 500); return; } waiting = false; pause(false); hold(false); };
+  const shutEars = () => { opening++; if (waiting) { waitForRest(false); pause(false); hold(false); } if (!ears) return; ears.drop(); ears.close(); ears = null; };
   async function listenFreely() {
     if (!(on && free && canFree && !typing && !muted)) return shutEars();
     if (ears || starting) return;
@@ -74,14 +86,19 @@ export function mountVoice(o: {
     void fetch('/api/turn?warm');
     try {
       const e = await openEars({
-        speaking: () => { const now = nowSaying(); return !!now || Date.now() - (lately.at(-1)?.at ?? 0) < 700; },
+        speaking: () => { const now = nowSaying(); return !waiting && !!now || Date.now() - (lately.at(-1)?.at ?? 0) < 700; },
         spoken: () => lately.map((l) => l.text),
         maybe: (over) => { if (over) duck(true); },
         voice: () => { hold(true); if (saying()) pause(true); },
-        nothing: () => { pause(false); hold(false); },
+        nothing: () => { if (!waiting) { pause(false); hold(false); } },
+        strict: () => nameOnly && !waiting && !convo.open(saying()),
+        patient: () => nameOnly,
+        called: (text, over) => called(text, AGENT, over ? lately.map((l) => l.text) : []),
+        clean: (text) => afterEcho(text, AGENT, lately.map((l) => l.text)),
+        name: () => { hold(true); if (saying()) pause(true); waitForRest(true); chime(); },
         words: (text, over) => void freeWords(text, over),
-        stop: () => { if (saying()) { quiet = o.working(); hush(); } pause(false); hold(false); }, // just be quiet
-        idle: () => { muted = true; view(); toast('Ten quiet minutes, so I turned the mic off. Tap it to go on'); },
+        stop: () => { waitForRest(false); if (saying()) { quiet = o.working(); hush(); } pause(false); hold(false); }, // just be quiet
+        idle: () => { muted = true; view(); toast(`${nameOnly ? 'An hour of quiet' : 'Ten quiet minutes'}, so I turned the mic off. Tap it to go on`); },
         trouble: (why) => toast(`I couldn’t hear that: ${why}`),
       });
       if (my !== opening) return e.close(); // switched off while the browser asked
@@ -92,7 +109,16 @@ export function mountVoice(o: {
     } finally { starting = false; if (my !== opening) void listenFreely(); }
   }
   async function freeWords(text: string, over: boolean) {
-    const cut = over && saying();
+    const end = nameOnly ? thanked(text, AGENT, asked) : 'no';
+    if (end === 'bye') { // only thanks: nothing to send. An answer still being written goes on, one that's done stops talking
+      waitForRest(false); convo.end();
+      if (saying() && !o.working()) hush();
+      pause(false); hold(false); return chime(true);
+    }
+    if (nameOnly) end === 'send' ? convo.end() : convo.heard();
+    asked = false;
+    const cut = (over || waiting) && saying();
+    waitForRest(false);
     if (cut) { quiet = o.working(); hush(); }
     chime();
     pause(false); hearing = true;
@@ -100,12 +126,19 @@ export function mountVoice(o: {
     finally { hearing = false; hold(false); }
   }
   function setFree(f: boolean) {
-    free = f; muted = false;
+    free = f; muted = false; convo.end();
     localStorage.setItem(FREE, f ? '1' : '0');
     if (f && rec) cancel();
     view();
   }
-  $('voice-modes').onclick = (e) => { const b = (e.target as HTMLElement).closest<HTMLElement>('button'); if (b && (b.dataset.free === '1') !== free) { unlock(); setFree(!free); } };
+  $('voice-modes').onclick = (e) => {
+    const m = (e.target as HTMLElement).closest<HTMLElement>('button')?.dataset.mode;
+    if (!m || m === mode()) return;
+    unlock();
+    if (m !== 'tap') { nameOnly = m === 'name'; localStorage.setItem(NAME, nameOnly ? '1' : '0'); }
+    if (waiting) { waitForRest(false); pause(false); hold(false); }
+    ears?.drop(); setFree(m !== 'tap'); // what's being said right now started under the old rule
+  };
 
   function start() {
     unlock();
@@ -117,7 +150,7 @@ export function mountVoice(o: {
   }
   function end() {
     if (!on) return;
-    cancel(); hush(); newTurn();
+    cancel(); hush(); newTurn(); convo.end();
     on = typing = false;
     view(); void stayAwake();
   }
@@ -183,14 +216,15 @@ export function mountVoice(o: {
   onLine(light);
   onLine((l) => { // starts and ends both count: the room still hears the end of a line
     const now = Date.now();
+    convo.spoke();
     if (l) lately.push({ text: l.text, at: now }); else if (lately.length) lately[lately.length - 1].at = now;
     lately = lately.filter((x) => now - x.at < 15_000);
   });
 
   const label = (s: string) => {
-    const who = nowSaying()?.voice;
-    return s === 'listening' ? (free ? 'I hear you' : 'Tap to send') : s === 'muted' ? 'Mic is off' : s === 'hearing' ? 'Got it…' : s === 'speaking' ? (who && who !== voiceInfo.voice ? `${who} talking` : free && ears ? 'Talk to cut in' : 'Tap to cut in')
-      : s === 'thinking' ? 'Working on it' : o.draft() ? 'Your draft goes too' : free ? 'Just talk' : 'Tap to talk';
+    const who = nowSaying()?.voice, needName = nameOnly && !convo.open(saying());
+    return s === 'listening' ? (free ? 'I hear you' : 'Tap to send') : s === 'muted' ? 'Mic is off' : s === 'hearing' ? 'Got it…' : s === 'speaking' ? (who && who !== voiceInfo.voice ? `${who} talking` : free && ears ? (needName ? `Say “${AGENT}” to cut in` : 'Talk to cut in') : 'Tap to cut in')
+      : s === 'thinking' ? 'Working on it' : o.draft() ? 'Your draft goes too' : waiting ? 'Go ahead' : free ? (needName ? `Say “${AGENT}”` : 'Just talk') : 'Tap to talk';
   };
   let shown = '', lv = 0;
   const canvas = $('voice-wave') as HTMLCanvasElement;
@@ -199,7 +233,7 @@ export function mountVoice(o: {
     requestAnimationFrame(draw);
     if (typing) return;
     const heard = ears?.state();
-    const s = rec || heard === 'talking' ? 'listening' : hearing || heard === 'checking' ? 'hearing' : saying() ? 'speaking' : free && muted ? 'muted' : o.working() ? 'thinking' : 'idle';
+    const s = rec || heard === 'talking' ? 'listening' : hearing || heard === 'checking' ? 'hearing' : waiting ? 'idle' : saying() ? 'speaking' : free && muted ? 'muted' : o.working() ? 'thinking' : 'idle';
     const text = label(s);
     if (`${s}|${text}|${free}` !== shown) {
       shown = `${s}|${text}|${free}`;
@@ -253,6 +287,7 @@ export function mountVoice(o: {
         if (handled.has(m.time)) continue;
         handled.add(m.time);
         if ((m.role !== 'assistant' && m.role !== 'error') || m.alongside || m.ran) continue;
+        asked = asks(m.said?.length ? m.said.map((l) => l.text).join('\n') : m.text);
         if (!quiet) {
           if (m.role === 'error') speakLines([{ text: m.text === 'Stopped.' ? 'Okay, I stopped.' : 'That didn’t work. The error is on your screen.' }]);
           else if (m.said?.length) speakLines(m.said.flatMap((l) => sentences(l.text).map((text) => ({ ...l, text }))));

@@ -9,10 +9,12 @@ import { spawn } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import crossSpawn from 'cross-spawn';
+import { stopIfOtherAgent } from './own-home.mjs';
+// Node built-ins only: on a new copy this file runs before the packages are there, and installs them itself.
 
 const APP = path.dirname(fileURLToPath(import.meta.url));
 const HOME = path.resolve(process.env.KOJI_HOME ?? path.join(APP, '..'));
+stopIfOtherAgent(APP, HOME);
 const STATE = path.join(HOME, 'state');
 const FLAG = path.join(STATE, 'restart');
 const STATUS = path.join(STATE, 'app.json');
@@ -59,7 +61,9 @@ function run(cmd, args) {
   return new Promise((resolve) => {
     const out = fs.createWriteStream(BUILD_LOG, { flags: 'a' });
     out.write(`\n$ ${cmd} ${args.join(' ')}\n`);
-    const p = crossSpawn(cmd, args, { cwd: APP, env, windowsHide: true });
+    const opts = { cwd: APP, env, windowsHide: true };
+    // On Windows npm is a .cmd file, which needs a shell. Its arguments here are fixed words.
+    const p = cmd === 'npm' ? spawn([cmd, ...args].join(' '), { ...opts, shell: true }) : spawn(cmd, args, opts);
     p.stdout.pipe(out, { end: false });
     p.stderr.pipe(out, { end: false });
     p.on('error', (e) => { out.end(String(e) + '\n'); resolve(false); });
@@ -219,6 +223,12 @@ for (const sig of ['SIGINT', 'SIGTERM']) {
 
 fs.rmSync(FLAG, { force: true }); // a fresh start is already a restart
 setStatus({ state: 'starting', message: '' });
-startTermHost();
+// The terminal host needs installed packages, so on a new copy it starts after the first build.
+const hasPackages = fs.existsSync(path.join(APP, 'node_modules', '.package-lock.json'));
+if (hasPackages) startTermHost();
 if (process.argv.includes('--rebuild') || !fs.existsSync(path.join(APP, 'dist', 'server', 'entry.mjs'))) await rebuild('fresh start');
 else await startServer();
+if (!hasPackages) {
+  startTermHost();
+  setStatus({}); // records its pid
+}

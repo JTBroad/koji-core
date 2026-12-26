@@ -57,6 +57,13 @@ function start(): ChildProcess {
   return (worker = w);
 }
 
+/** Let go of the voice's files, so they can be removed. */
+export function stopVoice(): Promise<void> {
+  const w = worker;
+  if (!w || w.exitCode !== null) return Promise.resolve();
+  return new Promise((ok) => { w.once('exit', () => ok()); setTimeout(ok, 5000).unref(); w.kill(); });
+}
+
 /** Start the voice ahead of the first line, so it isn't late. */
 export const warmVoice = () => { if (voices().length) start(); };
 

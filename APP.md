@@ -47,9 +47,13 @@ Reads `memory/`, `pages/`. Read-only for now. Koji edits memory, and the user re
   reply or a tapped choice is answered there, and background results land there. **One at a time** in the Needs you header
   steps through them, with 6 seconds to undo an answer. Upcoming opens a look-only calendar. **Later** and **Remind me** work
   on normal chats too. On by default; the list's ⋯ menu goes back to the classic list. The Inbox page still works.
-- **Voice (optional, runs on this computer, no cost per use):** `node app/voice-model.mjs` adds the mic (about 500 MB) and
-  `node app/voice-out.mjs` adds a speaking voice (about 200 MB, English, needs Python 3.9+). Each takes `remove`. With both, the
-  wave button turns the message box into a voice bar: tap to talk, or hands-free. Voice and speed: Status → Setup → Voice.
+- **Voice (optional, runs on this computer, no cost per use):** Status → Setup → **Voice** → **Install**. It says what's missing,
+  shows progress, and has Stop and Remove. It gets the mic part (about 500 MB) and a speaking voice (about 200 MB, English, needs
+  Python 3.9+). The mic needs the app's https address, or the computer it runs on. From a terminal: `node app/voice-model.mjs`
+  and `node app/voice-out.mjs`, each with `remove`. With both, the wave button in chat turns the message box into a voice bar:
+  tap to talk, or hands-free. Voice and speed are in the same Setup section. Above the bar, the third choice
+  (Say "<name>") is hands-free that waits for the agent's name. The name starts a talk, follow-ups don't need it, and
+  "thanks, <name>" or 30 seconds of quiet ends it.
   Without them, the voice button stays hidden and Read aloud uses the browser's voice.
 - **Long replies:** a reply may run 12 hours and is stopped after 2 hours of silence (`chatMaxMinutes` and
   `chatQuietMinutes` in `state/control.json`). Background work waits while a chat replies.
@@ -110,6 +114,8 @@ each commits only its own paths (AGENTS.md).
 in `state/queue.json` and shows under its chat with Edit and Cancel. The engine starts queued messages in order as
 soon as there's room, before any cycle, even while paused, and the queue survives a restart. With a reply in progress,
 the composer's button is Stop when empty and Queue when there's text.
+**Drafts:** unsent text stays with the thread it was typed in (each chat, each task, the new chat screen, side chats), in this
+browser only (`app/src/scripts/drafts.ts`, test `app/drafts-test.mjs`). Files and voice typing that finish after you switch go to the thread they were meant for.
 Chats share one working tree, so each commits only the files it changed (`AGENTS.md` rule). Two chats editing
 the same file is still possible: the last write wins, and both commits show it. A run's recorded commit may be
 another chat's when they overlap. Tested on a scratch instance: two chats overlapping, a repeat send to a busy
@@ -164,9 +170,7 @@ Each step is usable on its own:
 
 ## How to run (Windows, macOS, Linux)
 ```
-cd app
-npm install
-node up.mjs          # builds, starts in the background, http://127.0.0.1:4321 (log: logs/app.log; other port: see README.md)
+node app/up.mjs      # installs packages if needed, builds, starts in the background, http://127.0.0.1:4321 (log: logs/app.log; other port: see README.md)
 ```
 - **Rebuild and restart:** run `node app/up.mjs "why"` again (Koji does this after changing app code), or press
   **Rebuild app** on the Status page. `start.mjs` is a small supervisor: it builds into `dist-next/` while the old

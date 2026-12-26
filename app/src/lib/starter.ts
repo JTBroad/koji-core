@@ -21,7 +21,7 @@ export function applyGoals(text: string): string[] {
   return ['GOALS.md'];
 }
 
-/** Onboarding: three first tasks for the agent (interview, system scan, voice typing), then three for the user. Returns the item paths. */
+/** Onboarding: three first tasks for the agent (interview, system scan, voice typing), then four for the user. Returns the item paths. */
 export function fileStarterItems(): string[] {
   const make = (title: string, who: 'koji' | 'user', body: string) =>
     createItem(title, who, body, { from: 'onboarding', by: 'koji', note: 'filed by onboarding.' }).path;
@@ -47,6 +47,11 @@ export function fileStarterItems(): string[] {
     make('Pick a harness and press Test', 'user', [
       'On the Status page, switch on the harness you use (Claude Code or Copilot CLI) and press **Test** on its row.',
       'A green result means jobs can run.',
+    ].join('\n')),
+    make('Talk out loud (optional)', 'user', [
+      'Talk instead of type, and hear the answers. It runs on this computer at no extra cost, and speaks English only.',
+      'On the Status page, open **Setup**, go to **Voice** and press **Install**. It says what is missing and when it is ready.',
+      'Then open a chat and tap the wave button by the message box. Skip this if you would rather type. Close it either way.',
     ].join('\n')),
     make('Connect your phone (optional)', 'user', [
       'Serve the app over HTTPS (Tailscale works), open it on your phone, and turn on **Phone notifications** on the Status page.',

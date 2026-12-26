@@ -5,8 +5,8 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { createHash } from 'node:crypto';
-import { spawnSync } from 'node:child_process';
-import { Readable } from 'node:stream';
+import { spawn } from 'node:child_process';
+import { Readable, Transform } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
 import { fileURLToPath } from 'node:url';
 
@@ -20,10 +20,14 @@ const SMALL = [
   { file: 'silero-vad.onnx', url: 'https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/silero_vad.onnx', sha: '9e2449e1087496d8d4caba907f23e0bd3f78d91fa552479bb9c23ac09cbb1fd6' },
 ];
 
+// Started from the app (Status → Setup → Voice): stop when the app goes away, so two installs never overlap
+if (process.env.VOICE_SETUP) process.stdin.on('end', () => process.exit(1)).resume();
+
 if (process.argv[2] === 'remove') {
-  fs.rmSync(DIR, { recursive: true, force: true });
-  fs.rmSync(TURN, { recursive: true, force: true });
-  console.log(`Removed ${path.relative(HOME, DIR)}. Restart the app (node app/up.mjs) to hide the mic.`);
+  fs.rmSync(DIR, { recursive: true, force: true, maxRetries: 5, retryDelay: 300 });
+  fs.rmSync(TURN, { recursive: true, force: true, maxRetries: 5, retryDelay: 300 });
+  for (const f of [`${NAME}.tar.bz2`, 'unpacking']) fs.rmSync(path.join(MODELS, f), { recursive: true, force: true, maxRetries: 5, retryDelay: 300 }); // from a stopped install
+  console.log(`Removed ${path.relative(HOME, DIR)}. Reload the chat page and the mic is gone.`);
   process.exit(0);
 }
 for (const { file, url, sha } of SMALL) {
@@ -46,9 +50,27 @@ const archive = path.join(MODELS, `${NAME}.tar.bz2`);
 console.log(`Downloading ${URL} ...`);
 const res = await fetch(URL);
 if (!res.ok) { console.error(`Download failed: HTTP ${res.status}`); process.exit(1); }
-await pipeline(Readable.fromWeb(res.body), fs.createWriteStream(archive));
-console.log('Unpacking ...');
-const tar = spawnSync('tar', ['-xjf', `${NAME}.tar.bz2`], { cwd: MODELS, stdio: 'inherit' });
+const size = Number(res.headers.get('content-length')) || 0;
+let bytes = 0, shown = -1;
+const count = new Transform({ transform(b, _, next) {
+  const pct = size ? Math.floor(((bytes += b.length) / size) * 90) : -1; // the last tenth is the unpacking
+  if (pct > shown) console.log(`Downloading what turns speech into text (${(shown = pct)}%)`);
+  next(null, b);
+} });
+await pipeline(Readable.fromWeb(res.body), count, fs.createWriteStream(archive));
+console.log('Unpacking (90%)');
+// Unpacked to the side, then moved: a stopped install never looks finished
+const side = path.join(MODELS, 'unpacking');
+fs.rmSync(side, { recursive: true, force: true });
+fs.mkdirSync(side);
+const tar = await new Promise((done) => {
+  const c = spawn('tar', ['-xjf', `../${NAME}.tar.bz2`], { cwd: side, stdio: ['ignore', 'inherit', 'inherit'], windowsHide: true });
+  c.on('error', () => done(1)); c.on('close', done);
+});
 fs.rmSync(archive, { force: true });
-if (tar.status !== 0) { console.error('Unpacking failed (needs tar with bzip2).'); process.exit(1); }
+if (tar !== 0) { console.error('Unpacking failed (needs tar with bzip2).'); process.exit(1); }
+fs.rmSync(DIR, { recursive: true, force: true });
+fs.renameSync(path.join(side, NAME), DIR);
+fs.rmSync(side, { recursive: true, force: true });
 console.log(`Installed ${path.relative(HOME, DIR)}`);
+process.exit(0);

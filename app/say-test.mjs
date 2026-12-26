@@ -9,7 +9,7 @@ import { build } from 'esbuild';
 const here = path.dirname(fileURLToPath(import.meta.url));
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'say-test-')), out = path.join(dir, 'bundle.mjs');
 await build({ stdin: { contents: "export * from './src/lib/say'; export * from './src/lib/stretch'; export * from './src/lib/heard'; export { renderSpoken } from './src/lib/markdown';", resolveDir: here, loader: 'ts' }, bundle: true, platform: 'node', format: 'esm', outfile: out, logLevel: 'silent' });
-const { splitSaid, detailsOf, hideTags, sentences, liveLines, renderSpoken, trim, stretch, SPEEDS, DEFAULT_SPEED, isEcho, isHush, isMurmur, saidStop, trailsOff } = await import(pathToFileURL(out).href);
+const { splitSaid, detailsOf, hideTags, sentences, liveLines, renderSpoken, trim, stretch, SPEEDS, DEFAULT_SPEED, isEcho, isHush, isMurmur, saidStop, trailsOff, called, afterEcho, thanked, talkTime } = await import(pathToFileURL(out).href);
 fs.rmSync(dir, { recursive: true, force: true });
 
 const reply = '<say>Quiet night. The backup ran, and one thing needs you.</say>\n\n- Backup: 2:10 AM\n- `memory/daily.md`';
@@ -70,4 +70,25 @@ for (const t of ['Mm.', 'Well.', 'Hmm.', 'Um', 'Oh.']) assert.ok(isMurmur(t), `m
 for (const t of ['Mm-hmm.', 'Uh-huh.', 'Okay.', 'Yes.', 'No.', 'Well, do it.']) assert.ok(!isMurmur(t), `an answer: ${t}`);
 for (const t of ['Add milk to the list and', 'I was thinking, um', 'Can you check the.']) assert.ok(trailsOff(t), `unfinished: ${t}`);
 for (const t of ['Add milk to the list.', 'What is it for?', 'Go ahead.']) assert.ok(!trailsOff(t), `finished: ${t}`);
+// The Say "Koji" mode
+for (const t of ['Koji, can you look at this?', 'Hey Koji, add milk to the list.', 'What do you think, Koji?', 'Hey, Cody, add milk.', 'It broke again. Goji, fix it.']) assert.equal(called(t, 'Koji'), 'yes', t);
+for (const t of ['Koji', 'Hey Koji.', 'Okay, Koji.', 'Cody.', 'Code.', 'Coaching.']) assert.equal(called(t, 'Koji'), 'bare', t);
+for (const t of ['Did you feed the dog yet?', 'The code is broken again.', 'Hey.', 'I have coaching at five.', '']) assert.equal(called(t, 'Koji'), 'no', t);
+assert.equal(called('say Koji and I will listen', 'Koji', ['Just say Koji and I will listen.']), 'no', 'its own voice');
+assert.equal(called('say Koji and I will. Hey Koji, stop the build', 'Koji', ['Just say Koji and I will listen.']), 'yes', 'its own voice, then you');
+assert.ok(!saidStop('Quiet.', said), 'Koji said "Quiet night"'); assert.ok(saidStop('Quiet.', told), 'you said it');
+assert.equal(afterEcho('The back up ran and one thing needs you. Koji, move the dentist.', 'Koji', said), 'Koji, move the dentist.');
+assert.equal(afterEcho('The light is broken. Fix it, Koji.', 'Koji', said), 'The light is broken. Fix it, Koji.', 'your own words stay');
+assert.equal(called('Hey Max, hello', 'Max'), 'yes'); assert.equal(called('Hey Koji, hello', 'Max'), 'no', 'another name');
+// "Thanks, Koji" ends a talk
+for (const t of ['Thanks, Koji.', 'Oh yeah, thanks, Koji.', 'Thank you.', 'Thanks.', 'Okay cool, thank you so much, Cody!', 'Awesome. Thank you. Koji.', 'Thanks, code.', 'Thanks Koji, that’s all.', 'No thanks, Koji.', 'Perfect, thanks for the help.']) assert.equal(thanked(t, 'Koji'), 'bye', t);
+for (const t of ['Add milk to the list, thanks Koji.', 'Add milk to the list. Thanks.', 'add milk thanks koji', 'Koji, move the dentist to Friday, thank you.']) assert.equal(thanked(t, 'Koji'), 'send', t);
+for (const t of ['Thanks, Koji, now add milk.', 'Tell her thanks.', 'Write a thank you note.', 'Koji, add milk.', 'Thanks to Koji it works now.', 'Is Thanksgiving on Thursday?', '']) assert.equal(thanked(t, 'Koji'), 'no', t);
+for (const t of ['Yes, thanks, Koji.', 'No thanks.', 'Sounds good, thank you.']) assert.equal(thanked(t, 'Koji', true), 'send', `an answer: ${t}`);
+for (const t of ['Thanks, Koji.', 'Oh, thank you, Koji.']) assert.equal(thanked(t, 'Koji', true), 'bye', `not an answer: ${t}`);
+assert.equal(thanked('Thanks, Max.', 'Max'), 'bye', 'another name');
+let clock = 0; const tt = talkTime(30, () => clock);
+assert.ok(!tt.open(true), 'nothing started'); tt.spoke(); assert.ok(!tt.open(), 'Koji speaking first starts nothing');
+tt.heard(); clock = 29; assert.ok(tt.open(), 'no name needed'); clock = 31; assert.ok(!tt.open(), 'quiet closed it'); assert.ok(tt.open(true), 'open while Koji answers');
+clock = 90; tt.spoke(); clock = 100; assert.ok(tt.open(), 'its answer opens it again'); tt.end(); tt.spoke(); assert.ok(!tt.open(true), 'thanks: closed until the name');
 console.log('say-test: ok');

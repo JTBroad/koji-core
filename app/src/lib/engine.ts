@@ -17,7 +17,7 @@ import { expandSlash } from './skills';
 import { EFFORT_REFUSED, effortUnsupported, rememberEffortUnsupported } from './effort-support';
 import { splitSaid } from './say';
 import { voiceNote } from './tts';
-import { getChat, folderPreamble, mainPreamble, sessionIdFor, renewSessionId, clearPendingMove,appendMessage, archiveBytes, markSeen, sessionOf, priorTotal, withHandoff, forkSource, chatArchiveFile, readMessages, markLanded, foldPrompt, type ChatMeta } from './chats';
+import { getChat, listChats, folderPreamble, mainPreamble, sessionIdFor, renewSessionId, clearPendingMove,appendMessage, archiveBytes, markSeen, sessionOf, priorTotal, withHandoff, forkSource, chatArchiveFile, readMessages, markLanded, foldPrompt, type ChatMeta } from './chats';
 import { queuedTasks, recordAnswer, startTurn, endTurn, updatesOf, landBackground } from './task-threads';
 import { browserCommand } from '../../open-url.mjs';
 import { listInbox, createItem, deleteItem, markedForDelete, sweepRepeats, startRounds, sweepChatReports, stampChat, getItem, itemRunner, isMark } from './inbox';
@@ -166,6 +166,12 @@ class Engine extends EventEmitter {
   }
 
   sendNext: string | null = null; // Send now: this chat's queued message starts before any other chat's (cleared once it starts)
+
+  /** Tasks a run is on now: a beat's items, or a reply in the task's thread. */
+  get tasksWorking(): Set<string> {
+    const chats = listChats();
+    return new Set([...this.active.values()].flatMap((a) => (a.run.job === 'beat' ? a.run.items ?? [] : a.run.job === 'chat' ? chats.find((c) => c.id === a.run.items?.[0])?.task ?? [] : [])));
+  }
 
   /** Chat ids replying right now. */
   get chatsReplying(): string[] {

@@ -11,7 +11,7 @@ interface Page {
   runner: () => Runner; // the model the composer shows
   chat: () => string | null; // made by an attachment, nothing said in it yet
   projects: () => { name: string; status: string }[];
-  added: () => Promise<void>; // clear the composer, back to the list
+  added: (text: string) => Promise<void>; // clear that text from the composer, back to the list
   back: (text: string, chat: string | null) => Promise<void>; // Undo: the new thread again, with the text
 }
 
@@ -40,7 +40,7 @@ export function mountNewTask(page: Page) {
   function reset() { who = null; at = repeat = project = ''; draw(); }
 
   async function add() {
-    const text = page.box().value.trim(), t = splitTask(text);
+    const typed = page.box().value, text = typed.trim(), t = splitTask(text);
     if (!t.title) { toast(who === 'koji' ? `Type what ${AGENT} should do first` : 'Type what it’s about first'); page.box().focus(); return; }
     if (at && new Date(at).getTime() <= Date.now()) return toast('That time has already passed');
     if (busy || !who) return;
@@ -53,7 +53,7 @@ export function mountNewTask(page: Page) {
     if (!r?.ok || !j?.slug) { draw(); return showError(j?.error ?? 'Could not reach the app. Nothing was added.'); }
     const was = { who, at, repeat, project };
     reset();
-    await page.added();
+    await page.added(typed);
     toast(said, { label: 'Undo', run: async () => {
       const d = await post({ action: 'delete', slug: j.slug });
       if (!d?.ok) return toast('Could not undo it. It is still in the list');

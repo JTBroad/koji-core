@@ -19,7 +19,7 @@ For project work, also read `GOALS.md` (where v2 is headed and its log).
 | `brain/` | Identity (soul, user, voice) plus `router.md`, the table of which model does which job |
 | `memory/` | Zettelkasten: one idea per markdown note, linked, with `_index.md` as the table of contents. |
 | `pages/` | Interactive HTML pages: reports, explainers |
-| `.claude/skills/` | Skills (`SKILL.md` folders). The one real copy. `.agents/skills` links here for Codex and pi; Copilot CLI reads it directly (run `setup.ps1` / `setup.sh` after cloning). |
+| `.claude/skills/` | Skills (`SKILL.md` folders). The one real copy. `.agents/skills` links here for Codex and pi; Copilot CLI reads it directly (`node app/up.mjs` makes the link; without the app, run `setup.ps1` / `setup.sh`). |
 | `downloads/`, `archive/uploads/` | Big files, gitignored. `downloads/` is what Koji fetches (e.g. `downloads/music/`); `archive/uploads/` is what the user sends in chat. Git backs up only the system and text memory. |
 | `work/` | Workpads: scratch markdown shared by a parent agent and its subagents (gitignored; see `brain/router.md`) |
 | `inbox/` | One file per to-do between you and the user (see the `inbox` skill) |

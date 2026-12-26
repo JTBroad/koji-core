@@ -51,8 +51,6 @@ export const GET: APIRoute = ({ url }) => {
   }
   const replying = engine.chatsReplying;
   const chats = listChats();
-  // Tasks a run is on now: a beat's items, or a reply in the task's thread
-  const working = new Set([...engine.active.values()].flatMap((a) => (a.run.job === 'beat' ? a.run.items ?? [] : a.run.job === 'chat' ? chats.find((c) => c.id === a.run.items?.[0])?.task ?? [] : [])));
   return json({
     chats: chats.map((c) => ({ ...c, preview: previewOf(c), ...(c.folder ? { branch: branchOf(c.folder) } : {}) })),
     folderSuggestions: suggestFolders([...new Set(chats.map((c) => c.folder).filter((f): f is string => !!f))]),
@@ -66,7 +64,7 @@ export const GET: APIRoute = ({ url }) => {
     // Cards in the chat list: name, status, and the goal's first line as the "where it stands" line
     projects: listProjects().map((p) => ({ name: p.name, status: p.status, line: p.goal.trim().split(/\s*\n/)[0].slice(0, 140), briefAt: briefStamp(p.name) })),
     // The new list's tasks (scripts/one-list.ts)
-    tasks: taskRows(working, queuedTasks()),
+    tasks: taskRows(engine.tasksWorking, queuedTasks()),
     // The Yes / No strip at the top of the list
     suggestions: openSuggestions(),
   });

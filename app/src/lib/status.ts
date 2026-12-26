@@ -6,6 +6,8 @@ import { harnessList, unusable, HARNESS_IDS, type HarnessId } from './harnesses'
 import { loadUsage, readingNow, refreshUsage } from './usage';
 import { readRuns, monthSpendUsd, lastRunEnded } from './runs';
 import { listInbox } from './inbox';
+import { needsYou } from './task-rows';
+import { queuedTasks } from './task-threads';
 import { loadScanState } from './scan';
 import { buildReceipt } from './receipt';
 import { loadHeartbeat, isQuiet, scorecard } from './heartbeat';
@@ -51,7 +53,7 @@ export function statusSnapshot() {
     app: readJson<{ state?: string; since?: string; commit?: string; build?: { ok: boolean; at: string; message: string } | null }>(path.join(STATE_DIR, 'app.json'), {}),
     draining: engine.draining,
     inbox: {
-      forUser: open.filter((i) => i.for === 'user'),
+      forUser: needsYou(engine.tasksWorking, queuedTasks()),
       forKoji: open.filter((i) => i.for === 'koji'),
     },
   };

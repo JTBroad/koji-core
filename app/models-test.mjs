@@ -31,6 +31,12 @@ test('Claude Code gets the family alias, not a version', () => {
   assert.equal(other[other.indexOf('--model') + 1], 'some-custom-id');
 });
 
+test('a message starting with a dash is not read as an option', () => {
+  const sent = (prompt) => m.claudeCommand({ prompt, model: 'haiku', effort: null, maxUsd: null }).args[1];
+  assert.equal(sent('- eggs\n- milk'), '\n- eggs\n- milk');
+  assert.equal(sent('hi - there'), 'hi - there');
+});
+
 test('the list starts at the seed and includes Fable 5.2', () => {
   assert.deepEqual(m.routerModels(), ['claude-haiku-5-5', 'claude-sonnet-5-5', 'claude-opus-5-5', 'claude-fable-5-2']);
 });

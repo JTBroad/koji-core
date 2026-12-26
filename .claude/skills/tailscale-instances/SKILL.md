@@ -20,7 +20,9 @@ agent's ports from `state/app.json`, compares them with `tailscale serve status`
 the exact commands. Done when every row says `ok`, or you've run the printed fix and re-checked.
 
 ## Add an agent
-In the new agent's folder, using the ports the check printed:
+In the new agent's folder, using the ports the check printed. In a shell inside Koji (a chat, a beat, the web terminal),
+first clear the first agent's settings: `unset KOJI_HOME PORT TERM_PORT TS_HTTPS_PORT` (`up.mjs` stops if `KOJI_HOME`
+points elsewhere).
 ```sh
 PORT=4322 TS_HTTPS_PORT=8443 node app/up.mjs     # remembered in state/app.json, so later runs need no variables
 tailscale serve --bg --https=8443 4322

@@ -15,7 +15,7 @@ const list = (base, rel, out = []) => {
   if (!fs.existsSync(abs)) return out;
   for (const n of fs.readdirSync(abs)) {
     const r = rel + '/' + n;
-    if (r === 'state/models') continue;
+    if (r === 'state/models' || r === 'state/voice') continue;
     fs.statSync(path.join(base, r)).isDirectory() ? list(base, r, out) : out.push(r);
   }
   return out;
@@ -23,7 +23,6 @@ const list = (base, rel, out = []) => {
 
 try {
   const want = [...list(root, 'archive/chats'), ...list(root, 'state')];
-  const before = Object.fromEntries(want.map((r) => [r, hash(path.join(root, r))]));
   const log = console.log; console.log = () => {};
   const tarball = snapshot(path.join(tmp, 'out'));
   console.log = log;
@@ -31,6 +30,7 @@ try {
   console.log = () => {}; restore(tarball, to); console.log = log;
   let bad = 0;
   for (const rel of want) {
+    if (!fs.existsSync(path.join(root, rel))) continue; // a live file that went away meanwhile (another test's throwaway chat)
     const got = path.join(to, rel);
     if (!fs.existsSync(got)) { console.error('missing: ' + rel); bad++; }
     else if (hash(got) !== hash(path.join(root, rel)) && !/state\/(runs\.jsonl|chats\.json|usage\.json|control\.json|[a-z0-9-]+\.json)$/.test(rel)) { console.error('differs: ' + rel); bad++; }

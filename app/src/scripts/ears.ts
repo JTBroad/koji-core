@@ -3,6 +3,7 @@
 // maybe (a sound) → talking (it's a voice) → checking (a pause: done?) → words, or back to talking.
 // While Koji talks, a sound too short or soft for that is a peek: Koji talks on, and only "stop" and the like count (a "stop" is
 // barely 0.1 s of loud sound, less than it takes to tell a voice from Koji's own echo).
+// Name only (the Say "Koji" mode): a voice changes nothing until the name is in it. Koji talks on, and the clip is dropped at its end.
 import { isEcho, isMurmur, saidStop, trailsOff } from '../lib/heard';
 
 export type EarState = 'quiet' | 'maybe' | 'talking' | 'checking';
@@ -14,11 +15,17 @@ interface Opts {
   voice: () => void; // someone really is talking
   nothing: () => void; // a noise, or Koji's own echo: carry on
   words: (text: string, over: boolean) => void;
+  strict: () => boolean; // only listen to what has the name in it
+  patient: () => boolean; // waiting for the name is mostly quiet: leave the mic on longer
+  called: (text: string, over: boolean) => 'no' | 'bare' | 'yes'; // is the name in it?
+  clean: (text: string) => string; // without Koji's own voice in front
+  name: (over: boolean) => void; // just the name: what they want comes next
   stop: () => void; // "stop", said over Koji
   idle: () => void; // nobody has talked for a long time
   trouble: (why: string) => void;
 }
-const MS = 20 /* set in public/ears.js */, PRE = 900, SURE_MS = 400, PAUSE = 400, LONG_PAUSE = 2200, MAX = 290_000, IDLE = 10 * 60_000;
+const MS = 20 /* set in public/ears.js */, PRE = 900, SURE_MS = 400, PAUSE = 400, LONG_PAUSE = 2200, MAX = 290_000, IDLE = 10 * 60_000, IDLE_NAME = 60 * 60_000;
+const LOOK = 1500, LOOK_AT = 4000, KEEP = 15_000; // name only: how often to look for the name, in how much sound, and how much from before it to keep
 const SHORT = 80, WINDOW = 300, PEEK_PAUSE = 240, PEEK_MAX = 3000; // a short word: this much sound within the window
 const MIN_VOICE = 0.12; // seconds: a short "yes" is about 0.3
 
@@ -55,6 +62,7 @@ export async function openEars(o: Opts): Promise<Ears> {
   let floor = 0.004, loudness = 0, hits = 0, guard = 1.4; // guard: how much louder than the room it must be while Koji talks; grows after an echo
   let recent: boolean[] = [], peek = false;
   let pre: Float32Array[] = [], clip: Float32Array[] | null = null, seq = 0;
+  let strict = false, known = true, lastName = 0; // known: it's for Koji (always, unless name only)
   let over = false, sure = false, asking = false, asked = false, ms = 0, quiet = 0, lastLook = 0, lastVoice = Date.now(), closed = false, state: EarState = 'quiet';
 
   const post = async (path: string, parts: Float32Array[]) => {
@@ -77,7 +85,17 @@ export async function openEars(o: Opts): Promise<Ears> {
     const my = seq, { voice } = await post('/api/turn?voice', last(3000));
     if (my !== seq) return;
     if (voice < MIN_VOICE) { floor = Math.max(floor, loudness); return nothing(); } // a noise: get used to it
-    sure = true; state = 'talking'; lastVoice = Date.now(); o.voice();
+    sure = true; lastVoice = Date.now();
+    if (known) { state = 'talking'; o.voice(); }
+  });
+  /** Name only: is the name in the last few seconds? Then it's a normal message from here. */
+  const lookForName = () => ask(async () => {
+    const my = seq, { text } = await post('/api/transcribe', last(LOOK_AT));
+    if (my !== seq || !text) return;
+    if (over && quiet >= PEEK_PAUSE && saidStop(text, o.spoken())) { // not in the middle of a line: "Quiet night" isn't "quiet"
+      reset(); return o.stop();
+    }
+    if (o.called(text, over) !== 'no') { known = true; state = 'talking'; o.voice(); }
   });
   /** A pause. Done? Turn it into words; still going? Wait. `force`: a long pause, or the Send button. */
   const check = (force: boolean) => ask(async () => {
@@ -87,15 +105,20 @@ export async function openEars(o: Opts): Promise<Ears> {
       if (my !== seq || quiet < PAUSE) return; // dropped, or talking again
       if (done < 0.5) return;
     }
-    state = 'checking';
+    if (known) state = 'checking';
     const { text } = await post('/api/transcribe', clip!.slice(0, len));
     if (my !== seq) return;
-    if (!force && (quiet < PAUSE || trailsOff(text))) { state = 'talking'; return; }
+    if (!force && (quiet < PAUSE || trailsOff(text))) { if (known) state = 'talking'; return; }
     if (over && saidStop(text ?? '', o.spoken())) { reset(); return o.stop(); }
     const was = over, echo = was && isEcho(text ?? '', o.spoken());
     if (echo && text) guard = Math.min(4, guard * 1.3);
     if (!text || echo || isMurmur(text)) return nothing();
-    reset(); o.words(text, was);
+    if (strict) {
+      const c = o.called(text, was);
+      if (c === 'bare') { reset(); return o.name(was); }
+      if (c === 'no' && !known) return nothing();
+    }
+    reset(); o.words(strict && was ? o.clean(text) : text, was);
   });
 
   /** A short sound over Koji: only worth stopping for if it was "stop". */
@@ -113,7 +136,7 @@ export async function openEars(o: Opts): Promise<Ears> {
     if (closed) return;
     const f = e.data, rms = Math.sqrt(f.reduce((s, v) => s + v * v, 0) / f.length);
     loudness += (rms - loudness) * 0.3;
-    const sound = rms > Math.max(0.006, floor * 2.5), loud = rms > Math.max(0.006, floor * 2.5) * (o.speaking() && !sure ? guard : 1); // once it's a voice, Koji is paused: hear the soft words too
+    const sound = rms > Math.max(0.006, floor * 2.5), loud = rms > Math.max(0.006, floor * 2.5) * (o.speaking() && !(sure && known) ? guard : 1); // once it's a voice, Koji is paused: hear the soft words too
     hits = loud ? hits + 1 : Math.max(0, hits - 1);
     recent.push(sound); if (recent.length > WINDOW / MS) recent.shift();
     const short = recent.filter(Boolean).length * MS >= SHORT, long = hits * MS >= 160;
@@ -121,19 +144,25 @@ export async function openEars(o: Opts): Promise<Ears> {
       floor += (rms - floor) * (rms < floor ? 0.3 : 0.01);
       pre.push(f); if (pre.length > PRE / MS) pre.shift();
       if (short || long) {
-        clip = pre; pre = []; over = o.speaking(); peek = over && !long; sure = asked = false; ms = quiet = lastLook = 0;
-        if (!peek) { state = 'maybe'; o.maybe(over); }
-      } else if (Date.now() - lastVoice > IDLE) { lastVoice = Date.now(); o.idle(); }
+        clip = pre; pre = []; over = o.speaking(); peek = over && !long; sure = asked = false; ms = quiet = lastLook = lastName = 0;
+        strict = o.strict(); known = !strict;
+        if (!peek) { state = 'maybe'; if (known) o.maybe(over); }
+      } else if (Date.now() - lastVoice > (o.patient() ? IDLE_NAME : IDLE)) { lastVoice = Date.now(); o.idle(); }
       return;
     }
     clip.push(f); ms += MS;
     if (peek ? sound : hits > 1 && loud) { quiet = 0; asked = false; } else quiet += MS;
-    if (peek && long) { peek = false; state = 'maybe'; o.maybe(over); }
+    if (peek && long) { peek = false; state = 'maybe'; if (known) o.maybe(over); }
+    if (!known && o.speaking()) over = true; // Koji didn't wait, so its voice can be in here too
     if (asking) return;
     if (peek) { if (quiet >= PEEK_PAUSE || ms >= PEEK_MAX) void peekStop(); return; }
     if (!sure) { if (ms >= SURE_MS) void isVoice(); return; }
     if (ms >= MAX || quiet >= LONG_PAUSE) return void check(true);
     if (quiet >= PAUSE && !asked) { asked = true; return void check(false); }
+    if (!known) {
+      if (ms - lastName >= LOOK) { lastName = ms; return void lookForName(); }
+      if (clip.length > (KEEP + 5000) / MS) clip = last(KEEP);
+    }
     // Talking for a while with no pause: maybe it's only the room by now (a fan, a car)
     if (ms - lastLook > 3000 && !quiet) {
       lastLook = ms;

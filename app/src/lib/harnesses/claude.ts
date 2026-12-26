@@ -26,7 +26,8 @@ export interface HarnessRun {
 
 export function claudeCommand(run: HarnessRun): { cmd: string; args: string[] } {
   const args = [
-    '-p', run.prompt,
+    // A message starting with "-" (a bulleted list) would be read as an option and fail the run.
+    '-p', run.prompt.startsWith('-') ? `\n${run.prompt}` : run.prompt,
     '--model', familyOf(run.model) ?? run.model, // the alias ("fable"): Claude Code picks its own latest version
     '--output-format', 'stream-json',
     '--verbose',

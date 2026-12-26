@@ -3,7 +3,7 @@
 //   node app/new-instance.mjs <new-folder>
 // Copies the engine and seed files as committed at HEAD (see app/engine.mjs): the app, skills, AGENTS / CLAUDE / APP / README.md,
 // setup scripts, brain/router.md, and brain/soul.md, voice.md. Uncommitted edits don't travel, so commit first. Starts fresh: brain/user.md, memory/, inbox/, pages/, projects/, GOALS.md.
-// Then: npm install in app/, `node app/up.mjs`, and open the app. Onboarding sets the name, tweaks, and password,
+// Then: `node app/up.mjs` (it installs the packages and links the skills too), and open the app. Onboarding sets the name, tweaks, and password,
 // and can queue an import from a v1 folder.
 import fs from 'node:fs';
 import path from 'node:path';
@@ -115,8 +115,6 @@ console.log(`Created ${target} (${files.length} engine files, fresh memory).
 
 Next:
   cd "${target}"
-  sh setup.sh            (Windows: powershell -File setup.ps1)
-  cd app && npm install
-  node up.mjs
+  node app/up.mjs        (installs the packages, builds, starts)
 Then open http://127.0.0.1:4321 to name it, tweak it, set a password, and optionally bring in a v1 folder.
-Same machine as another agent? Port 4321 is taken: start with PORT set (e.g. 4322); it's remembered. See README.md.`);
+Same machine as another agent? Port 4321 is taken: start with PORT and TS_HTTPS_PORT set (e.g. 4322 and 8443); both are remembered. See README.md.`);

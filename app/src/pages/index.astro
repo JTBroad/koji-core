@@ -86,12 +86,17 @@ const name = agentName();
       </details>
     </div>
 
-    <div id="voice-set" class="hidden">
-    <h2 class="sect-h">Voice</h2>
+    <h2 id="voice" class="sect-h">Voice</h2>
     <div class="surface">
+      <div id="voice-top" class="hidden"></div>
+      <div id="voice-set" class="hidden divide-y divide-stone-200 dark:divide-stone-800">
       <label class="set-row"><span class="min-w-0 flex-1">Voice<span class="set-help block">Voice mode and Read aloud, on every device.</span></span><select id="set-voice" class="input"></select></label>
       <label class="set-row"><span class="min-w-0 flex-1">Talking speed<span class="set-help block">Pick one to hear it. 1× is the voice as recorded.</span></span><select id="set-speed" class="input"></select></label>
-    </div>
+      </div>
+      <details id="voice-fold" class="rowfold">
+        <summary class="set-row"><span class="min-w-0 flex-1">What's installed</span><span class="chev" set:html={CHEV} /></summary>
+        <div id="voice-parts" class="divide-y divide-stone-200 dark:divide-stone-800"></div>
+      </details>
     </div>
 
     <h2 class="sect-h">Grok Bot</h2>
@@ -511,7 +516,7 @@ const name = agentName();
 
     // Overview or Setup, from the address (#setup), so a link can land on either and Back works.
     function showView() {
-      const setup = location.hash === '#setup';
+      const setup = location.hash === '#setup' || location.hash === '#voice'; // #voice: Setup, at its Voice section
       $('view-overview').classList.toggle('hidden', setup);
       $('view-setup').classList.toggle('hidden', !setup);
       for (const b of document.querySelectorAll<HTMLElement>('[data-view]')) b.setAttribute('aria-selected', String((b.dataset.view === 'setup') === setup));
@@ -788,9 +793,8 @@ const name = agentName();
   </script>
   <script>
     import { $, toast, postJson, AGENT } from '../scripts/ui';
-    import { voicePickers, voiceReady } from '../scripts/say';
-    // Voice: only shown when one is installed (node app/voice-out.mjs)
-    void voiceReady.then((ok) => { if (ok) { voicePickers($('set-voice') as HTMLSelectElement, $('set-speed') as HTMLSelectElement); $('voice-set').classList.remove('hidden'); } });
+    import { mountVoiceSetup } from '../scripts/voice-setup';
+    mountVoiceSetup();
     // Phone notifications: needs HTTPS (the Tailscale address) and a tap to grant permission.
     const b64 = (s: string) => Uint8Array.from(atob(s.replace(/-/g, '+').replace(/_/g, '/')), (c) => c.charCodeAt(0));
     const note = $('push-note'), toggle = $('push-toggle') as HTMLButtonElement, test = $('push-test');

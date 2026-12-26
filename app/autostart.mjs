@@ -9,9 +9,11 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { stopIfOtherAgent } from './own-home.mjs';
 
 const APP = path.dirname(fileURLToPath(import.meta.url));
 const HOME = path.resolve(process.env.KOJI_HOME ?? path.join(APP, '..'));
+stopIfOtherAgent(APP, HOME);
 const NAME = `Koji-${path.basename(HOME).replace(/[^\w.-]/g, '')}`;
 const UP = path.join(APP, 'up.mjs');
 const NODE = process.execPath;

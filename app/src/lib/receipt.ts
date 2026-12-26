@@ -1,4 +1,6 @@
 import { listInbox, type InboxItem } from './inbox';
+import { needsYou } from './task-rows';
+import { queuedTasks } from './task-threads';
 import { lastUserActivity } from './activity';
 import { changedSince } from './git';
 
@@ -37,7 +39,7 @@ export function buildReceipt(): Receipt | null {
   const all = listInbox();
   const touched = changedSince(new Date(since), ['inbox', 'memory']);
 
-  const waiting = all.filter((i) => i.status === 'open' && i.for === 'user');
+  const waiting = needsYou(new Set(), queuedTasks());
   const doneSlugs = new Set(touched.filter((f) => f.startsWith('inbox/')).map(slugOf));
   const done = all.filter((i) => i.status === 'done' && doneSlugs.has(i.slug));
   const memory = touched.filter((f) => f.startsWith('memory/') && f.endsWith('.md') && !MEMORY_SKIP.test(f));

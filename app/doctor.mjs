@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// Preflight check for a new machine: can this folder run Koji? Run it before `npm install`, and again if something breaks.
+// Preflight check for a new machine: can this folder run Koji? Run it before the first `node app/up.mjs`, and again if something breaks.
 //   node app/doctor.mjs
 // One line per check. A failure says what to do in one sentence. Exit 1 if anything required fails, else 0.
 // Read-only: it installs nothing and changes nothing.
@@ -39,7 +39,7 @@ if (!gitV) fail('git is not installed', 'Install git from https://git-scm.com; K
 else {
   ok(gitV);
   if (!run('git', ['config', 'user.name'])) warn('git has no user.name set', 'Run: git config --global user.name "Your Name" (and user.email), so commits have an author.');
-  if (!fs.existsSync(path.join(HOME, '.git'))) warn('This folder is not a git repo yet', `Run setup first: ${win ? 'powershell -File setup.ps1' : 'sh setup.sh'}`);
+  if (!fs.existsSync(path.join(HOME, '.git'))) warn('This folder is not a git repo yet', 'Normal on a new zip copy: node app/up.mjs starts one.');
 }
 
 // Harnesses: at least one is needed to do any work.
@@ -57,7 +57,7 @@ else warn(`Reach: missing ${missing.join(', ')}`, 'Restore them from git (git ch
 
 const real = (p) => { try { return fs.realpathSync(p); } catch { return null; } };
 if (real(at('.agents', 'skills')) && real(at('.agents', 'skills')) === real(at('.claude', 'skills'))) ok('Reach: .agents/skills points at .claude/skills (pi, Codex)');
-else warn('Reach: .agents/skills is not a link to .claude/skills', `pi and Codex won't see the skills. Run ${win ? 'powershell -File setup.ps1' : 'sh setup.sh'}.`);
+else warn('Reach: .agents/skills is not a link to .claude/skills', "Normal on a new copy: node app/up.mjs makes it. If it's still here afterwards, move .agents/skills away and run that again.");
 
 // opencode wants the SKILL.md `name:` to equal its folder name.
 const skillsDir = at('.claude', 'skills');
@@ -79,7 +79,7 @@ const free = await new Promise((res) => {
   s.listen(port, '127.0.0.1');
 });
 if (free) ok(`Port ${port} is free`);
-else warn(`Port ${port} is in use`, 'Fine if Koji is already running. Otherwise set PORT to another port (e.g. 4322) when you run node app/up.mjs; it is remembered.');
+else warn(`Port ${port} is in use`, 'Fine if Koji is already running. Otherwise set PORT and TS_HTTPS_PORT (e.g. 4322 and 8443) when you run node app/up.mjs; both are remembered.');
 
 // Autostart: without it the web app stays down after a reboot until `node app/up.mjs` is run.
 if (run('node', [path.join(APP, 'autostart.mjs'), 'status'])?.startsWith('On')) ok('Autostart: the app starts at login');
@@ -89,7 +89,7 @@ else warn('Autostart is off', 'The web app stays down after a reboot until you r
 const req = createRequire(path.join(APP, 'package.json'));
 const loads = (m) => { try { req(m); return true; } catch { return false; } };
 if (!fs.existsSync(path.join(APP, 'node_modules'))) {
-  warn('app/node_modules is missing', 'Run: cd app && npm install');
+  warn('app/node_modules is missing', 'Normal on a new copy: node app/up.mjs installs it.');
   if (process.platform === 'linux' && !(has('make') && (has('g++') || has('c++')) && has('python3')))
     warn('No C++ build tools (make, g++, python3)', 'Optional. Without them the web terminal is off. To get it: sudo apt install build-essential python3 (or your distro\'s equivalent), then npm install again.');
   if (process.platform === 'darwin' && run('xcode-select', ['-p']) == null)
@@ -99,9 +99,9 @@ if (!fs.existsSync(path.join(APP, 'node_modules'))) {
   if (loads('node-pty')) ok('Web terminal available (node-pty)');
   else warn('Web terminal is off (node-pty did not build)', 'Optional. Install C++ build tools (see README) and run npm install again.');
   if (!loads('sherpa-onnx-node')) warn('Voice input is off (sherpa-onnx-node is missing)', 'Optional. Run npm install again; everything else works without it.');
-  if (!fs.existsSync(path.join(APP, '..', 'state', 'models', 'turn', 'smart-turn.onnx'))) warn('Hands-free voice mode is off', 'Optional, 9 MB: node app/voice-model.mjs');
-  if (!fs.existsSync(path.join(APP, '..', 'state', 'voice', 'ready.json'))) warn('Voice mode is off (no speaking voice installed)', 'Optional, needs Python 3.9 or newer: node app/voice-out.mjs. Read aloud uses the browser voice until then.');
+  if (!fs.existsSync(path.join(APP, '..', 'state', 'models', 'turn', 'smart-turn.onnx'))) warn('Hands-free voice mode is off', 'Optional: Status → Setup → Voice in the app, or node app/voice-model.mjs');
+  if (!fs.existsSync(path.join(APP, '..', 'state', 'voice', 'ready.json'))) warn('Voice mode is off (no speaking voice installed)', 'Optional, needs Python 3.9 or newer: Status → Setup → Voice in the app, or node app/voice-out.mjs. Read aloud uses the browser voice until then.');
 }
 
-console.log(failed ? `\n${failed} required check(s) failed. Fix those, then run this again.` : `\nReady (${os.platform()}). Next: ${fs.existsSync(path.join(APP, 'node_modules')) ? 'node app/up.mjs' : 'cd app && npm install'}`);
+console.log(failed ? `\n${failed} required check(s) failed. Fix those, then run this again.` : `\nReady (${os.platform()}). Next: node app/up.mjs`);
 process.exit(failed ? 1 : 0);

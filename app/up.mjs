@@ -7,9 +7,12 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { firstRun } from './first-run.mjs';
+import { stopIfOtherAgent } from './own-home.mjs';
 
 const APP = path.dirname(fileURLToPath(import.meta.url));
 const HOME = path.resolve(process.env.KOJI_HOME ?? path.join(APP, '..'));
+stopIfOtherAgent(APP, HOME);
 const STATUS = path.join(HOME, 'state', 'app.json');
 const FLAG = path.join(HOME, 'state', 'restart');
 const reason = process.argv.slice(2).join(' ').trim() || 'requested';
@@ -38,6 +41,7 @@ const s = read();
 // Status from before this boot names dead pids, which the OS may have reused for something else.
 const sinceBoot = (s.updated ?? '') > new Date(Date.now() - os.uptime() * 1000).toISOString();
 if (sinceBoot && alive(s.supervisorPid)) {
+  firstRun(HOME);
   fs.writeFileSync(FLAG, reason);
   console.log(`Asked the app to rebuild and restart (${reason}).`);
   if (process.env.KOJI_JOB) {
@@ -46,9 +50,14 @@ if (sinceBoot && alive(s.supervisorPid)) {
     process.exit(0);
   }
 } else if (await healthy()) {
-  console.error('The app is running without the supervisor (started before up.mjs existed).\nStop it once (Ctrl+C in its window), then run this again.');
+  // No status file: this copy never started, so whatever answers is someone else's (likely another agent).
+  const next = Number(PORT) + 1;
+  console.error(fs.existsSync(STATUS)
+    ? 'The app is running without the supervisor (started before up.mjs existed).\nStop it once (Ctrl+C in its window), then run this again.'
+    : `Port ${PORT} is taken, probably by another agent on this computer. Leave it running and give this one its own ports:\n  PORT=${next} TS_HTTPS_PORT=8443 node app/up.mjs\n  Windows PowerShell: $env:PORT=${next}; $env:TS_HTTPS_PORT=8443; node app/up.mjs\nBoth are remembered.`);
   process.exit(1);
 } else {
+  firstRun(HOME);
   fs.mkdirSync(path.join(HOME, 'logs'), { recursive: true });
   const log = fs.openSync(path.join(HOME, 'logs', 'app.log'), 'a');
   const child = spawn(process.execPath, [path.join(APP, 'start.mjs'), '--rebuild'], {

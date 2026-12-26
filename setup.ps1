@@ -1,4 +1,5 @@
 # One-time setup after cloning or unzipping (Windows). Safe to run again.
+# `node app/up.mjs` does this itself; run it by hand only if you use a harness without the app.
 # Skills live in .claude/skills (Claude Code). Codex and pi look in .agents/skills,
 # so this makes .agents/skills a link to the same folder. No admin needed.
 # A copy that came as a zip has no git history yet: this starts one, since memory and undo live in git.

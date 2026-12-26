@@ -8,10 +8,11 @@ Needs **Node.js** 22.12+ and **git**. Works on Windows, macOS, and Linux.
 
 ## First time
 ```sh
-sh setup.sh                  # Windows: powershell -File setup.ps1   (links skills for Codex and pi)
-cd app && npm install
-node up.mjs                  # builds and starts the app in the background
+node app/up.mjs              # installs the packages, builds, and starts the app in the background
 ```
+It also links the skills for Codex and pi, and starts a git history if the folder has none (a zip). Using a harness
+without the app? Run `sh setup.sh` (Windows: `powershell -File setup.ps1`) for those two.
+
 Open http://127.0.0.1:4321. The first page is onboarding: name the agent, add tweaks, optionally bring in a
 v1 folder, and set a password. The app **starts paused**: nothing runs until you press **Resume**.
 
@@ -86,17 +87,16 @@ scanned for secrets and personal paths, ready for a pull request to the base rep
 Clone the base repo, don't work in a fork, and never push your own branch anywhere public: it holds your notes.
 
 ## Permissions
-`.claude/settings.json` (Claude Code) opens the common tools so first-time use isn't stopped by prompts: reads, edits,
-web, and common shell commands (`ls`, `grep`, `npm`, `npx`, and similar). Destructive commands (`rm -r`, force push,
-`reset --hard`, `git clean`) ask first. `git` and `node` are left out, so hand runs ask once for each.
-Background runs (heartbeat, inbox scan, phone chat) stay narrow: the app blocks every allow rule it didn't ask for.
+No `.claude/settings.json` (Claude Code) ships yet, and engine updates don't carry one. If you add one to open the common
+tools: keep destructive commands (`rm -r`, force push, `reset --hard`, `git clean`) on `ask`, and leave `git` and `node`
+out. Background runs (heartbeat, inbox scan, phone chat) stay narrow: the app blocks every allow rule it didn't ask for.
 Per harness:
-- **Claude Code:** the shipped file applies. Nothing to set.
+- **Claude Code:** nothing ships. Hand runs ask as usual.
 - **Copilot CLI:** add Koji's folder to the trusted folders in `~/.copilot/config.json`.
 - **Codex:** no file ships. Hand runs ask as usual. Background runs already use `--sandbox`.
 - **pi:** no permission prompts, so nothing to set. Its background runs can't be narrowed.
 
-Check the shipped file: `node app/claude-deny-test.mjs`. Keep `git` and `node` out of it: deny beats allow, so a rule
+Check your file: `node app/claude-deny-test.mjs`. Keep `git` and `node` out of it: deny beats allow, so a rule
 there would also block a background run's own commits.
 
 ## License

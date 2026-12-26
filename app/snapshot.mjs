@@ -1,4 +1,4 @@
-// Back up what git can't: archive/chats/ and the small files in state/ (not state/models/).
+// Back up what git can't: archive/chats/ and the small files in state/ (not state/models/ or state/voice/).
 // Usage: node app/snapshot.mjs [out-dir]            write koji-snapshot-<date>.tar.gz (default: ~/koji-snapshots)
 //        node app/snapshot.mjs restore <file> [--to <dir>]   put the files back (default: this repo)
 //        node app/snapshot.mjs list <file>          show what is inside
@@ -12,7 +12,7 @@ import { fileURLToPath } from 'node:url';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const SOURCES = ['archive/chats', 'state'];
-const SKIP = new Set(['state/models']); // big downloaded models; re-fetchable
+const SKIP = new Set(['state/models', 'state/voice']); // big downloads (voice, speech models); Status → Setup → Voice gets them again
 
 function walk(rel, out) {
   if (SKIP.has(rel)) return;

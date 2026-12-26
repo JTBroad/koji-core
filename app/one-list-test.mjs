@@ -46,6 +46,14 @@ test('each task sits in one group', () => {
   assert.equal(bucket({ hold: 'waits on y' }), 'rest'); // nothing to answer yet
 });
 
+test('Status counts what the chat list shows under Needs you', () => {
+  const put = (slug, fm) => fs.writeFileSync(at('inbox', slug + '.md'), `---\ntitle: ${slug}\ncreated: 2026-12-01\n${fm}\n---\n\nText.\n`);
+  put('n-now', 'for: user\nstatus: open'); put('n-ahead', 'for: user\nstatus: open\nremind: "2026-12-30T18:00"'); put('n-passed', 'for: user\nstatus: open\nremind: "2026-12-20T18:00"');
+  put('n-later', 'for: user\nstatus: later\nuntil: "2027-01-01T09:00"'); put('n-koji', 'for: koji\nstatus: open'); put('n-waits', 'for: user\nstatus: open\nafter: n-now'); put('n-busy', 'for: user\nstatus: open');
+  assert.deepEqual(k.needsYou(new Set(['n-busy']), new Set(), NOW).map((i) => i.slug), ['n-passed', 'n-now']);
+  for (const s of ['now', 'ahead', 'passed', 'later', 'koji', 'waits', 'busy']) fs.rmSync(at('inbox', `n-${s}.md`));
+});
+
 test('the round in hand counts, not the next one', () => {
   const next = { remind: '2026-12-27T19:30', repeat: 'week', owner: 'user' };
   assert.equal(bucket(next), 'needs'); // Koji handed it back with a question

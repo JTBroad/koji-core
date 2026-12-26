@@ -31,20 +31,11 @@ git remote set-url --push origin DISABLED
 The last line stops a stray `git push` from sending your notes anywhere. (Got a zip instead? Unzip it and carry on.)
 
 ## Set it up
-Open a terminal in the folder and run these steps.
+Open a terminal in the folder and run these two commands. They're the same on Windows, macOS and Linux.
 
-**Windows (PowerShell)**
 ```
 node app/doctor.mjs
-powershell -ExecutionPolicy Bypass -File setup.ps1
-cd app; npm install; node up.mjs
-```
-
-**macOS / Linux**
-```
-node app/doctor.mjs
-sh setup.sh
-cd app && npm install && node up.mjs
+node app/up.mjs
 ```
 
 Then open **http://127.0.0.1:4321**. Set a password, then do onboarding: name your agent, pick your time zone, and say
@@ -54,12 +45,12 @@ what it's for.
 Run it again any time something seems off.
 
 ## If something goes wrong
-- **Port 4321 is taken.** Set `PORT` to another port (e.g. 4322) when you run `node up.mjs`. It's remembered.
-- **Linux: `npm install` warns about node-pty.** That's the web terminal, which needs C++ build tools
-  (`sudo apt install build-essential python3`). It's optional, and everything else works without it.
-- **macOS: same warning.** Run `xcode-select --install`, then `npm install` again.
-- **setup says git could not commit.** Set your name once: `git config --global user.name "Your Name"` and
-  `git config --global user.email you@example.com`, then run setup again.
+- **Port 4321 is taken.** Set `PORT` to another port (e.g. 4322) when you run `node app/up.mjs`. It's remembered.
+- **Linux: the web terminal is off (node-pty didn't build).** It needs C++ build tools
+  (`sudo apt install build-essential python3`), then `cd app && npm install`. It's optional, and everything else works without it.
+- **macOS: same thing.** Run `xcode-select --install`, then `cd app && npm install`.
+- **It says git could not commit.** Set your name once: `git config --global user.name "Your Name"` and
+  `git config --global user.email you@example.com`, then run `node app/up.mjs` again.
 - **The app won't start.** `node app/up.mjs` says why. A failed build leaves nothing broken, so fix it and run it again.
 
 ## Then what

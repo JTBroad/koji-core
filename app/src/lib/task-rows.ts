@@ -1,11 +1,11 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { INBOX_DIR } from './paths';
-import { listInbox, isMark } from './inbox';
+import { listInbox, isMark, type InboxItem } from './inbox';
 import { listProjects, holdReason, blockedBy } from './projects';
 import { nothingNew } from './heartbeat';
 import { readRuns } from './runs';
-import type { TaskRow } from './one-list';
+import { groupTasks, type TaskRow } from './one-list';
 
 /** Every task as the chat list needs it. `working`: items a run is on now. `queued`: items with a message waiting in their thread. */
 export function taskRows(working: Set<string>, queued: Set<string>): TaskRow[] {
@@ -24,6 +24,12 @@ export function taskRows(working: Set<string>, queued: Set<string>): TaskRow[] {
       hold, idle: open && i.for === 'koji' && !hold && nothingNew(i.slug, runs),
     };
   });
+}
+
+/** What waits on the user right now, in the chat list's own order, so every page shows the same number. */
+export function needsYou(working = new Set<string>(), queued = new Set<string>(), now = Date.now()): InboxItem[] {
+  const all = new Map(listInbox().map((i) => [i.slug, i]));
+  return groupTasks(taskRows(working, queued), now).needs.flatMap((t) => all.get(t.slug) ?? []);
 }
 
 /** Tasks whose title, text or updates hold every word, for the list's search box. */

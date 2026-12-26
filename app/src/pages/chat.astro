@@ -119,7 +119,7 @@ const name = agentName();
         <div id="picks" class="flex flex-wrap gap-2 pb-2 empty:hidden"></div>
         <div id="msg-box" class="composer relative">
           <div id="refs" class="absolute bottom-full left-0 right-0 z-10 mb-1 hidden max-h-64 overflow-y-auto rounded-lg border border-stone-200 bg-white text-sm shadow-lg dark:border-stone-700 dark:bg-stone-900"></div>
-          <textarea id="msg" name="message" rows="1" class="sm:min-h-15" placeholder={`Message ${name}… / for skills, : to paste one`}></textarea>
+          <textarea id="msg" name="message" rows="1" autocomplete="off" class="sm:min-h-15" placeholder={`Message ${name}… / for skills, : to paste one`}></textarea>
           <div class="flex items-center gap-1">
             <input id="file" type="file" multiple class="hidden" />
             <button id="attach" type="button" class="icon-btn" aria-label="Attach files" title="Attach files"><svg viewBox="0 0 24 24" class="size-4.5" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 11.5l-8.6 8.6a5.5 5.5 0 0 1-7.8-7.8l8.6-8.6a3.7 3.7 0 0 1 5.2 5.2l-8.6 8.6a1.8 1.8 0 0 1-2.6-2.6l8-8" /></svg></button>
@@ -143,8 +143,9 @@ const name = agentName();
         </div>
         <!-- Voice mode (scripts/voice-mode.ts): takes the message box's place while it's on -->
         <div id="voice-modes" class="voice-modes hidden" role="group" aria-label="How to talk">
-          <button type="button" data-free="0" title="Tap the mic, talk, tap to send">Tap to talk</button>
-          <button type="button" data-free="1" title="The mic stays on: just talk, and talk over me to cut in">Hands-free</button>
+          <button type="button" data-mode="tap" title="Tap the mic, talk, tap to send">Tap to talk</button>
+          <button type="button" data-mode="free" title="The mic stays on: just talk, and talk over me to cut in">Hands-free</button>
+          <button type="button" data-mode="name" title={`Hands-free, but I wait for my name: say “Hey ${name}, …” to start, then just talk. “Thanks, ${name}” or half a minute of quiet ends it`}>Say “{name}”</button>
         </div>
         <div id="voice-bar" class="voice-bar hidden" role="group" aria-label="Voice mode">
           <button type="button" id="voice-left" class="voice-side"></button>
@@ -230,6 +231,7 @@ const name = agentName();
     import { oneOn, firstVisit, oneSince, setOne, mountOneList, groupsHtml, markHtml, taskRowHtml, cardHtml, choicesHtml, markHint, answerTask, type TaskItem } from '../scripts/one-list';
     import { mountStack } from '../scripts/stack';
     import { mountNewTask } from '../scripts/new-task';
+    import { mountDrafts } from '../scripts/drafts';
     import { mountCalendar } from '../scripts/calendar';
     import { bucketOf, type TaskRow } from '../lib/one-list';
     import type { Runner } from '../scripts/picker';
@@ -797,6 +799,7 @@ const name = agentName();
       send.title = stop ? 'Stop' : working() || other ? 'Queue' : 'Send';
     }
 
+    let pruned = false;
     let asks = 0, newest = 0; // which request for the list this is, and the latest one drawn
     async function loadList() {
       const n = ++asks, arrived = stack.arrived();
@@ -808,6 +811,8 @@ const name = agentName();
       chats = j.chats; harnesses = j.harnesses; modelEffort = j.modelEffort; busy = j.busy; leftovers = j.leftovers ?? []; queue = j.queue ?? []; alongsideOn = j.alongside !== false; projects = j.projects ?? []; suggestions = j.suggestions ?? []; fromServer = j.tasks ?? []; tasks = stack.over(fromServer, arrived);
       $('folder-suggestions').innerHTML = (j.folderSuggestions ?? []).map((f: string) => `<option value="${esc(f)}"></option>`).join('');
       if (!field('harness').options.length) fillPickers();
+      drafts.settle((slug) => chats.find((c) => c.task === slug)?.id, taskOnly);
+      if (!pruned) { pruned = true; drafts.prune(chats.map((c) => c.id)); }
       announce();
       const started = taskOnly && chats.find((c) => c.task === taskOnly);
       if (started) return open(started.id); // the open task just got its chat: go on there
@@ -851,7 +856,7 @@ const name = agentName();
       if (!id) { messages = []; await loadItem(); if (current === id && taskOnly === slug) renderThread(scroll); return; }
       const [r] = await Promise.all([fetch(`/api/chats/${id}`), loadItem()]);
       if (current !== id) return;
-      if (!r.ok) { current = null; messages = []; renderView(); renderThread(); return; }
+      if (!r.ok) { current = null; messages = []; renderView(); drafts.show(); renderThread(); return; }
       const got = (await r.json()).messages;
       if (current !== id) return;
       messages = got;
@@ -878,7 +883,7 @@ const name = agentName();
       composingNew = isNew;
       history.replaceState(null, '', id ? `?id=${id}` : task ? `?task=${task}` : '/chat');
       streamText = ''; streamLines = []; stepsOpen = false; shown = 0; pickerKey = '';
-      markSeen(); renderView(); renderList(); renderBusy();
+      markSeen(); renderView(); refSeq++; refClose(); drafts.show(); renderList(); renderBusy();
       if (!id && !isNew && !task) window.scrollTo(0, 0); // back to the list starts at the top, not wherever the thread was
       loadChat(true);
       if (!id) fillPickers();
@@ -1086,16 +1091,26 @@ const name = agentName();
     async function ensureChat(): Promise<string | null> {
       if (current) return current;
       if (pending) return pending;
+      const at = place();
       const r = await fetch('/api/chats', { method: 'POST', headers: { 'content-type': 'application/json' },
         body: JSON.stringify({ action: 'create', harness: field('harness').value, model: field('model').value, effort: field('effort').value, folder: field('folder').value }) });
       const j = await r.json();
       if (!r.ok) { toast(j.error ?? 'Could not start a chat'); return null; }
-      return (pending = j.chat.id as string);
+      if (drafts.here(at)) pending = j.chat.id;
+      return j.chat.id as string;
     }
+    // Each thread keeps its own unsent text (scripts/drafts.ts). `place` names the open one.
+    const place = () => current ?? (taskOnly ? `task:${taskOnly}` : 'new');
+    const fit = () => { const t = $('msg'); t.style.height = 'auto'; t.style.height = `${t.scrollHeight}px`; };
+    const drafts = mountDrafts({ box: () => $('msg') as HTMLTextAreaElement, now: place, fit: () => { fit(); renderBusy(); } });
+    /** After any change to the box: resize it and keep the draft. */
+    const grow = () => { fit(); drafts.save(); };
+    /** A file or a transcript that got ready after you moved on goes to the thread it was meant for. */
+    const late = { at: place, late: (at: string, text: string) => { if (!drafts.add(at, text)) toast('Added to the message in the chat you left'); } };
     // Attach, paste and drop (files go to archive/uploads/<chat-id>/) and voice typing: shared with the inbox (scripts/composer.ts).
     const attacher = mountAttach({ button: $('attach'), input: $('file') as HTMLInputElement, drop: form, text: () => $('msg') as HTMLTextAreaElement,
-      target: async () => { if (taskOnly) return `item=${taskOnly}`; const id = await ensureChat(); return id ? `chat=${id}` : null; }, grow: () => grow() });
-    mountMic({ mic: $('mic'), cancel: $('mic-cancel'), text: () => $('msg') as HTMLTextAreaElement, grow: () => grow() });
+      target: async () => { if (taskOnly) return `item=${taskOnly}`; const id = await ensureChat(); return id ? `chat=${id}` : null; }, grow: () => grow(), ...late });
+    mountMic({ mic: $('mic'), cancel: $('mic-cancel'), text: () => $('msg') as HTMLTextAreaElement, grow: () => grow(), ...late });
     const ICON = { stop: line('<rect x="6" y="6" width="12" height="12" rx="2" />'),
       edit: line('<path d="M4 20h4L19 9l-4-4L4 16z" />'), up: line('<path d="M12 19V5M6 11l6-6 6 6" />'), x: line('<path d="M6 6l12 12M18 6L6 18" />'),
       term: line('<path d="M4 7l5 5-5 5M12 18h8" />'), list: line('<path d="M9 6h11M9 12h11M9 18h11M4 6h.01M4 12h.01M4 18h.01" />'),
@@ -1123,16 +1138,16 @@ const name = agentName();
     }
     const voice = mountVoice({
       send: async (text) => {
-        const t = $('msg') as HTMLTextAreaElement;
+        const t = $('msg') as HTMLTextAreaElement, at = place();
         t.value = [t.value.trim(), text].filter(Boolean).join('\n\n'); grow(); // a typed line or an attached file goes along
         await send(); renderBusy();
-        return !t.value.trim();
+        return !drafts.here(at) || !t.value.trim();
       },
       working, draft: () => !!($('msg') as HTMLTextAreaElement).value.trim(), messages: () => messages,
     });
     async function sendNow() {
-      const t = $('msg') as HTMLTextAreaElement;
-      const text = t.value.trim();
+      const t = $('msg') as HTMLTextAreaElement, at = place(), box = t.value;
+      const text = box.trim();
       if (!text) {
         if (working() && await postJson('/api/control', { action: 'stop', chatId: current })) toast('Stopped');
         return;
@@ -1150,8 +1165,11 @@ const name = agentName();
         voice.sent(!!(j.queued || j.alongside));
         if (j.queued) toast('Queued: it runs as soon as there’s room');
         else if (j.alongside) toast('Running alongside', { label: 'Undo', run: () => undoAlongside(j.alongside) });
-        t.value = ''; attacher.reset(); pending = null; grow();
-        if (id !== current) { await loadList(); open(id); } else { await loadList(); await loadChat(true); }
+        drafts.sent(at, box); // not what was typed meanwhile
+        if (drafts.here(at)) { attacher.reset(); pending = null; } else voice.end();
+        await loadList();
+        if (!drafts.here(at)) return; // you opened another thread meanwhile: stay there
+        if (id !== current) open(id); else await loadChat(true);
       }
     }
     form.onsubmit = (e) => { e.preventDefault(); send(); };
@@ -1160,14 +1178,15 @@ const name = agentName();
     async function sendTask(slug: string, m: { text: string; choice?: string }) {
       if (sendingTask) return;
       sendingTask = true;
-      const t = $('msg') as HTMLTextAreaElement, box = t.value;
+      const at = place(), box = ($('msg') as HTMLTextAreaElement).value;
       $('picks').querySelectorAll('button').forEach((b) => (b.disabled = true));
       try {
         const id = await answerTask(slug, m);
         if (!id) { await loadList(); return; }
-        if (t.value === box) t.value = ''; // not what was typed meanwhile
-        attacher.reset(); grow();
+        drafts.sent(at, box);
+        if (drafts.here(at)) attacher.reset(); else voice.end();
         await loadList();
+        if (!drafts.here(at)) return;
         if (id !== current) open(id); else await loadChat(true);
       } finally {
         sendingTask = false;
@@ -1190,7 +1209,7 @@ const name = agentName();
     const stack = mountStack({ tasks: () => tasks, back: () => open(null), codeCopy: withCodeCopy,
       reload: async () => { await loadList(); await loadChat(); },
       retask: () => { tasks = stack.over(fromServer); stack.draw(); renderList(); renderTask(chats.find((c) => c.id === current)); },
-      open: (slug, text) => { openTask(slug); const box = $('msg') as HTMLTextAreaElement; if (text.trim() && !box.value.trim()) { box.value = text; grow(); renderBusy(); } } });
+      open: (slug, text) => { openTask(slug); if (text.trim()) drafts.add(place(), text); } });
     function openStack() {
       open(null); stack.start();
       history.replaceState(null, '', '?stack=1');
@@ -1201,8 +1220,8 @@ const name = agentName();
       if (c) { if (cal.on() && !day) open(null); else openCal(day); } });
     const newTask = mountNewTask({ box: () => $('msg') as HTMLTextAreaElement, chat: () => pending, projects: () => projects,
       runner: () => ({ harness: field('harness').value, model: field('model').value, effort: field('effort').value }),
-      added: async () => { ($('msg') as HTMLTextAreaElement).value = ''; grow(); await loadList(); open(null); },
-      back: async (text, chat) => { await loadList(); open(null, true); pending = chat; ($('msg') as HTMLTextAreaElement).value = text; grow(); renderBusy(); } });
+      added: async (text) => { drafts.sent('new', text); await loadList(); if (drafts.here('new')) open(null); },
+      back: async (text, chat) => { await loadList(); open(null, true); pending = chat; drafts.add('new', text); } });
     const syncActions = mountOneList({ tasks: () => tasks, item: () => item, open: openTask, leave: leaveIf,
       plain: () => { const c = chats.find((x) => x.id === current); return oneOn() && c && !item && c.turns && !c.main && !c.sideOf && !c.archived && !(c.task && tasks.some((t) => t.slug === c.task && t.status !== 'done')) ? c.id : null; },
       chat: () => current,
@@ -1214,14 +1233,13 @@ const name = agentName();
       renderList(); await loadChat();
       toast(oneOn() ? 'New list: tasks and chats together' : 'Classic list. Tasks are on the Inbox page', { label: 'Undo', run: () => $('one-btn').click() });
     };
-    const grow = () => { const t = $('msg'); t.style.height = 'auto'; t.style.height = `${t.scrollHeight}px`; };
     $('msg').addEventListener('input', () => { grow(); renderBusy(); });
     $('msg').addEventListener('paste', (e) => {
       const clip = (e as ClipboardEvent).clipboardData?.getData('text') ?? '';
       if (!looksSecret(clip)) return;
       const t = $('msg') as HTMLTextAreaElement;
-      const before = t.value;
-      toast('That looks like a key or token. Chats are saved in the repo.', { label: 'Remove', run: () => { t.value = before; grow(); renderBusy(); t.focus(); } });
+      const before = t.value, at = place();
+      toast('That looks like a key or token. Chats are saved in the repo.', { label: 'Remove', run: () => { if (!drafts.here(at)) return drafts.set(at, before); t.value = before; grow(); renderBusy(); t.focus(); } });
     });
     // "@word" in the composer: pick a chat, note or page and its path goes in as plain text.
     const refsEl = $('refs');
@@ -1252,8 +1270,10 @@ const name = agentName();
     const refPick = async (i: number) => {
       const t = $('msg') as HTMLTextAreaElement, m = refQuery(), r = refHits[i];
       if (r?.paste) {
+        const at = place();
         refClose();
         const j = await fetch(`/api/skills?body=${encodeURIComponent(r.cmd!)}&folder=${encodeURIComponent(field('folder').value.trim())}`).then((x) => x.json()).catch(() => null);
+        if (!drafts.here(at)) return;
         const body = j?.body ?? '';
         if (body.length > 8000) toast('Long skill: consider /name instead');
         t.value = body ? `${body}\n\n---\n` : ''; grow(); renderBusy(); t.focus();
@@ -1530,7 +1550,7 @@ const name = agentName();
       if (el.closest('[data-new-chat]')) { $('new-btn').click(); return; }
       if (el.closest('[data-fresh-chat]')) { freshChat(); return; }
       const st = el.closest('[data-starter]') as HTMLElement | null;
-      if (st) { const t = $('msg') as HTMLTextAreaElement; t.value = `Let's look at ${st.dataset.starter} (${st.dataset.title}). `; grow(); renderBusy(); t.focus(); t.selectionStart = t.selectionEnd = t.value.length; return; }
+      if (st) { const t = $('msg') as HTMLTextAreaElement; drafts.place(`Let's look at ${st.dataset.starter} (${st.dataset.title}). `); t.focus(); t.selectionStart = t.selectionEnd = t.value.length; return; }
       const al = el.closest('[data-alongside]') as HTMLElement | null;
       if (al) {
         const r = await fetch('/api/chats', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ action: 'alongside', qid: al.dataset.alongside }) });
@@ -1544,10 +1564,12 @@ const name = agentName();
       if (ss) { if (await postJson('/api/control', { action: 'stop', chatId: ss.dataset.stopSide })) toast('Stopped'); await loadList(); renderThread(); return; }
       const u = el.closest('[data-unqueue]') as HTMLElement | null;
       if (u) {
+        const at = place();
         const r = await fetch('/api/chats', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ action: 'unqueue', qid: u.dataset.unqueue }) });
         const j = await r.json().catch(() => ({}));
         if (!r.ok) return toast(j.error ?? 'Could not change it');
-        if (u.dataset.edit) { const t = $('msg') as HTMLTextAreaElement; t.value = j.message + (t.value ? '\n\n' + t.value : ''); grow(); t.focus(); }
+        if (u.dataset.edit && !drafts.here(at)) late.late(at, j.message);
+        else if (u.dataset.edit) { const t = $('msg') as HTMLTextAreaElement; t.value = j.message + (t.value ? '\n\n' + t.value : ''); grow(); renderBusy(); t.focus(); }
         else toast('Removed from the queue');
         await loadList(); renderThread();
         return;
@@ -1640,6 +1662,7 @@ const name = agentName();
     function openSide() {
       sideId = chats.find((c) => c.sideOf === current && !c.archived)?.id ?? null; sideStream = '';
       $('sidepanel').classList.replace('hidden', 'flex');
+      ($('side-msg') as HTMLTextAreaElement).value = drafts.get(`side:${current}`);
       loadSide(); ($('side-msg') as HTMLTextAreaElement).focus();
     }
     function closeSide() { $('sidepanel').classList.replace('flex', 'hidden'); sideId = null; sideMsgs = []; }
@@ -1652,8 +1675,8 @@ const name = agentName();
       await loadList(); open(id);
     };
     async function sendSide() {
-      const t = $('side-msg') as HTMLTextAreaElement, text = t.value.trim();
-      if (!text || !current) return;
+      const t = $('side-msg') as HTMLTextAreaElement, text = t.value.trim(), main = current;
+      if (!text || !main) return;
       if (!sideId) {
         const r = await fetch('/api/chats', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ action: 'side', id: current }) });
         const j = await r.json().catch(() => ({}));
@@ -1665,10 +1688,12 @@ const name = agentName();
       const j = await r.json().catch(() => ({}));
       if (!r.ok) return toast(j.error ?? `Error ${r.status}`);
       if (j.queued) toast('Queued: it runs as soon as there’s room');
-      t.value = '';
+      drafts.set(`side:${main}`, '');
+      if (main === current) t.value = '';
       await loadList(); await loadSide();
     }
     ($('side-form') as HTMLFormElement).onsubmit = (e) => { e.preventDefault(); sendSide(); };
+    $('side-msg').addEventListener('input', () => { if (current) drafts.set(`side:${current}`, ($('side-msg') as HTMLTextAreaElement).value); });
     $('side-msg').addEventListener('keydown', (e) => {
       const k = e as KeyboardEvent;
       if (k.key === 'Enter' && !k.shiftKey && !k.isComposing && !matchMedia('(pointer: coarse)').matches) { k.preventDefault(); sendSide(); }
@@ -1715,7 +1740,7 @@ const name = agentName();
     // press Send. Inline, only a card's own frame counts. Opened full, it arrives here as #draft= on a new chat.
     function draft(text: string) {
       const t = $('msg') as HTMLTextAreaElement;
-      t.value = text.slice(0, 4000); grow(); renderBusy(); t.focus();
+      drafts.place(text.slice(0, 4000)); t.focus();
       toast('Answer is in the box: press Send');
     }
     setViewerSend(draft);
@@ -1737,7 +1762,7 @@ const name = agentName();
     addEventListener('pagehide', () => stopSpeaking());
     if (oneOn() && !current && !taskOnly && new URLSearchParams(location.search).has('stack')) stack.start();
     else if (oneOn() && !current && !taskOnly && new URLSearchParams(location.search).has('cal')) cal.start(new URLSearchParams(location.search).get('cal') ?? '');
-    renderView();
+    renderView(); drafts.show();
     loadList().then(() => { void stack.recover(); return loadChat(true); });
     if (firstVisit) toast('Tasks and chats are one list now', { label: 'Use the classic list', run: () => $('one-btn').click() }, 8000);
   </script>

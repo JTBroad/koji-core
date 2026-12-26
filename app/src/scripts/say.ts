@@ -92,7 +92,7 @@ async function pump() {
     node = null;
   }
   running = false;
-  tell(null);
+  if (now) tell(null); // only when a line really ended: a noise in the room also gets here
   if (!queue.length) { const d = onDone; onDone = null; d?.(); }
 }
 
@@ -116,10 +116,10 @@ export function hold(on: boolean) { held = on; if (!on) void pump(); }
 /** Hands-free: a sound while Koji talks lowers its voice; a real voice stops it mid-word, and it can go on from there. */
 export function duck(on: boolean) { if (ctx) volume!.gain.setTargetAtTime(on ? 0.3 : 1, ctx.currentTime, 0.03); }
 export function pause(on: boolean) { paused = on; if (!on) duck(false); void (on ? ctx?.suspend() : ctx?.resume()); }
-/** Two soft notes: heard you, no need to look at the screen. */
-export function chime() {
+/** Two soft notes: heard you, no need to look at the screen. Going down: the talk is over. */
+export function chime(over = false) {
   const c = unlock();
-  [520, 780].forEach((hz, i) => {
+  (over ? [780, 520] : [520, 780]).forEach((hz, i) => {
     const o = c.createOscillator(), g = c.createGain(), t = c.currentTime + i * 0.09;
     o.frequency.value = hz; g.gain.setValueAtTime(0, t); g.gain.linearRampToValueAtTime(0.06, t + 0.015); g.gain.exponentialRampToValueAtTime(0.0005, t + 0.16);
     o.connect(g).connect(c.destination); o.start(t); o.stop(t + 0.18);
