@@ -99,6 +99,8 @@ if (!fs.existsSync(path.join(APP, 'node_modules'))) {
   if (loads('node-pty')) ok('Web terminal available (node-pty)');
   else warn('Web terminal is off (node-pty did not build)', 'Optional. Install C++ build tools (see README) and run npm install again.');
   if (!loads('sherpa-onnx-node')) warn('Voice input is off (sherpa-onnx-node is missing)', 'Optional. Run npm install again; everything else works without it.');
+  if (!fs.existsSync(path.join(APP, '..', 'state', 'models', 'turn', 'smart-turn.onnx'))) warn('Hands-free voice mode is off', 'Optional, 9 MB: node app/voice-model.mjs');
+  if (!fs.existsSync(path.join(APP, '..', 'state', 'voice', 'ready.json'))) warn('Voice mode is off (no speaking voice installed)', 'Optional, needs Python 3.9 or newer: node app/voice-out.mjs. Read aloud uses the browser voice until then.');
 }
 
 console.log(failed ? `\n${failed} required check(s) failed. Fix those, then run this again.` : `\nReady (${os.platform()}). Next: ${fs.existsSync(path.join(APP, 'node_modules')) ? 'node app/up.mjs' : 'cd app && npm install'}`);

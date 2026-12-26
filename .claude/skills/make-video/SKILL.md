@@ -14,9 +14,9 @@ this stack: `pages/ai-video-music-2026.html`. Copy the teaser folder as the star
 
 ## Steps
 
-0. **Long job?** Anything past about a minute, narrated, or a full lemo-opuscar film runs longer than a
-   chat reply's 30 minutes. In the app, file it as a `for: koji` inbox task (see `AGENTS.md`) and say so;
-   don't start it in the chat. On 11-17 a 4-minute recap hit the limit twice before it finished.
+0. **Long job?** Anything past about a minute, narrated, or a full lemo-opuscar film can take over half an hour.
+   A chat reply may run that long (12 h limit), so finish it there and say up front that it will take a while.
+   If the user wants it done later, file it as a `for: koji` inbox task (see `AGENTS.md`).
 1. **Project.** Copy `downloads/video/koji-v2-teaser/` to `downloads/video/<name>/`, drop its
    `takes/`, `music.wav` and mp4. Read that folder's `AGENTS.md` first: HyperFrames wants its
    own skills invoked before you touch `index.html`.
@@ -40,9 +40,24 @@ this stack: `pages/ai-video-music-2026.html`. Copy the teaser folder as the star
    4. `sh $N/mix_voice.sh music.wav voices/intro.wav mix.wav 1` ducks the music 8 dB, starts the voice at 1 s, masters to about -14 LUFS.
    5. After step 5 (render), mux: `ffmpeg -i video.mp4 -i mix.wav -map 0:v -map 1:a -c:v copy -c:a aac -shortest out.mp4`.
    Tested 2026-11-17: 5 s line, whisper matched word for word, ~5 s to speak on CPU.
+   **Default voice: Preston** (Koji's default), the same voice in chat too. He's a Phonon voice, not Kokoro, so for step 2 run
+   `state/voice/venv/Scripts/python.exe $N/phonon.py lines.json voices/` (`bin/python` on macOS/Linux; `node app/voice-out.mjs` installs it). English only, no `speed`.
+   Use Kokoro for other languages or another character. **Its voices:** all 54 are on `pages/kokoro-voices.html` (this instance only), with the makers' grades. Best for English: `af_heart` (A), `af_bella` (A-).
+   **Japanese and Chinese:** `tts.py` reads them badly. Turn the text into sounds with `misaki[ja,zh]` first (its own venv, with `unidic-lite` instead of `unidic`),
+   then call `create(..., is_phonemes=True)`. Don't use `JAG2P(version='pyopenjtalk')`: it adds pitch marks this model reads as noise.
+   Very short lines (under about 1 s) are Kokoro's weak spot, so give it a whole sentence.
    I can't hear it: whisper only proves the words, not the taste. Ask the user to listen.
 5. **Render.** `npm run render`. Check frames with the contact sheet and `snapshots/` before calling it done.
 6. **Tell the user the exact path** of the mp4, per `brain/user.md`.
+
+## Long narrated videos (many short scenes)
+For minutes of narration with a picture per line, skip HyperFrames and draw frames with `@napi-rs/canvas`, piped as raw RGBA into ffmpeg.
+It ran at about 55 frames a second per process at 1080p, so an 11-minute film rendered in 3.5 minutes with 8 processes (2026-12-25).
+- Make every frame a pure function of time, `draw(ctx, t)`. Then parts render in parallel, stills are free, and a fix redoes one part.
+- Build `timeline.json` from the real clip lengths first. Whisper's word times (`words.json`) can cue pictures to the spoken word.
+- Pictures: `@iconify-json/fluent-emoji-flat` (3,000 flat SVG icons, MIT) plus a few drawn shapes. Look at contact sheets of stills before rendering.
+- Check sync by lining each voice clip up against the finished audio. Whisper's start times are off by up to a second after silence.
+- Numbers in a picture are claims too: draw charts from the real data.
 
 ## Gotchas (each cost time once)
 - **Read `memory/this-machine.md` first**, if it exists: it says what this computer's GPU can and can't do, and what

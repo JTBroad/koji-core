@@ -8,21 +8,21 @@ const name = agentName();
   <p id="from" class="mb-4 text-sm text-stone-500"></p>
 
   <form id="send" class="card hidden space-y-3">
-    <label class="block text-sm">Inbox item
+    <label class="block text-sm">Task
       <select id="item" class="input mt-1"></select>
     </label>
     <label class="block text-sm">Answers (edit if you like)
       <textarea id="text" class="input mt-1 min-h-40 font-mono text-sm"></textarea>
     </label>
-    <p class="text-xs text-stone-500">Posts as your update on the item and hands it to {name}.</p>
+    <p class="text-xs text-stone-500">Posts as your answer in the task's thread and hands it to {name}.</p>
     <div class="flex gap-2">
       <button class="btn btn-primary" type="submit">Send</button>
-      <a class="btn" href="/inbox">Cancel</a>
+      <a class="btn" href="/chat">Cancel</a>
     </div>
   </form>
 
   <script>
-    import { $, toast, postJson, showError, AGENT } from '../scripts/ui';
+    import { $, showError, AGENT } from '../scripts/ui';
 
     // The page's "Send to Koji" button puts {page, item, text} in the URL hash.
     let payload: { page?: string; item?: string; text?: string } = {};
@@ -47,7 +47,7 @@ const name = agentName();
       const select = $('item') as HTMLSelectElement;
       select.innerHTML = open.map((i) => `<option value="${i.slug}">${i.title.replace(/[&<>"]/g, '')}</option>`).join('');
       if (payload.item && open.some((i) => i.slug === payload.item)) select.value = payload.item;
-      else select.insertAdjacentHTML('afterbegin', '<option value="" selected disabled>Pick an item…</option>');
+      else select.insertAdjacentHTML('afterbegin', '<option value="" selected disabled>Pick a task…</option>');
       ($('text') as HTMLTextAreaElement).value = payload.text;
       $('send').classList.remove('hidden');
     }
@@ -56,14 +56,14 @@ const name = agentName();
       e.preventDefault();
       const slug = ($('item') as HTMLSelectElement).value;
       const text = ($('text') as HTMLTextAreaElement).value.trim();
-      if (!slug) return showError('Pick an inbox item first.');
+      if (!slug) return showError('Pick a task first.');
       if (!text) return showError('Nothing to send.');
-      // Updates are single lines in the item file, so lines are joined with "; ".
+      // It becomes a message in the item's thread. Updates are single lines in the item file, so lines are joined with "; ".
       const update = `Answers from ${payload.page || 'a page'}: ${text.split(/\r?\n/).map((l) => l.replace(/^-\s+/, '').trim()).filter(Boolean).join('; ')}`;
-      if (await postJson('/api/inbox', { action: 'change', slug, update, for: 'koji' })) {
-        toast(`Sent to ${AGENT}`);
-        setTimeout(() => (location.href = '/inbox'), 800);
-      }
+      const r = await fetch('/api/inbox', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ action: 'answer', slug, text: update }) }).catch(() => null);
+      const j = await r?.json().catch(() => null);
+      if (!r?.ok || !j?.chat) return showError(j?.error ?? 'Could not reach the app. Your answers are still here.');
+      location.href = `/chat?id=${j.chat}`; // where the reply lands
     });
 
     init();

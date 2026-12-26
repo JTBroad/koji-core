@@ -31,5 +31,6 @@ direction too; when unsure, pick the simpler one (see "Keep It Simple" in `brain
 ## Check
 Open it at about 390px wide (phone) and again at desktop width. If it needs a long explanation, simplify it.
 For a page in `pages/`, run `node .claude/skills/flatpack/shot.mjs pages/<slug>.html`: true 390px and 1000px shots
-in `work/flatpack/`, plus a `WIDE` line for anything that overflows on a phone. Don't use `msedge --headless --screenshot`
+in `work/flatpack/`, plus a `WIDE` line for anything that overflows on a phone and an `ERROR` line for anything that
+breaks in the app's page sandbox. Fix every line it prints before calling the page done. Don't use `msedge --headless --screenshot`
 for phone checks: its window can't go below ~492px, so the shot looks cropped.

@@ -53,8 +53,8 @@ export function capBadges(c?: Caps): string {
 
 let toastTimer: ReturnType<typeof setTimeout> | undefined;
 /** Brief confirmation at the bottom of the screen. Needs <div id="toast"> (in Layout).
- *  With an action (e.g. Undo) it gets a button and stays a bit longer. */
-export function toast(msg: string, action?: { label: string; run: () => void }) {
+ *  With an action (e.g. Undo) it gets a button and stays a bit longer (`ms` to say how long). */
+export function toast(msg: string, action?: { label: string; run: () => void }, ms = action ? 5000 : 2500) {
   const t = $('toast');
   t.textContent = msg;
   t.classList.toggle('pointer-events-none', !action);
@@ -65,7 +65,7 @@ export function toast(msg: string, action?: { label: string; run: () => void }) 
   }
   t.classList.remove('opacity-0', 'translate-y-4');
   clearTimeout(toastTimer);
-  toastTimer = setTimeout(() => t.classList.add('opacity-0', 'translate-y-4', 'pointer-events-none'), action ? 5000 : 2500);
+  toastTimer = setTimeout(() => t.classList.add('opacity-0', 'translate-y-4', 'pointer-events-none'), ms);
 }
 
 /** Red banner at the top. Needs <p id="error"> (in Layout). */
@@ -88,10 +88,28 @@ export async function postJson(url: string, body: object): Promise<boolean> {
   return r.ok;
 }
 
-/** Live updates from the engine. */
+/**
+ * Live updates from the engine. The stream is closed when you leave the page and reopened if you come back with
+ * Back: a left page kept its stream for a minute, and over plain http a browser allows 6 connections per site,
+ * so the 7th quick page open hung for about a minute.
+ */
 export function onChange(fn: () => void) {
-  const es = new EventSource('/api/events');
-  es.addEventListener('change', fn);
-  es.addEventListener('open', fn); // also after reconnecting, e.g. when the app restarts
-  return es;
+  const listeners: [string, (e: MessageEvent) => void][] = [];
+  let es: EventSource;
+  const open = () => {
+    es = new EventSource('/api/events');
+    for (const [event, cb] of listeners) es.addEventListener(event, cb);
+  };
+  const live = {
+    addEventListener(event: string, cb: (e: MessageEvent) => void) {
+      listeners.push([event, cb]);
+      es?.addEventListener(event, cb);
+    },
+  };
+  live.addEventListener('change', fn);
+  live.addEventListener('open', fn); // also after reconnecting, e.g. when the app restarts
+  open();
+  addEventListener('pagehide', () => es.close());
+  addEventListener('pageshow', (e) => { if (e.persisted) open(); });
+  return live;
 }

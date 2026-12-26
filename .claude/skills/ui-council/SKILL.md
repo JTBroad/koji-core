@@ -32,7 +32,7 @@ Judges look at screenshots of the real thing, never the code. The score is a gui
    ```
    Judges default to `opus:high,sonnet:high`; `--judges` changes them. Put the table on
    a page (`pages/<project>.html`) with the shots, and keep one row per round.
-6. **Loop, one round per heartbeat.** File the rounds as a `for: koji` inbox task with `project: <project>`, since a chat turn stops at 30 minutes and a beat has no such limit. From a chat, do steps 1–5 at most, and run the council in the background.
+6. **Loop, one round per heartbeat.** File the rounds as a `for: koji` inbox task with `project: <project>`, so background work keeps moving between rounds. If the user wants it done now, loop in the chat instead (a reply may run 12 hours).
    Each round: read last round's complaints first, so a fix doesn't undo an earlier ask (it has happened,
    twice in one project). Then fix the lowest category (or the fix most judges named), one commit per round, re-shoot, re-score,
    add the row. Stop at the first of: average total 90+, the gain is smaller than the judges' spread twice in a row,

@@ -57,7 +57,7 @@ export function mountAttach(o: { button: HTMLElement; input: HTMLInputElement; d
 // Voice typing: record, resample to 16 kHz mono in the browser, transcribe on the server (local Parakeet), insert at the cursor.
 // Hidden unless the model is installed (node app/voice-model.mjs). The mic needs https or localhost.
 let voiceReady: Promise<boolean> | null = null;
-async function toPcm16k(blob: Blob): Promise<Float32Array> {
+export async function toPcm16k(blob: Blob): Promise<Float32Array> {
   const ctx = new AudioContext();
   const decoded = await ctx.decodeAudioData(await blob.arrayBuffer()).finally(() => ctx.close());
   const off = new OfflineAudioContext(1, Math.ceil(decoded.duration * 16000), 16000);

@@ -15,15 +15,21 @@ import os from 'node:os';
 import { named } from './identity';
 import { expandSlash } from './skills';
 import { EFFORT_REFUSED, effortUnsupported, rememberEffortUnsupported } from './effort-support';
-import { getChat, folderPreamble, mainPreamble, sessionIdFor, clearPendingMove, appendMessage, archiveBytes, markSeen, sessionOf, priorTotal, withHandoff, forkSource, chatArchiveFile, readMessages, markLanded, foldPrompt, type ChatMeta } from './chats';
+import { splitSaid } from './say';
+import { voiceNote } from './tts';
+import { getChat, folderPreamble, mainPreamble, sessionIdFor, renewSessionId, clearPendingMove,appendMessage, archiveBytes, markSeen, sessionOf, priorTotal, withHandoff, forkSource, chatArchiveFile, readMessages, markLanded, foldPrompt, type ChatMeta } from './chats';
+import { queuedTasks, recordAnswer, startTurn, endTurn, updatesOf, landBackground } from './task-threads';
 import { browserCommand } from '../../open-url.mjs';
-import { listInbox, createItem, deleteItem, markedForDelete, sweepRepeats, sweepChatReports, stampChat, getItem, itemRunner } from './inbox';
+import { listInbox, createItem, deleteItem, markedForDelete, sweepRepeats, startRounds, sweepChatReports, stampChat, getItem, itemRunner, isMark } from './inbox';
+import { replyInMark } from './marks';
 import { listQueue, unqueue, enqueue } from './queue';
-import { sendDueReminders, dueScheduled, scheduledStarted } from './reminders';
+import { sendDueReminders, wakeLater, sendWakePush, dueScheduled, scheduledFor, scheduledStarted, retryScheduled } from './reminders';
 import { cleanWorkpads } from './workpads';
 import { autoUpdate } from './engineupdate';
 import { watchLogin } from './authalert';
 import { startTimers } from './timers';
+import { onDoorNote, startDoor } from './door';
+import { replyToResult } from './door-reply';
 import { holdAwake } from './awake';
 import { ADAPTERS, LIMIT_TEXT, unusable, spawnTarget, type HarnessId, type RunSpec, type Parsed } from './harnesses';
 import { loadHeartbeat, saveHeartbeat, scheduleNext, chainNext, MAX_PARALLEL, readyItems, buildDigest, gatePrompt, beatPrompt, parseGate, waitsOnUser, parseNext, isQuiet, GATE_SYSTEM } from './heartbeat';
@@ -77,6 +83,9 @@ function killTree(pid: number, child?: ChildProcess) {
 
 export type Leftover = { id: string; pid: number; pids?: number[]; chatId: string | null; job: Run['job']; harness: string; started: string; note: string };
 const LEFTOVERS_FILE = path.join(STATE_DIR, 'leftovers.json');
+const CHAT_MAX_MINUTES = 12 * 60; // runaway guard for a chat reply (`chatMaxMinutes` in state/control.json). Was 30, which cut off real work
+const CHAT_QUIET_MINUTES = 120; // a chat reply with no output at all for this long is stuck (`chatQuietMinutes`). 2 h: the longest one background command may run
+const RESTART_HOLD_MS = 10 * 60_000; // a waiting restart holds new chat messages this long, then lets them run (see restartHolds)
 const LEFTOVER_MAX_MS = 24 * 3600_000; // drop old entries on load so pid reuse never kills a stranger
 
 function pidAlive(pid: number): boolean {
@@ -120,11 +129,15 @@ function leftoverAlive(l: Leftover): boolean {
   return pidAlive(l.pid);
 }
 
+/** 45 -> "45-minute", 720 -> "12-hour". */
+const spanWord = (min: number) => (min >= 60 && min % 60 === 0 ? `${min / 60}-hour` : `${min}-minute`);
+
 export interface Current {
   run: Run;
   log: string[];
   child?: ChildProcess;
   stopReason?: Run['result'] | null;
+  quiet?: boolean; // stopped because nothing came out for chatQuietMinutes
 }
 
 class Engine extends EventEmitter {
@@ -137,12 +150,19 @@ class Engine extends EventEmitter {
   private scanDirty = new Set<string>(); // items the user changed while that scan ran
   private lastArchiveCheck = 0;
   private beatNexts: { nextHours: number | null; reason: string }[] = []; // NEXT notes from side-by-side beats that already finished
-  draining = false; // the supervisor asked for a restart: finish the current job, start nothing new
+  draining = false; // the supervisor asked for a restart: finish the current job, start nothing new (chats may again after a while: restartHolds)
+  private drainSince = 0;
 
   /** The job to show as "Now": the solo job if one runs, else the newest chat. */
   get current(): Current | null {
     const all = [...this.active.values()];
     return all.find((a) => a.run.job !== 'chat') ?? all[all.length - 1] ?? null;
+  }
+
+  /** A restart waits for every running reply, and one can take hours. So it holds new messages only for the first
+   *  10 minutes; after that chats run as usual and the restart happens at the first moment nothing is running. */
+  private restartHolds(job: Job): boolean {
+    return this.draining && (job !== 'chat' || !this.active.size || Date.now() - this.drainSince < RESTART_HOLD_MS);
   }
 
   sendNext: string | null = null; // Send now: this chat's queued message starts before any other chat's (cleared once it starts)
@@ -160,6 +180,7 @@ class Engine extends EventEmitter {
   /** Why `job` can't start right now, or null. A chat can start beside a running cycle or other chats (up to `maxChats`
    *  chats; commits are by path, see AGENTS.md). Every other job runs alone: it waits for the cycle and the chats. */
   blockedFor(job: Job, chatId?: string): string | null {
+    if (this.restartHolds(job)) return named('Koji is restarting the app. Try again in a minute.');
     const all = [...this.active.values()];
     if (!all.length) return null;
     // Beats the gate fanned out run side by side (it only does that for independent work).
@@ -169,6 +190,8 @@ class Engine extends EventEmitter {
       return solo ? named(`Busy: Koji is running the ${solo} job.`) : named(`Busy: Koji is replying in ${all.length} chat${all.length === 1 ? '' : 's'}.`);
     }
     if (chatId && this.chatsReplying.includes(chatId)) return 'This chat is still replying.';
+    const task = chatId ? getChat(chatId)?.task : undefined;
+    if (task && all.some((a) => a.run.job !== 'chat' && a.run.items?.includes(task))) return named('Koji is working on this task right now.'); // two runs on one task would do the work twice
     if (chatId && getChat(chatId)?.alongsideOf) return null; // side-by-side runs aren't capped by design; delete this line to cap them
     const max = getControl().maxChats;
     const replying = this.chatsReplying.filter((id) => !getChat(id)?.alongsideOf).length; // side runs don't take a slot either
@@ -176,10 +199,28 @@ class Engine extends EventEmitter {
     return null;
   }
 
+  /** Start a chat turn now, or queue it if there's no room (or earlier messages are waiting). `error`: it can't run at all. */
+  sendOrQueue(id: string, message: string): { queued?: true; error?: string } {
+    if (this.blockedFor('chat', id) || listQueue().some((q) => q.chatId === id)) {
+      enqueue(id, message);
+      this.drainQueue(); // the oldest may be able to start right away
+      this.emit('change');
+      return { queued: true };
+    }
+    const error = this.run('chat', 'manual', { chatId: id, message });
+    return error ? { error } : {};
+  }
+
+  /** An answer whose turn can't run: onto the task's file, where the next inbox scan takes it. */
+  saveAnswer(slug: string, message: string) {
+    const p = recordAnswer(slug, message);
+    if (p) { this.commitOrQueue([p], `inbox: answer on ${slug} via app`); this.emit('change'); }
+  }
+
   /** Start queued chat messages, oldest first, while there's room. A message that can't run for another
    *  reason (chat deleted, harness off, monthly cap) leaves the queue with an error line in its chat. */
   drainQueue() {
-    if (this.draining) return;
+    if (this.restartHolds('chat')) return;
     const started = new Set<string>();
     const all = listQueue();
     if (this.sendNext && !all.some((q) => q.chatId === this.sendNext)) this.sendNext = null;
@@ -190,6 +231,8 @@ class Engine extends EventEmitter {
       unqueue(q.id);
       const err = this.run('chat', 'queue', { chatId: q.chatId, message: q.message, fold: q.fold });
       if (!err && q.chatId === this.sendNext) this.sendNext = null;
+      const task = err && !q.fold ? getChat(q.chatId)?.task : undefined, item = task ? getItem(task) : null;
+      if (task && item && !isMark(item)) this.saveAnswer(task, q.message);
       // The error keeps the message's text: it left the queue and never became a user line, so this is the only copy
       if (err && err !== NOTHING_TO_FOLD && getChat(q.chatId)) appendMessage(q.chatId, { time: new Date().toISOString(), role: 'error', text: `Your queued message couldn't run: ${err}${q.fold ? '' : `\n\nIt said:\n${q.message}`}` });
       started.add(q.chatId);
@@ -257,7 +300,7 @@ class Engine extends EventEmitter {
   }
 
   scanPending(): ScanItem[] {
-    return scanCandidates(loadScanState().hashes);
+    return scanCandidates(loadScanState().hashes, queuedTasks());
   }
 
   /** Commit app-made file changes now, or after the current job if one is running (never fight the agent for git). */
@@ -291,6 +334,12 @@ class Engine extends EventEmitter {
     this.sweepDeletes(); // items marked while the app was down
     setTimeout(() => this.tick(), 30_000); // catch up shortly after boot
     this.timer = setInterval(() => this.tick(), TICK_MS);
+    onDoorNote((job) => { // a Grok Bot result shows in an open chat, then Koji's short reply under it
+      const chatId = job.chat!, reload = () => this.emit('chat', { chatId, reload: true });
+      reload();
+      replyToResult(job).then((said) => { if (said) reload(); }).catch(() => {});
+    });
+    startDoor(); // Grok Bot's way in, only if its switch is on (door.ts)
     startTimers(); // script timers: their own plain clock, no model calls (see timers.ts)
   }
 
@@ -353,11 +402,12 @@ class Engine extends EventEmitter {
     const c = getControl();
     this.checkArchiveSize(); // free; runs even when paused
     try {
-      const made = sweepRepeats(); // free; a repeating item closed by editing its file still leaves the next one
-      if (made.length) {
-        this.commitOrQueue(made, `inbox: next repeat made (${made.length / 2})`);
-        this.emit('change');
-      }
+      // Free file edits: a repeat closed by hand rolls on, a new round goes back to its owner, parked items come back.
+      const rolled = [...sweepRepeats(), ...startRounds()];
+      if (rolled.length) this.commitOrQueue(rolled, `inbox: next round set (${rolled.length})`);
+      const woken = wakeLater();
+      if (woken.length) this.commitOrQueue(woken, `inbox: Later items came back or got a return date (${woken.length})`);
+      if (rolled.length || woken.length) this.emit('change');
     } catch { /* retried next tick */ }
     try {
       const r = sweepChatReports(); // free; a finished item posts its result into the chat that made it. Off switch: remove this call
@@ -367,6 +417,7 @@ class Engine extends EventEmitter {
       }
     } catch { /* retried next tick */ }
     sendDueReminders().catch(() => {}); // free; push for inbox items whose remind: time has passed
+    sendWakePush().catch(() => {}); // free; one push for the items that came back from Later
     this.sweepLeftovers(); // drop leftover jobs that finished on their own (or after a restart)
     try { cleanWorkpads(); } catch { /* free; clears finished or stale workpads in work/ */ }
     if (!this.active.size && !this.draining) autoUpdate().catch(() => {}); // free; a copy checks for engine updates hourly and applies them (lib/engineupdate.ts). Off switch: the Engine card
@@ -377,15 +428,16 @@ class Engine extends EventEmitter {
     // is off) doesn't hold up the rest.
     for (const i of dueScheduled()) {
       const repeat = i.extra?.repeat;
+      const time = scheduledFor(i); // the missed time when this is a retry after a plan limit
       const err = this.run('beat', 'clock', {
         slug: i.slug,
-        scheduled: true, // the user picked the time, so the usage line doesn't hold it
-        intent: named(`inbox/${i.slug}.md ("${i.title}") was scheduled for ${i.extra!.remind.replace('T', ' ')}: do it now, as far as it can go in one beat` +
+        scheduled: time, // the user picked the time, so the usage line doesn't hold it
+        intent: named(`inbox/${i.slug}.md ("${i.title}") was scheduled for ${time.replace('T', ' ')}: do it now, as far as it can go in one beat` +
           (repeat ? `. It repeats every ${repeat}: do this run, add an update with the result, and leave it open (the app moves the time forward)` : '')),
       });
       if (err) continue;
       const path = scheduledStarted(i);
-      if (path) this.commitOrQueue([path], `inbox: ${i.slug} ran on schedule, next run set`);
+      if (path) this.commitOrQueue([path], `inbox: ${i.slug} started on schedule, next run set`);
       this.emit('change');
       return;
     }
@@ -408,7 +460,7 @@ class Engine extends EventEmitter {
     // side by side; only when nothing is ready does the gate decide. Off switch: the heartbeat toggle.
     const next = loadHeartbeat().nextAt;
     if (c.heartbeat.enabled && (!next || new Date(next).getTime() <= Date.now())) {
-      const ready = readyItems();
+      const ready = readyItems(queuedTasks());
       const intents = ready.map((i) => named(`inbox/${i.slug}.md ("${i.title}") is ready: take its next step, as far as it can go in one beat`));
       for (const [n, i] of ready.entries()) this.run('beat', 'clock', { slug: i.slug, intent: intents[n], siblings: intents.filter((_, k) => k !== n) });
       if (!ready.length) this.run('gate', 'clock');
@@ -417,8 +469,7 @@ class Engine extends EventEmitter {
   }
 
   /** Start a job. Returns an error message if it can't start. */
-  run(job: Job, trigger: Run['trigger'], opts: { items?: ScanItem[]; intent?: string; siblings?: string[]; chatId?: string; message?: string; shown?: string; fold?: boolean; harness?: HarnessId; slug?: string; scheduled?: boolean } = {}): string | null {
-    if (this.draining) return named('Koji is restarting the app. Try again in a minute.');
+  run(job: Job, trigger: Run['trigger'], opts: { items?: ScanItem[]; intent?: string; siblings?: string[]; chatId?: string; message?: string; shown?: string; fold?: boolean; harness?: HarnessId; slug?: string; scheduled?: string } = {}): string | null {
     const blocked = this.blockedFor(job, opts.chatId);
     if (blocked) return blocked;
     // Chat: the harness, model, and effort come from the conversation itself.
@@ -439,13 +490,14 @@ class Engine extends EventEmitter {
     // A beat on one inbox item ("Run now", or the gate naming inbox/<slug>.md) uses that item's harness/model/effort if set.
     const beatSlug = job === 'beat' ? opts.slug ?? opts.intent?.match(/inbox\/([a-z0-9-]+)\.md/)?.[1] : undefined;
     const beatItem = beatSlug ? getItem(beatSlug) : null;
+    if (beatItem && queuedTasks().has(beatItem.slug)) return 'A message is waiting in this task’s thread; that reply comes first.';
     const s0 =
       job === 'check'
         ? { harness: opts.harness ?? 'claude', model: ADAPTERS[opts.harness ?? 'claude']?.models.includes(currentModels().haiku) ? currentModels().haiku : ADAPTERS[opts.harness ?? 'claude']?.models[0] ?? '', effort: 'high', maxUsd: 0.1, maxMinutes: 2 }
         : job === 'scan' ? c.scan
         : job === 'gate' ? { harness: c.heartbeat.harness, model: c.heartbeat.gateModel, effort: c.heartbeat.gateEffort, maxUsd: 0.1, maxMinutes: 3 }
         : job === 'beat' ? c.heartbeat
-        : job === 'chat' ? { harness: chat!.harness, model: chat!.model, effort: chat!.effort as any, maxUsd: null, maxMinutes: 30 }
+        : job === 'chat' ? { harness: chat!.harness, model: chat!.model, effort: chat!.effort as any, maxUsd: null, maxMinutes: getControl().chatMaxMinutes ?? CHAT_MAX_MINUTES }
         : c[job];
     const s1 = beatItem ? { ...s0, ...itemRunner(beatItem, s0) } : s0;
     const s = { ...s1, model: canonicalModel(s1.model) }; // a saved older version of a family runs as its current one
@@ -475,9 +527,14 @@ class Engine extends EventEmitter {
     // A workspace-folder chat runs inside that folder; Koji's own folder is added so its identity and memory stay reachable.
     const folder = chat?.folder ?? null;
     if (folder && !fs.existsSync(folder)) return `This chat's folder is gone: ${folder}. Start a new chat.`;
+    // A normal chat with a mark on it (put away, a reminder, Koji's question): writing in it clears one that has done its job.
+    const marked = !!chat?.task && isMark(getItem(chat.task) ?? ({} as any)), mark = marked && !opts.fold ? replyInMark(chat!.task!) : null;
+    // A task's thread: tell the model about the task, and put what the user said on its file first, so a failed turn can't lose it.
+    // Last step before the run: nothing after this can refuse it.
+    const task = chat?.task && !marked ? startTurn(chat.task, opts.fold ? null : opts.message!, seenBefore?.task ?? null, folder ? path.join(KOJI_HOME, 'inbox', `${chat.task}.md`) : `inbox/${chat.task}.md`) : null;
     const spec: RunSpec = {
       // A new session gets the folder's preamble (folder chats) and the project brief pointer (main threads) before the message
-      prompt: chat ? [!seenBefore && folder ? folderPreamble(folder) : '', !seenBefore && chat.main && chat.project ? mainPreamble(chat.project) : '', !seenBefore && chat.alongsideOf ? SIDE_NOTE : '', handoff!.prompt].filter(Boolean).join('\n\n') : named(prompt), // prompts and digests say "Koji"
+      prompt: chat ? [!seenBefore && folder ? folderPreamble(folder) : '', !seenBefore && chat.main && chat.project ? mainPreamble(chat.project) : '', !seenBefore && chat.alongsideOf ? SIDE_NOTE : '', task ? named(task.turn.note) : '', mark?.note ? named(mark.note) : '', chat.voice && !opts.fold ? named(voiceNote()) : '', handoff!.prompt].filter(Boolean).join('\n\n') : named(prompt), // prompts and digests say "Koji"
       model: s.model,
       effort,
       maxUsd: s.maxUsd,
@@ -499,6 +556,9 @@ class Engine extends EventEmitter {
     const run: Run = { id, job, trigger, harness: s.harness, model: s.model, effort, started: started.toISOString(), logFile: path.relative(KOJI_HOME, logFile) };
     const cur: Current = { run, log: [], stopReason: null };
     this.active.set(id, cur);
+    if (task) run.task = task.turn.slug;
+    if (task?.path) this.commitOrQueue([task.path], `inbox: answer on ${task.turn.slug} via app`); // held until the run ends
+    if (mark?.path) this.commitOrQueue([mark.path], `inbox: ${chat!.task} answered in its chat via app`);
     // A command's note (app/open-url.mjs) is written to the chat file by another process. Watch the file while this
     // run lasts, so the page reloads when the note lands (a login link can't wait for the reply to end).
     let noteWatch: ReturnType<typeof fs.watch> | null = null;
@@ -525,6 +585,7 @@ class Engine extends EventEmitter {
     if (job === 'gate') ensureDir(cwd);
     if (job === 'beat') run.summary = `intent: ${intent}`;
     if (beatItem) run.items = [beatItem.slug];
+    const taskBefore = job === 'beat' || job === 'scan' ? updatesOf(run.items ?? []) : null; // its new updates land in the tasks' threads
     let inboxBefore: Set<string> | null = null;
     if (chat) {
       if (handoff!.sent) {
@@ -581,6 +642,7 @@ class Engine extends EventEmitter {
     });
     child.stdout!.on('data', (chunk: Buffer) => {
       if (finished) return; // finished early (see grace): the log is closed
+      heard();
       out.write(chunk);
       buf += chunk.toString('utf8');
       let i;
@@ -648,8 +710,19 @@ class Engine extends EventEmitter {
 
     const limit = s.maxMinutes != null ? setTimeout(() => this.stop('timeout', id), s.maxMinutes * 60_000) : undefined;
 
+    // A chat reply that has gone silent is stuck, and would hold its chat, a slot and background work until the long limit.
+    const quietMinutes = chat ? c.chatQuietMinutes ?? CHAT_QUIET_MINUTES : null;
+    let quiet: ReturnType<typeof setTimeout> | undefined;
+    const heard = () => {
+      if (quietMinutes == null) return;
+      clearTimeout(quiet);
+      quiet = setTimeout(() => { cur.quiet = true; this.stop('timeout', id); }, quietMinutes * 60_000);
+    };
+    heard();
+
     const finish = (codeOrErr: number | Error | null) => {
       clearTimeout(limit);
+      clearTimeout(quiet);
       noteWatch?.close(); // the reply append below is the last write this run needs to show; the page reloads on 'change'
       clearTimeout(noteTimer);
       if (codeOrErr instanceof Error) addLine(`could not start ${adapter.cmd}: ${codeOrErr.message}`);
@@ -675,17 +748,28 @@ class Engine extends EventEmitter {
       run.summary = run.commit ? commitSubject(run.commit) : done?.summary ?? '';
       if (chat) {
         const ok = run.result === 'success' && done;
+        // Voice mode: keep what was said on the reply, and the text without its tags
+        const spoken = ok && (chat.voice || done!.text.trimStart().startsWith('<say')) ? splitSaid(done!.text) : null;
+        if (spoken?.said.length) done!.text = spoken.text;
         appendMessage(chat.id, ok
-          ? { time: run.ended, role: 'assistant', text: done!.text, harness: chat.harness, model: chat.model, effort, costUsd: done!.costUsd, ...(done!.ctx ? { ctx: done!.ctx } : {}), ...(stepCount ? { steps, stepCount } : {}), ...(fold ? { foldedUpTo: fold.upTo } : {}) }
-          : { time: run.ended, role: 'error', text: run.result === 'stopped' ? 'Stopped.' : run.result === 'timeout' ? `This reply hit the ${s.maxMinutes}-minute limit and stopped. Work already saved is kept. "Continue" can hit the same limit, so for a long job ask Koji to run it as an inbox task instead.` : run.result === 'limited' ? `${adapter.label} hit its usage limit${run.limitResetAt ? `; it resets ${new Date(run.limitResetAt).toLocaleString()}` : ''}.` : `The ${adapter.label} run failed. ${done?.text ?? (lastStderr ? short(lastStderr, 200) : 'See the log on the Status page.')}`.trim(),
+          ? { time: run.ended, role: 'assistant', text: done!.text, harness: chat.harness, model: chat.model, effort, costUsd: done!.costUsd, ...(done!.ctx ? { ctx: done!.ctx } : {}), ...(stepCount ? { steps, stepCount } : {}), ...(spoken?.said.length ? { said: spoken.said } : {}), ...(fold ? { foldedUpTo: fold.upTo } : {}) }
+          : { time: run.ended, role: 'error', text: run.result === 'stopped' ? 'Stopped.' : run.result === 'timeout' ? `${cur.quiet ? `This reply went silent for ${quietMinutes} minutes, so it was stopped as stuck.` : `This reply hit the ${spanWord(s.maxMinutes!)} limit and stopped.`} Work already saved is kept. Say "continue" to pick it up.` : run.result === 'limited' ? `${adapter.label} hit its usage limit${run.limitResetAt ? `; it resets ${new Date(run.limitResetAt).toLocaleString()}` : ''}.` : `The ${adapter.label} run failed. ${done?.text ?? (lastStderr ? short(lastStderr, 200) : 'See the log on the Status page.')}`.trim(),
               ...(run.result === 'limited' ? { limited: true, limitResetAt: run.limitResetAt ?? null } : {}) });
+        // A task's thread: leave the file saying where things stand, so nothing repeats this answer and nothing loses it.
+        const landed = task ? endTurn(task.turn, run.result, ok ? done!.text : '', chat.id, listQueue().some((q) => q.chatId === chat.id && !q.fold)) : null;
+        if (landed?.path) this.commitOrQueue([landed.path], `inbox: ${task!.turn.slug} answered in its thread via app`);
+        if (landed?.left) run.left = landed.left;
+        // Koji flagged this chat during the reply (new-chat.mjs --needs), or took that back: the script writes the file, this commits it.
+        const flagged = getChat(chat.id)?.task;
+        if (flagged && isMark(getItem(flagged) ?? ({} as any))) this.commitOrQueue([`inbox/${flagged}.md`], `inbox: +1 for user (${flagged}), asked in a chat`);
         // A side-by-side run's first answer also lands in the main chat (null chat: Undo deleted it, so nothing lands).
         const sideNow = getChat(chat.id);
         if (sideNow?.alongsideOf && !sideNow.landed && getChat(sideNow.alongsideOf)) {
           if (run.result === 'stopped') markLanded(sideNow.id); // stopped from main: nothing lands, and later turns in the side chat stay there
           else this.landAlongside(sideNow, sideNow.alongsideOf, ok ? done!.text : null, run.ended);
         }
-        if (!(run.result === 'error' && !done) && run.result !== 'limited') markSeen(chat.id, harness, done?.sessionId, total); // after the reply is saved: the harness has now seen all of it
+        if (!(run.result === 'error' && !done) && run.result !== 'limited') markSeen(chat.id, harness, done?.sessionId, total, landed?.seen); // after the reply is saved: the harness has now seen all of it
+        else renewSessionId(chat.id, harness);
         clearPendingMove(chat.id);
         run.summary = `chat: ${getChat(chat.id)?.title ?? ''}`;
         if (inboxBefore && this.active.size === 1) {
@@ -693,6 +777,7 @@ class Engine extends EventEmitter {
           if (stamped.length) this.commitOrQueue(stamped, `inbox: ${stamped.length} item(s) tied to their chat`);
         }
       }
+      if (taskBefore && run.result === 'success') for (const chatId of landBackground(taskBefore, run, run.ended)) this.emit('chat', { chatId, reload: true });
       let chainBeats: string[] = [];
       if (job === 'gate') {
         if (run.result === 'success' && done) {
@@ -724,6 +809,7 @@ class Engine extends EventEmitter {
         }
       }
       if (job === 'beat') {
+        if (run.result === 'limited' && opts.scheduled && opts.slug) retryScheduled(opts.slug, opts.scheduled, run.limitResetAt);
         const n = run.result === 'success' && done ? parseNext(done.text) : { nextHours: 2, reason: 'beat did not finish; trying again later' };
         // Side-by-side beats: the last one to finish decides, and the soonest NEXT wins.
         const others = [...this.active.values()].some((a) => a.run.job === 'beat' && a.run.id !== id);
@@ -766,9 +852,8 @@ class Engine extends EventEmitter {
 
   /** Restart requested by the supervisor (app/start.mjs): exit now if idle, otherwise after the current job. */
   drain() {
-    this.draining = true;
-    if (this.timer) clearInterval(this.timer);
-    this.timer = null;
+    this.draining = true; // the minute tick keeps going: reminders still fire, and it starts held messages once the hold is over
+    this.drainSince = Date.now();
     if (!this.active.size) process.exit(0);
     this.emit('change');
   }

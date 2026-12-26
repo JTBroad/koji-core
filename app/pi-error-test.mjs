@@ -2,7 +2,7 @@
 // Run: node app/pi-error-test.mjs
 // Puts a fake `pi` on PATH that behaves like a logged-out pi, runs one chat turn through the real engine
 // against a throwaway KOJI_HOME, and reads the error the chat would show.
-import { test } from 'node:test';
+import { test, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -59,4 +59,6 @@ test('a failed pi run shows why in the chat, and not the harmless warning', asyn
 });
 
 // The engine keeps timers alive; leave once the report has printed.
-test.after(() => setTimeout(() => process.exit(process.exitCode ?? 0), 1500));
+let failed = 0; // the forced exit below comes before the runner sets its own code
+afterEach((t) => { if (!t.passed) { failed = 1; console.error(t.error?.cause ?? t.error); } });
+test.after(() => setTimeout(() => process.exit(failed), 1500));

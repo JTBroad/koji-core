@@ -50,7 +50,23 @@ if (only) for (const f of only) if (!tracked.includes(f)) fail(`--files: ${f} is
 // ---- Same base logic as app/sync-engine.mjs: what this copy last got from upstream, in this copy's name ----
 const baseRev = git(['log', '-1', '--format=%H', '--', '.engine-version']).trim();
 const stored = (f) => (fs.existsSync(abs(`.engine-base/${f}`)) ? norm(fs.readFileSync(abs(`.engine-base/${f}`))) : null);
-const atBaseRev = (f) => { try { return renameFor(f, norm(git(['show', `${baseRev}:${f}`], { encoding: 'buffer' })), name); } catch { return null; } };
+/** Every tracked engine file as it was at baseRev, read with one git call (one call per file took 8 s). */
+let baseTexts = null;
+function readBaseTexts() {
+  const buf = git(['cat-file', '--batch'], { encoding: 'buffer', input: Buffer.from(tracked.map((f) => `${baseRev}:${f}\n`).join('')), stdio: ['pipe', 'pipe', 'pipe'], maxBuffer: 512 * 1024 * 1024 });
+  const texts = new Map();
+  let at = 0;
+  for (const f of tracked) { // answers come in the order asked: "<id> blob <size>\n<bytes>\n", or "<name> missing\n"
+    const eol = buf.indexOf(10, at);
+    const m = buf.toString('utf8', at, eol).match(/^[0-9a-f]+ (\w+) (\d+)$/);
+    at = eol + 1;
+    if (!m) continue;
+    if (m[1] === 'blob') texts.set(f, norm(buf.subarray(at, at + Number(m[2]))));
+    at += Number(m[2]) + 1;
+  }
+  return texts;
+}
+const atBaseRev = (f) => { baseTexts ??= readBaseTexts(); const t = baseTexts.get(f); return t == null ? null : renameFor(f, t, name); };
 /** {text} = base text, {text: null} = new file here, {unknown} = was upstream's but no base text kept. */
 function baseOf(f, ours) {
   if (!ver.files) { const t = atBaseRev(f); return t == null ? { text: null } : { text: t }; }

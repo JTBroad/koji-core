@@ -86,6 +86,39 @@ const name = agentName();
       </details>
     </div>
 
+    <div id="voice-set" class="hidden">
+    <h2 class="sect-h">Voice</h2>
+    <div class="surface">
+      <label class="set-row"><span class="min-w-0 flex-1">Voice<span class="set-help block">Voice mode and Read aloud, on every device.</span></span><select id="set-voice" class="input"></select></label>
+      <label class="set-row"><span class="min-w-0 flex-1">Talking speed<span class="set-help block">Pick one to hear it. 1× is the voice as recorded.</span></span><select id="set-speed" class="input"></select></label>
+    </div>
+    </div>
+
+    <h2 class="sect-h">Grok Bot</h2>
+    <div class="surface">
+      <div class="set-row">
+        <div class="min-w-0 flex-1">Let Grok Bot reach {name}<div id="door-note" class="set-help"></div></div>
+        <input id="door-on" type="checkbox" class="switch" aria-label={`Let Grok Bot reach ${name}`}>
+      </div>
+      <div class="set-row">
+        <div class="min-w-0 flex-1">Reply when a result comes in<div class="set-help">A short answer in the chat, written with tools off. Claude Code chats only.</div></div>
+        <input id="door-reply" type="checkbox" class="switch" aria-label="Reply when a Grok Bot result comes in">
+      </div>
+      <details class="rowfold">
+        <summary class="set-row"><span class="min-w-0 flex-1">Connect it<span id="door-hook" class="set-help block"></span></span><span class="chev" set:html={CHEV} /></summary>
+        <div class="space-y-3 px-4 pb-4 text-sm">
+          <div class="flex flex-wrap gap-2"><button id="door-addr" class="btn" type="button">Copy address</button><button id="door-key" class="btn" type="button">Copy key header</button><button id="door-newkey" class="btn" type="button">Make a new key</button></div>
+          <form id="door-form" class="space-y-2">
+            <input class="input" name="url" type="url" placeholder="Grok Bot's webhook address" autocomplete="off" />
+            <input class="input" name="key" type="password" placeholder="Its key" autocomplete="off" />
+            <button class="btn btn-primary" type="submit">Save webhook</button>
+            <p class="text-xs text-stone-500">Save both empty to remove it. For the steps, ask {name} to set up Grok Bot.</p>
+          </form>
+        </div>
+      </details>
+      <div id="door-jobs" class="hidden px-4 py-3 text-sm"></div>
+    </div>
+
     <h2 class="sect-h">System</h2>
     <div class="surface">
       <div class="set-row">
@@ -278,7 +311,7 @@ const name = agentName();
       const pending = c.pending as { slug: string; title: string; reason: string }[];
       $('cycle-scan').innerHTML = jobRow({ key: 'job-scan', icon: SCAN, title: 'Inbox scan', next: dueWord(c.dueAt), run: 'scan', runTitle: `Have ${AGENT} look at the inbox now`, problem: c.harnessProblem, harness: c.harness,
         meta: pending.length ? `${pending.length} waiting for ${AGENT}` : `Checked ${when(c.lastCheck)} · ${c.lastRun ? `last ran ${when(c.lastRun)}` : 'not run yet'}`,
-        body: `${pending.length ? `<p class="mb-1 text-stone-700 dark:text-stone-300">${pending.map((p) => `<a class="underline" href="/inbox">${esc(p.title)}</a> <span class="text-stone-500">(${esc(p.reason)})</span>`).join(', ')}</p>` : ''}Checks the inbox files every ${c.everyMinutes} min for free, and starts ${runner(c.model, c.effort ?? MODEL_EFFORT[c.model])} on ${esc(hLabel(c.harness))} only when something changed · ${limits(c)}.` });
+        body: `${pending.length ? `<p class="mb-1 text-stone-700 dark:text-stone-300">${pending.map((p) => `<a class="underline" href="/chat?task=${esc(p.slug)}">${esc(p.title)}</a> <span class="text-stone-500">(${esc(p.reason)})</span>`).join(', ')}</p>` : ''}Checks the inbox files every ${c.everyMinutes} min for free, and starts ${runner(c.model, c.effort ?? MODEL_EFFORT[c.model])} on ${esc(hLabel(c.harness))} only when something changed · ${limits(c)}.` });
     }
 
     function renderHeartbeat() {
@@ -305,11 +338,20 @@ const name = agentName();
     }
 
     // Subscription usage for the switched-on harnesses (state/usage.json): one bar per window, e.g. session, week, month.
+    let usageTimer: ReturnType<typeof setTimeout> | undefined;
     function renderUsage() {
-      const on = (state.harnesses as Harness[]).filter((h) => h.enabled && h.caps?.limits);
+      // Some are being read right now: look again shortly, and redraw only this part
+      clearTimeout(usageTimer);
+      if (state.usageReading?.length) usageTimer = setTimeout(async () => {
+        const r = await fetch('/api/status').catch(() => null), j = r?.ok ? await r.json().catch(() => null) : null;
+        if (j) { state.usage = j.usage; state.usageReading = j.usageReading; }
+        renderUsage();
+      }, 2000);
+      const on = (state.harnesses as Harness[]).filter((h) => h.enabled);
       $('usage').innerHTML = on.map((h) => {
         const u = state.usage?.[h.id];
-        if (!u) return `<div class="row-static"><span class="row-icon">${GAUGE}</span><span class="min-w-0 flex-1">${esc(h.label)}<span class="row-meta">No reading yet. ${usageHint(h.id)}</span></span></div>`;
+        if (!h.caps?.limits) return `<div class="row-static"><span class="row-icon">${GAUGE}</span><span class="min-w-0 flex-1">${esc(h.label)}<span class="row-meta">Pays per use, so there’s no plan limit to show.</span></span></div>`;
+        if (!u) return `<div class="row-static"><span class="row-icon">${GAUGE}</span><span class="min-w-0 flex-1">${esc(h.label)}<span class="row-meta">${state.usageReading?.includes(h.id) ? 'Reading it now…' : `No reading yet. ${usageHint(h.id)}`}</span></span></div>`;
         return u.windows.map((w: any) => `<div class="row-static" title="${esc(u.note ? u.note + ' · ' : '')}as of ${when(u.at)} · ${esc(u.source)}">
           <span class="row-icon">${GAUGE}</span>
           <span class="min-w-0 flex-1"><span class="flex items-baseline justify-between gap-2"><span class="min-w-0 truncate">${esc(h.label)} <span class="text-stone-500">${esc(w.label.toLowerCase())}</span></span><span class="shrink-0 tabular-nums"><b class="font-medium">${w.usedPct}%</b> <span class="text-xs text-stone-500">${w.resetsAt ? 'resets ' + when(w.resetsAt) : ''}</span></span></span>
@@ -361,18 +403,19 @@ const name = agentName();
       const { forUser, forKoji } = state.inbox;
       // The newest update without its date and author, else the first line of the details.
       const said = (i: any) => String((i.updates ?? []).at(-1)?.replace(/^\S+( \(\w+\))?:\s*/, '') ?? i.body ?? '').split('\n').find(Boolean)?.replace(/[*`]/g, '') ?? '';
-      const rows = (forUser as any[]).slice(0, allWaiting ? undefined : WAITING_SHOWN).map((i) => `<a href="/inbox?i=${esc(i.slug)}" class="row">
+      const rows = (forUser as any[]).slice(0, allWaiting ? undefined : WAITING_SHOWN).map((i) => `<a href="/chat?task=${esc(i.slug)}" class="row">
           <span class="row-icon text-amber-500 [&>svg]:size-3.5">${WAITING}</span>
           <span class="min-w-0 flex-1"><span class="flex items-baseline gap-2"><span class="flex min-w-0 flex-1 items-center gap-1.5">${tagChip(i.title)}<span class="truncate">${esc(i.title.replace(/^\[\w+\]\s*/, ''))}</span></span><span class="shrink-0 text-xs tabular-nums text-stone-500">${ago(i.created)}</span></span>
             ${said(i) ? `<span class="row-meta truncate">${esc(said(i))}</span>` : ''}</span>
         </a>`).join('');
       const more = forUser.length > WAITING_SHOWN ? `<button type="button" class="row-foot" data-more-waiting>${allWaiting ? 'Show fewer' : `Show ${forUser.length - WAITING_SHOWN} more`}</button>` : '';
-      $('waiting').innerHTML = `<div class="group-h pt-5!"><span>Waiting on you</span><span class="font-normal opacity-60">${forUser.length}</span><span class="ml-auto flex items-center gap-3 font-normal"><span>${forKoji.length} for ${esc(AGENT)}</span><a href="/inbox" class="quiet-btn font-normal">Open inbox</a></span></div>
+      $('waiting').innerHTML = `<div class="group-h pt-5!"><span>Waiting on you</span><span class="font-normal opacity-60">${forUser.length}</span><span class="ml-auto flex items-center gap-3 font-normal"><span>${forKoji.length} for ${esc(AGENT)}</span><a href="/chat" class="quiet-btn font-normal">Open threads</a></span></div>
         ${rows || '<p class="px-4 py-1 text-sm text-stone-500 md:px-3">Nothing waiting on you.</p>'}${more}`;
     }
 
     function usageHint(id: string) {
-      return id === 'claude' ? 'Every Claude run brings one; Test in Setup gets one now.' : id === 'copilot' ? 'Needs <code>gh</code> logged in to the same GitHub account.' : '';
+      return id === 'claude' ? 'Every Claude run brings one; Test in Setup gets one now.' : id === 'copilot' ? 'Needs <code>gh</code> logged in to the same GitHub account.'
+        : id === 'agy' ? 'Needs <code>agy login</code> done on the computer.' : id === 'grok' ? 'Needs <code>grok login</code> done on the computer.' : '';
     }
 
     function renderHarnesses() {
@@ -518,6 +561,44 @@ const name = agentName();
       const seen = (el.closest('[data-see-commit]') as HTMLElement | null)?.dataset.seeCommit;
       if (seen) { ($('changes') as HTMLDetailsElement).open = true; (document.getElementById(`commit-${seen}`) ?? $('changes')).scrollIntoView({ block: 'center' }); }
     });
+    // The Grok Bot door (lib/door.ts)
+    let door: any = {};
+    function renderDoor() {
+      ($('door-on') as HTMLInputElement).checked = !!door.enabled;
+      ($('door-reply') as HTMLInputElement).checked = !!door.reply;
+      $('door-note').textContent = door.problem ? `Not open: ${door.problem}` : door.open ? `On, over Tailscale only. It can leave notes and report results, nothing else. ${door.notes} note${door.notes === 1 ? '' : 's'} so far.` : 'Off.';
+      $('door-note').classList.toggle('text-red-600', !!door.problem);
+      $('door-hook').textContent = door.webhook ? 'Webhook saved, so jobs can go out.' : 'No webhook yet, so no jobs can go out.';
+      ($('door-addr') as HTMLButtonElement).disabled = !door.address;
+      $('door-jobs').classList.toggle('hidden', !door.jobs?.length);
+      $('door-jobs').innerHTML = (door.jobs ?? []).map((j: any) => `<div class="flex justify-between gap-3 py-1"><span class="min-w-0 flex-1 truncate">${esc(j.title)}</span><span class="shrink-0 text-stone-500">${esc(j.outcome ?? 'waiting')}</span></div>`).join('');
+    }
+    async function doorPost(body: object): Promise<any> {
+      const r = await fetch('/api/door', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) });
+      const j = await r.json().catch(() => ({ error: 'No answer from the app.' }));
+      if (j.error) alert(j.error); else if ('enabled' in j) { door = j; renderDoor(); }
+      return j;
+    }
+    const flash = (id: string, text: string) => { const b = $(id), was = b.dataset.label ??= b.textContent!; b.textContent = text; setTimeout(() => (b.textContent = was), 1500); };
+    const loadDoor = () => fetch('/api/door').then((r) => r.json()).then((j) => { door = j; renderDoor(); }).catch(() => {});
+    loadDoor();
+    $('door-on').addEventListener('change', async (e) => {
+      const t = e.target as HTMLInputElement;
+      t.disabled = true;
+      await doorPost({ action: t.checked ? 'on' : 'off' });
+      t.disabled = false;
+      renderDoor();
+    });
+    $('door-reply').addEventListener('change', async (e) => { await doorPost({ action: (e.target as HTMLInputElement).checked ? 'reply-on' : 'reply-off' }); renderDoor(); });
+    $('door-addr').onclick = async () => { await navigator.clipboard.writeText(door.address); flash('door-addr', 'Copied'); };
+    $('door-key').onclick = async () => { const j = await doorPost({ action: 'key' }); if (j.key) { await navigator.clipboard.writeText(`Bearer ${j.key}`); flash('door-key', 'Copied'); } };
+    $('door-newkey').onclick = async () => { if (!confirm('Make a new key? Grok Bot is locked out until you give it the new one.')) return; const j = await doorPost({ action: 'new-key' }); if (j.key) flash('door-newkey', 'Done, copy it again'); };
+    ($('door-form') as HTMLFormElement).onsubmit = async (e) => {
+      e.preventDefault();
+      const f = e.target as HTMLFormElement, d = new FormData(f);
+      const j = await doorPost({ action: 'webhook', url: d.get('url'), key: d.get('key') });
+      if (!j.error) f.reset();
+    };
     $('harnesses').addEventListener('change', (e) => {
       const t = e.target as HTMLInputElement;
       const id = t.dataset.harnessToggle;
@@ -707,6 +788,9 @@ const name = agentName();
   </script>
   <script>
     import { $, toast, postJson, AGENT } from '../scripts/ui';
+    import { voicePickers, voiceReady } from '../scripts/say';
+    // Voice: only shown when one is installed (node app/voice-out.mjs)
+    void voiceReady.then((ok) => { if (ok) { voicePickers($('set-voice') as HTMLSelectElement, $('set-speed') as HTMLSelectElement); $('voice-set').classList.remove('hidden'); } });
     // Phone notifications: needs HTTPS (the Tailscale address) and a tap to grant permission.
     const b64 = (s: string) => Uint8Array.from(atob(s.replace(/-/g, '+').replace(/_/g, '/')), (c) => c.charCodeAt(0));
     const note = $('push-note'), toggle = $('push-toggle') as HTMLButtonElement, test = $('push-test');

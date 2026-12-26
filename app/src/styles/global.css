@@ -121,11 +121,13 @@
 .meta-line .pick { @apply border-0 px-1 py-0.5 text-xs font-normal text-stone-500 hover:bg-stone-200 hover:text-stone-900 dark:text-stone-400 dark:hover:bg-stone-800 dark:hover:text-stone-100; }
 /* A long update, folded: the first lines, fading out */
 .fold-clip { @apply max-h-48 overflow-hidden; mask-image: linear-gradient(to bottom, black 70%, transparent); }
-/* Replies stay near 70 characters wide on desktop, so lines don't run across the whole column */
-#thread .md { @apply md:max-w-[70ch]; }
+/* An open chat fills the width; a new chat's start screen is a short form, so it stays a centered column */
+#main:has(#hello:not(.hidden)) { max-width: 48rem; }
 /* New-chat starters: quiet rows under the composer */
 .starter { @apply flex w-full items-center gap-2.5 rounded-xl px-3 py-2.5 text-left text-sm text-stone-700 hover:bg-stone-100 dark:text-stone-300 dark:hover:bg-stone-900; }
 .menu-item { @apply block w-full px-3 py-2 text-left text-stone-700 hover:bg-stone-100 pointer-coarse:py-2.5 dark:text-stone-300 dark:hover:bg-stone-800; }
+/* These set their own display outside Tailwind's layers, which beats a plain .hidden */
+.menu-item.hidden, .task-act.hidden { display: none; }
 /* 13px on phones: a step under the 16px placeholder, so the model reads as a setting, not as text */
 .pick-pill { @apply px-2 py-1 text-[13px] text-stone-500 hover:text-stone-900 sm:text-xs dark:text-stone-400 dark:hover:text-stone-100; }
 .pick { @apply rounded-full border border-stone-200 bg-transparent px-2.5 py-1 text-base text-stone-600 sm:text-xs dark:border-stone-700 dark:text-stone-300; }
@@ -147,6 +149,15 @@
 #thread > :is([data-srow], #live) + :is([data-srow], [data-qrow]) { margin-top: -0.75rem; }
 .rise { animation: rise 220ms ease-out; }
 @keyframes rise { from { opacity: 0; transform: translateY(6px); } }
+
+/* The new chat list (scripts/one-list.ts): a wider list column, and a task's Done and Later in the thread's bar */
+/* New thread → Remind me / Run later: the picker needs the room, so the greeting moves up and the starters go */
+#main:has(#new-when:not(.hidden)) #hello { padding-top: 0.5rem; }
+#main:has(#new-when:not(.hidden)) #starters { display: none; }
+@media (min-width: 768px) { #cols.one-cols { grid-template-columns: 18.5rem 1fr; } }
+/* One at a time (scripts/stack.ts): its answers sit at the bottom, so the Undo toast moves up out of their way */
+html.in-stack #toast { top: calc(var(--nav) + 0.4rem); bottom: auto; }
+.task-act { @apply flex h-9 min-w-9 items-center justify-center gap-1.5 rounded-lg px-2 text-sm text-stone-500 hover:bg-stone-100 hover:text-stone-900 pointer-coarse:h-11 pointer-coarse:min-w-11 dark:text-stone-400 dark:hover:bg-stone-900 dark:hover:text-stone-100; }
 
 /* Inbox: Linear-style views, status tabs, grouped rows, and the item's properties panel */
 .tab { @apply rounded-md px-3 py-1 text-stone-500 pointer-coarse:min-h-10; }
@@ -210,3 +221,23 @@ kbd { @apply rounded border border-stone-300 px-1 font-mono text-[10px] dark:bor
   .switch::before { content: ''; @apply absolute left-0.5 top-0.5 size-4 rounded-full bg-white transition-transform; }
   .switch:checked::before { @apply translate-x-4; }
 }
+
+/* Voice mode: the bar that takes the message box's place, and the spoken part of a reply */
+.voice-bar { @apply flex items-center gap-2 rounded-full border border-stone-200 bg-white p-2 shadow-lg shadow-stone-900/5 dark:border-stone-800 dark:bg-stone-900 dark:shadow-none; }
+.voice-bar.hidden, .voice-modes.hidden { display: none; }
+.voice-modes { @apply mx-auto mb-2 flex w-fit rounded-full border border-stone-200 bg-white p-0.5 text-xs font-medium dark:border-stone-800 dark:bg-stone-900; }
+.voice-modes button { @apply min-h-7 cursor-pointer rounded-full px-3 text-stone-500 pointer-coarse:min-h-9 dark:text-stone-400; }
+.voice-modes button[aria-pressed='true'] { @apply bg-stone-200 text-stone-900 dark:bg-stone-700 dark:text-stone-100; }
+.voice-side { @apply grid size-11 shrink-0 place-items-center rounded-full text-stone-500 hover:bg-stone-100 hover:text-stone-900 dark:text-stone-400 dark:hover:bg-stone-800 dark:hover:text-stone-100; }
+.voice-talk { @apply grid size-14 shrink-0 place-items-center rounded-full bg-amber-500 text-stone-950 transition-colors hover:bg-amber-400 disabled:opacity-40 [&_svg]:size-6; }
+.voice-bar[data-s='listening'] .voice-talk { @apply bg-red-500 text-white hover:bg-red-400; }
+.voice-bar:is([data-s='speaking'], [data-s='thinking'], [data-s='muted']) .voice-talk { @apply bg-stone-200 text-stone-900 hover:bg-stone-300 dark:bg-stone-800 dark:text-stone-100 dark:hover:bg-stone-700; }
+.voice-bar canvas { @apply text-amber-500; }
+.voice-bar[data-s='listening'] canvas { @apply text-red-500; }
+#voice-on[aria-pressed='true'] { @apply text-amber-600 dark:text-amber-400; }
+.voice-pick { @apply min-h-6 shrink-0 cursor-pointer appearance-none rounded-full bg-stone-100 px-2 text-center text-xs font-medium text-stone-700 outline-offset-2 dark:bg-stone-800 dark:text-stone-300; field-sizing: content; }
+.said { @apply mb-2 border-l-[3px] border-amber-500 pl-3; }
+.said b { @apply block text-xs font-semibold text-sky-700 dark:text-sky-400; }
+.said-helper { @apply border-dashed border-sky-600 dark:border-sky-500; }
+.said [data-line] { @apply rounded-sm transition-colors; }
+.said [data-line].now { @apply bg-amber-500/20; }

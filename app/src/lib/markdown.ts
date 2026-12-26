@@ -1,4 +1,5 @@
 import { Marked } from 'marked';
+import { detailsOf, sentences, type Line } from './say';
 
 const esc = (s: string) => s.replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]!);
 
@@ -46,6 +47,12 @@ const PAGE_PATH = /(<code>)?(?<![\w/.-])pages\/([a-z0-9-]+)\.html(<\/code>)?/g;
 export function linkifyPages(html: string): string {
   return html.replace(PAGE_PATH, (_m, open, slug, close) =>
     `<a class="wikilink" href="/pages/${slug}" target="_blank" rel="noopener">${open ?? ''}pages/${slug}.html${close ?? ''}</a>`);
+}
+
+/** A voice mode reply: the spoken part on top (one <span data-line> a sentence, lit while it's said), the details under it. */
+export function renderSpoken(text: string, said: Line[]): string {
+  const top = said.map((l) => `<div class="said${l.voice ? ' said-helper' : ''}">${l.voice ? `<b>${esc(l.voice)}</b>` : ''}<p>${sentences(l.text).map((s) => `<span data-line>${esc(s)}</span>`).join(' ')}</p></div>`).join('');
+  return top + renderMarkdown(detailsOf(text, said));
 }
 
 export function renderMarkdown(src: string): string {

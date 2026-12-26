@@ -1,4 +1,6 @@
 import { execFileSync } from 'node:child_process';
+import fs from 'node:fs';
+import path from 'node:path';
 import { KOJI_HOME } from './paths';
 
 function git(args: string[]): string {
@@ -50,11 +52,15 @@ export function commitSubject(hash: string): string {
   return git(['log', '-1', '--format=%s', hash]);
 }
 
-/** Commit just these repo-relative paths. Best effort: returns false if git is busy or fails. */
+/** Commit just these repo-relative paths. True when nothing is left to commit (a model may have committed them already). Best effort: false if git is busy or fails. */
 export function commitPaths(paths: string[], message: string): boolean {
   if (!paths.length) return false;
+  // Made and deleted before any commit: git doesn't know it, and one such path would make it refuse all the others
+  paths = paths.filter((p) => fs.existsSync(path.join(KOJI_HOME, p)) || git(['ls-files', '--', p]));
+  if (!paths.length) return true;
   try {
     execFileSync('git', ['add', '--', ...paths], { cwd: KOJI_HOME, windowsHide: true, stdio: 'ignore' });
+    try { execFileSync('git', ['diff', '--cached', '--quiet', '--', ...paths], { cwd: KOJI_HOME, windowsHide: true, stdio: 'ignore' }); return true; } catch { /* there is something to commit */ }
     execFileSync('git', ['commit', '-m', message, '--', ...paths], { cwd: KOJI_HOME, windowsHide: true, stdio: 'ignore' });
     return true;
   } catch {

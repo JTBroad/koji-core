@@ -58,7 +58,7 @@ import Layout from '../layouts/Layout.astro';
 
 
   <script>
-    import { $, esc, ago, toast, postJson, onChange, AGENT } from '../scripts/ui';
+    import { $, esc, ago, toast, postJson, showError, onChange, AGENT } from '../scripts/ui';
     import { mountPicker, runnerText, type Harness, type Runner } from '../scripts/picker';
     import { ATTACH_ICON, line, mountAttach, mountMic } from '../scripts/composer';
     import { REPEAT_WORD, CLOCK, whenText, whenPop, applyWhen, presets, SNOOZE } from '../scripts/when';
@@ -70,6 +70,7 @@ import Layout from '../layouts/Layout.astro';
       slug: string; title: string; for: 'user' | 'koji'; status: Status; created: string; project: string; repeat: string;
       repeatProblem: string | null; blockedBy: string[]; bodyHtml: string; updatesView: Update[]; runner: Runner | null;
       extra?: Record<string, string>;
+      thread: { id: string; replying: boolean; waiting: string | null } | null; // its chat: replies and choices go there
     };
     type Project = { name: string; status: string; path: string; goalHtml: string; open: number; done: number; next: string | null };
 
@@ -106,7 +107,8 @@ import Layout from '../layouts/Layout.astro';
       seen = s; localStorage.setItem(SEEN_KEY, JSON.stringify(s));
     }
 
-    const working = (i: Item) => !!busy?.items.includes(i.slug);
+    const working = (i: Item) => !!i.thread?.replying || !!busy?.items.includes(i.slug);
+    const threadLink = (i: Item, text: string) => (i.thread ? `<a href="/chat?id=${i.thread.id}" class="quiet-act">${text}</a>` : '');
     const inView = () => items.filter((i) => (view === '' ? true : view === '-' ? !i.project : i.project === view));
     const proj = (i: Item) => projects.find((p) => p.name === i.project);
 
@@ -141,6 +143,7 @@ import Layout from '../layouts/Layout.astro';
       if (p?.next === i.slug && i.status === 'open') out.push('<span>next</span>');
       const at = i.extra?.remind;
       if (at && i.status === 'open') out.push(`<span class="inline-flex items-center gap-1 align-[-2px]" title="${i.for === 'koji' ? 'Runs' : 'Reminds you'} at ${esc(at.replace('T', ' '))}">${small(CLOCK)}${esc(whenText(at))}</span>`);
+      if (i.status === 'later' && i.extra?.until) out.push(`<span title="Comes back ${esc(i.extra.until.replace('T', ' '))}">back ${esc(whenText(i.extra.until))}</span>`);
       if (i.extra?.timer) out.push(`<span title="Filed by the script timer ${esc(i.extra.timer)} (state/timers.json)">from timer: ${esc(i.extra.timer)}</span>`);
       if (i.repeat) out.push(i.repeatProblem ? `<span class="text-red-600 dark:text-red-400" title="${esc(i.repeatProblem)}">bad repeat</span>` : `<span>${esc(REPEAT_WORD[i.repeat] ?? i.repeat)}</span>`);
       if (i.status === 'open' && i.blockedBy.length) out.push(`<span>waits on ${i.blockedBy.length}</span>`);
@@ -168,7 +171,7 @@ import Layout from '../layouts/Layout.astro';
         ${zOpen ? `<div class="pop right-2 top-[calc(100%-0.25rem)]" role="menu"><div class="px-3 pb-1 pt-1.5 text-xs text-stone-500">${agent ? `${AGENT} starts on it` : 'Remind me'}</div>
           ${presets().map(([l, v]) => `<button type="button" class="pop-item" role="menuitem" data-snooze-at="${v}" data-slug="${i.slug}">${l}</button>`).join('')}
           <button type="button" class="pop-item border-t border-stone-200 dark:border-stone-800" role="menuitem" data-snooze-at="pick" data-slug="${i.slug}">Pick a time…</button>
-          <button type="button" class="pop-item" role="menuitem" data-snooze-at="later" data-slug="${i.slug}">Later, no time</button></div>` : ''}`;
+          <button type="button" class="pop-item" role="menuitem" data-snooze-at="later" data-slug="${i.slug}">Later, 30 days</button></div>` : ''}`;
       return `<a href="?i=${i.slug}${location.hash}" class="row group relative ${n === cursor ? 'sel' : ''} ${waits ? 'opacity-55' : ''} ${zOpen ? 'z-30' : ''}" data-open="${i.slug}" data-n="${n}">
         <button type="button" class="check self-start" data-check="${i.slug}" title="${i.status === 'done' ? 'Reopen' : 'Mark done'}" aria-label="${i.status === 'done' ? 'Reopen' : 'Mark done'}: ${esc(text)}">${icon(i)}</button>
         <span class="min-w-0 flex-1">
@@ -277,7 +280,8 @@ import Layout from '../layouts/Layout.astro';
     }
 
     // While the agent works on this item: like chat's row. Stop ends just this run; Output is the live log on Home.
-    function workingHtml() {
+    function workingHtml(i: Item) {
+      if (i.thread?.replying) return `<div class="trow mt-5 px-1"><span class="size-2 shrink-0 animate-pulse rounded-full bg-amber-500" aria-hidden="true"></span><span class="font-medium">${esc(AGENT)} is replying</span><span>·</span>${threadLink(i, 'Open thread')}</div>`;
       if (!busy) return '';
       return `<div class="trow mt-5 px-1">
         <span class="size-2 shrink-0 animate-pulse rounded-full bg-amber-500" aria-hidden="true"></span><span class="font-medium">Working</span>
@@ -300,6 +304,8 @@ import Layout from '../layouts/Layout.astro';
         `<button class="quiet-act inline-flex items-center gap-1 py-0.5" data-act="hand" title="Hand it over: switch who it waits on">${small(PERSON)}<span>${i.for === 'user' ? 'Waiting on you' : `For ${esc(AGENT)}`}</span></button>`,
         p ? `<a href="#${encodeURIComponent(p.name)}" data-view="${esc(p.name)}" class="quiet-act inline-flex items-center gap-1 py-0.5" title="Project: ${esc(p.status)}">${small(FOLDER)}<span>${esc(p.name)}</span></a>` : '',
         waits ? `<span class="truncate">waits on ${waits}</span>` : '',
+        i.status === 'later' && i.extra?.until ? `<span title="${esc(i.extra.until.replace('T', ' '))}">back ${esc(whenText(i.extra.until))}</span>` : '',
+        i.thread ? threadLink(i, 'Open thread').replace('class="quiet-act"', 'class="quiet-act py-0.5" title="The chat for this task"') : '',
         whenMenu(i.slug, at, i.repeat, i.for === 'koji', i.for === 'koji' ? 'Schedule a run' : 'Remind me'),
         `<span title="${esc(i.created)}">${ago(i.created)}</span>`,
       ].filter(Boolean).join(dot);
@@ -309,14 +315,14 @@ import Layout from '../layouts/Layout.astro';
       // A question with `choices: A | B | C` gets one button each; `pick:` marks Koji's recommendation (inbox skill).
       const choices = (i.extra?.choices ?? '').split('|').map((c) => c.trim()).filter(Boolean).slice(0, 3);
       const pick = (i.extra?.pick ?? '').trim();
-      const choicesHtml = i.status === 'open' && i.for === 'user' && choices.length && !working(i)
+      const choicesHtml = i.status === 'open' && i.for === 'user' && choices.length && !working(i) && !i.thread?.waiting
         ? `<div class="mt-4 flex flex-wrap gap-2">${choices.map((c) => `<button type="button" data-act="choose" data-choice="${esc(c)}" class="min-h-[44px] rounded-lg px-3.5 py-2 text-left text-sm font-medium ${c === pick ? 'bg-stone-900 text-white hover:bg-stone-700 dark:bg-stone-100 dark:text-stone-900 dark:hover:bg-stone-300' : 'border border-stone-300 hover:bg-stone-200 dark:border-stone-700 dark:hover:bg-stone-800'}">${esc(c)}${c === pick ? `<span class="ml-2 whitespace-nowrap text-[11px] font-normal opacity-70">${esc(AGENT)}'s pick</span>` : ''}</button>`).join('')}</div>`
         : '';
       $('detail-view').innerHTML = `
         <header class="subhead max-md:-mt-5 md:mx-0 md:px-0">
           <a href="/inbox${location.hash}" class="back" data-act="back" aria-label="Back to the list">‹</a>
           <div class="min-w-0 flex-1 truncate text-sm text-stone-500">${p ? `<a href="#${encodeURIComponent(p.name)}" data-view="${esc(p.name)}" class="hover:underline">${esc(p.name)}</a>` : '<a href="/inbox" data-act="back" class="hover:underline">Inbox</a>'}</div>
-          ${menu('<span class="px-1 text-base leading-none">⋯</span>', `<button class="pop-item" data-act="copy-path">Copy file path</button><div class="px-3 pb-1 text-[11px] text-stone-500"><code>inbox/${esc(i.slug)}.md</code></div><button class="pop-item text-red-600 dark:text-red-400" data-act="delete">Delete item</button>`, 'More', { right: true })}
+          ${menu('<span class="px-1 text-base leading-none">⋯</span>', `${i.repeat && i.status !== 'done' ? '<button class="pop-item" data-act="stop-repeat">Stop repeating</button>' : ''}<button class="pop-item" data-act="copy-path">Copy file path</button><div class="px-3 pb-1 text-[11px] text-stone-500"><code>inbox/${esc(i.slug)}.md</code></div><button class="pop-item text-red-600 dark:text-red-400" data-act="delete">Delete item</button>`, 'More', { right: true })}
         </header>
         <article class="mx-auto flex min-h-[calc(100dvh-var(--nav)-1.25rem-var(--main-pb)-3.25rem)] max-w-3xl flex-col">
           <h1 class="text-xl font-semibold leading-snug">${tagChip(tag)} ${esc(text)}</h1>
@@ -324,12 +330,13 @@ import Layout from '../layouts/Layout.astro';
           ${i.bodyHtml ? `<div class="md mt-4 text-[15px]">${withCodeCopy(i.bodyHtml)}</div>` : ''}
           ${choicesHtml}
           ${i.updatesView.length ? updatesHtml(i) : ''}
-          ${working(i) ? workingHtml() : ''}
+          ${working(i) ? workingHtml(i) : ''}
+          ${i.thread?.waiting ? `<div class="trow mt-3 px-1"><span class="shrink-0 font-medium">Up next</span><span class="min-w-0 truncate">· ${esc(i.thread.waiting)}</span><span>·</span>${threadLink(i, 'Open thread')}</div>` : ''}
           <div class="flex-1 pb-4"></div>
           <!-- Pinned to the bottom like chat's composer, so a reply is always one tap away -->
           <div class="sticky bottom-0 bg-stone-50 pb-[max(0.75rem,env(safe-area-inset-bottom))] dark:bg-stone-950">
           <div id="item-composer" class="composer relative">
-            <textarea rows="1" id="reply" placeholder="Add an update or reply…"></textarea>
+            <textarea rows="1" id="reply" placeholder="Reply…"></textarea>
             <div class="flex items-center gap-1">
               <input id="file" type="file" multiple class="hidden" />
               <button id="attach" type="button" class="icon-btn" aria-label="Attach files" title="Attach files">${ATTACH_ICON}</button>
@@ -337,7 +344,7 @@ import Layout from '../layouts/Layout.astro';
               <button id="mic-cancel" type="button" class="hidden px-2 text-xs text-stone-500 underline" title="Discard the recording">Cancel</button>
               <span class="flex-1"></span>
               <span id="runner"></span>${runNow}
-              <button type="button" class="send" data-act="update" aria-label="Add update" title="Add update">↑</button>
+              <button type="button" class="send" data-act="update" aria-label="Send" title="Send: ${esc(AGENT)} answers in this task's thread">↑</button>
             </div>
           </div>
           </div>
@@ -419,8 +426,35 @@ import Layout from '../layouts/Layout.astro';
     });
 
     async function change(slug: string, c: object, msg: string) {
-      if (await postJson('/api/inbox', { action: 'change', slug, ...c })) toast(msg);
+      const ok = await postJson('/api/inbox', { action: 'change', slug, ...c });
       await load(); render();
+      if (ok) toast((c as { status?: string }).status === 'done' ? doneText(slug) : msg);
+    }
+    /** A reply or a choice: a message in the task's thread. */
+    async function send(slug: string, m: { text: string; choice?: string }) {
+      const j = await fetch('/api/inbox', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ action: 'answer', slug, ...m }) }).then((r) => r.json(), () => null);
+      if (!j?.ok) return showError(j?.error ?? 'Could not send it. Your text is still in the box.');
+      const box = document.getElementById('reply') as HTMLTextAreaElement | null;
+      if (box) box.value = '';
+      await load(); render();
+      const what = m.choice ? 'Picked' : 'Sent';
+      toast(j.saved ? `Saved on the task. ${AGENT} gets to it later: ${j.saved}` : j.queued ? `${what}. ${AGENT} starts when there's room` : `${what}. ${AGENT} is on it`, { label: 'Open thread', run: () => { location.href = `/chat?id=${j.chat}`; } });
+    }
+    /** A repeating item stays open with its next time, so say that instead of "done". */
+    function doneText(slug: string) {
+      const it = items.find((i) => i.slug === slug);
+      return it?.status === 'open' && it.extra?.remind ? `Done. Next one ${whenText(it.extra.remind)}` : 'Marked done';
+    }
+    async function stopRepeat(slug: string) {
+      const it = items.find((i) => i.slug === slug);
+      if (!it) return;
+      const was = { at: it.extra?.remind ?? '', repeat: it.repeat, status: it.status };
+      const ok = await postJson('/api/inbox', { action: 'stop-repeat', slug });
+      await load(); render();
+      if (ok) toast('Stopped repeating', { label: 'Undo', run: async () => {
+        if (was.status === 'open' && items.find((i) => i.slug === slug)?.status === 'done') await postJson('/api/inbox', { action: 'change', slug, status: 'open' });
+        await saveSchedule(slug, was.at, was.repeat);
+      } });
     }
     async function snooze(slug: string, to: string) {
       const it = items.find((i) => i.slug === slug);
@@ -428,7 +462,11 @@ import Layout from '../layouts/Layout.astro';
       if (to === 'later') {
         it.status = 'later'; renderList(); // feels instant; load() below brings the truth
         if (await postJson('/api/inbox', { action: 'change', slug, status: 'later' }))
-          toast('Moved to Later', { label: 'Undo', run: () => change(slug, { status: 'open' }, 'Undone') });
+          toast('Moved to Later for 30 days', { label: 'Undo', run: () => change(slug, { status: 'open' }, 'Undone') });
+      } else if (it.repeat && it.for === 'user') {
+        // A repeat is parked for this round only, so it keeps its usual day.
+        if (await postJson('/api/inbox', { action: 'change', slug, status: 'later', until: to }))
+          toast(`Back ${whenText(to)}`, { label: 'Undo', run: () => change(slug, { status: 'open' }, 'Undone') });
       } else {
         const was = { at: it.extra?.remind ?? '', repeat: it.repeat ?? '' };
         if (await postJson('/api/inbox', { action: 'schedule', slug, remind: to, repeat: was.repeat }))
@@ -469,9 +507,13 @@ import Layout from '../layouts/Layout.astro';
         const was = it.status, to: Status = was === 'done' ? 'open' : 'done';
         it.status = to; renderList(); // feels instant; load() below brings the truth
         (async () => {
-          if (await postJson('/api/inbox', { action: 'change', slug: it.slug, status: to }))
-            toast(to === 'done' ? 'Marked done' : 'Reopened', { label: 'Undo', run: () => change(it.slug, { status: was }, 'Undone') });
+          const ok = await postJson('/api/inbox', { action: 'change', slug: it.slug, status: to });
           await load(); render();
+          // Done on a repeat only moved its time, so Undo moves it back.
+          const rolled = to === 'done' && items.find((i) => i.slug === it.slug)?.status === 'open';
+          const undo = rolled && was === 'open' ? () => saveSchedule(it.slug, it.extra?.remind ?? '', it.repeat)
+            : () => change(it.slug, { status: was, ...(was === 'later' ? { until: it.extra?.until } : {}) }, 'Undone');
+          if (ok) toast(to === 'done' ? doneText(it.slug) : 'Reopened', { label: 'Undo', run: undo });
         })();
         return;
       }
@@ -524,12 +566,13 @@ import Layout from '../layouts/Layout.astro';
         case 'all-updates': showAll = true; render(); break;
         case 'unfold': unfolded.add(Number(b.dataset.n)); render(); break;
         case 'copy': copy((document.querySelector(`[data-u="${b.dataset.n}"]`) as HTMLElement | null)?.innerText ?? ''); break;
+        case 'stop-repeat': stopRepeat(slug); break;
         case 'copy-path': copy(`inbox/${slug}.md`); break;
         case 'stop':
           if (!busy || !confirm(`Stop ${AGENT}'s run on this item?`)) return;
           (async () => { if (await postJson('/api/control', { action: 'stop', runId: busy!.id })) toast('Stopped'); await load(); })();
           break;
-        case 'update': { const text = replyText(); if (!text.trim()) return (document.getElementById('reply') as HTMLElement).focus(); change(slug, { update: text }, 'Update added'); break; }
+        case 'update': { const text = replyText(); if (!text.trim()) return (document.getElementById('reply') as HTMLElement).focus(); send(slug, { text }); break; }
         case 'hand': { const to = item.for === 'user' ? 'koji' : 'user'; change(slug, { for: to, update: replyText() }, to === 'koji' ? `Handed to ${AGENT}` : 'Back on your plate'); break; }
         case 'status': {
           const to = b.dataset.to as Status;
@@ -538,22 +581,14 @@ import Layout from '../layouts/Layout.astro';
           break;
         }
         case 'choose': {
-          // Save the pick (plus any half-typed note) and hand it to Koji, then start a beat on it so it doesn't wait for the next scan.
-          const text = replyText().trim();
-          const update = `picked ${b.dataset.choice}.${text ? ' ' + text : ''}`;
-          (async () => {
-            if (!(await postJson('/api/inbox', { action: 'change', slug, update, for: 'koji' }))) return;
-            const wasBusy = !!busy;
-            if (await postJson('/api/control', { action: 'run', job: 'beat', slug })) toast(wasBusy ? `Picked. ${AGENT} starts on it when the current job ends` : `Picked. ${AGENT} is on it`);
-            await load(); render();
-          })();
+          // The pick (plus any half-typed note) goes to the task's thread, and Koji acts on it there.
+          send(slug, { choice: b.dataset.choice!, text: replyText().trim() });
           break;
         }
         case 'run': {
-          // A beat on this item, on its own model (or the heartbeat's). A half-typed note is saved first so it's seen.
-          const text = replyText();
+          // A beat on this item, on its own model (or the heartbeat's). A half-typed note is a message instead: its reply is the run.
+          if (replyText().trim()) { send(slug, { text: replyText() }); break; }
           (async () => {
-            if (text.trim()) await postJson('/api/inbox', { action: 'change', slug, update: text });
             const wasBusy = !!busy;
             if (await postJson('/api/control', { action: 'run', job: 'beat', slug })) toast(wasBusy ? `Queued: ${AGENT} starts this when the current job ends` : `${AGENT} is on it`);
             await load();

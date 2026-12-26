@@ -21,7 +21,7 @@ self.addEventListener('push', (e) => {
 self.addEventListener('notificationclick', (e) => {
   e.notification.close();
   if ((e.action === 'done' || e.action === 'later') && e.notification.data?.item) {
-    const change = e.action === 'done' ? { status: 'done' } : { status: 'later', update: 'parked from phone.' };
+    const change = e.action === 'done' ? { status: 'done' } : { status: 'later', until: 'tomorrow', update: 'parked from phone.' };
     e.waitUntil(fetch('/api/inbox', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ action: 'change', slug: e.notification.data.item, ...change }) }));
     return;
   }

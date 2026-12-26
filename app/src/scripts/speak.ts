@@ -1,6 +1,7 @@
 import { mask, isBroadcast } from './broadcast';
+import { hush, say, unlock, voiceInfo } from './say';
 
-// Read a reply aloud with the browser's own voice. No server, no cost. Used by the chat page.
+// Read a reply aloud, in Koji's voice if one is installed (node app/voice-out.mjs), else in the browser's. No cost. Used by the chat page.
 
 /** Markdown → text that sounds right spoken. Code and tables are skipped, not read symbol by symbol. */
 export function speakable(md: string): string {
@@ -39,18 +40,21 @@ export function chunks(text: string, max = 200): string[] {
   return out;
 }
 
-export const canSpeak = () => typeof window !== 'undefined' && 'speechSynthesis' in window;
+const browserVoice = () => typeof window !== 'undefined' && 'speechSynthesis' in window;
+export const canSpeak = () => browserVoice() || !!voiceInfo.voices.length;
 
 /** Speak `md`. Calls `onEnd` once, when it finishes or is stopped. */
 export function speak(md: string, onEnd: () => void) {
   stop();
   const parts = chunks(speakable(md));
+  if (voiceInfo.voices.length && parts.length) { unlock(); return say(parts.map((text) => ({ text })), onEnd); }
   parts.forEach((p, n) => {
     const u = new SpeechSynthesisUtterance(p);
+    u.rate = voiceInfo.speed;
     if (n === parts.length - 1) u.onend = u.onerror = () => onEnd();
     speechSynthesis.speak(u); // queued: the browser plays them in order
   });
   if (!parts.length) onEnd();
 }
 
-export function stop() { if (canSpeak()) speechSynthesis.cancel(); }
+export function stop() { hush(); if (browserVoice()) speechSynthesis.cancel(); }

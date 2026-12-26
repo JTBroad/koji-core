@@ -22,6 +22,8 @@ export interface Run {
   summary?: string;
   items?: string[]; // inbox scan: the item slugs it was given
   logFile?: string;
+  task?: string; // a chat turn in a task's thread: the item's slug
+  left?: string; // such a turn that left its task as it was: the file's hash then. While it still matches, there's nothing new to work on
 }
 
 const FILE = path.join(STATE_DIR, 'runs.jsonl');

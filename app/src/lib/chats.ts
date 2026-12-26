@@ -7,6 +7,7 @@ import type { HarnessId } from './harnesses';
 import { named } from './identity';
 import { canonicalModel } from './models';
 import { listProjects } from './projects';
+import type { Line } from './say';
 export type { HarnessId };
 
 // Chats: a small index (state/chats.json) plus Koji's own archive of every message,
@@ -36,6 +37,8 @@ export interface ChatMeta {
   forkOf?: string; // made by /fork from this chat; turn one forks its session (like sideOf, but the thread is copied)
   forkedUpTo?: number; // how many message lines were copied in; a harness that forked the session already has them
   alongsideOf?: string; // a side-by-side run started from this chat's queue; its answer lands there
+  task?: string; // this chat is the thread of inbox/<task>.md (lib/task-threads.ts); one thread per task at most
+  voice?: boolean; // the last message came from voice mode, so its reply starts with a spoken part (lib/say.ts)
   landed?: boolean; // its first answer was posted to the main chat (later turns stay here)
   fresh?: string; // after a move: the session id for the next run in the new folder (the chat id is taken by the old folder's session)
   pendingMove?: boolean; // a move happened during a run: that run's end must not mark the new folder's session as seen
@@ -43,7 +46,8 @@ export interface ChatMeta {
   // One session per harness that has run this chat, so switching back resumes natively.
   // upTo = how many archive messages that harness had seen when its last turn ended.
   // total = the running cost the harness reported at the end of that session's last turn (Claude only, see priorTotal).
-  sessions?: Partial<Record<HarnessId, { id: string; upTo: number; total?: number }>>;
+  // task = how many of the task file's updates that session has been given (a task's thread only).
+  sessions?: Partial<Record<HarnessId, { id: string; upTo: number; total?: number; task?: number }>>;
 }
 
 export interface ChatMessage {
@@ -60,9 +64,12 @@ export interface ChatMessage {
   restart?: boolean; // on a note: sessions were dropped here (a move or a fresh start), so the model's context starts over
   steps?: string[]; // on a reply: its last 40 tool steps (trimmed), shown folded above the answer
   stepCount?: number; // on a reply: how many steps it took in all
+  said?: Line[]; // on a reply in voice mode: the part said out loud. `text` starts with the same words, then the details
   link?: string; // on a note: a URL a command asked to open (app/open-url.mjs), never auto-opened
   alongside?: string; // on a landed answer (or failure) in the main chat: the side chat's id
   asked?: string; // on a landed answer: the question the side run was given (first 120 chars)
+  reply?: boolean; // on a note: Koji's tool-less reply to an outside result (door-reply.ts), shown like a reply
+  ran?: boolean; // on a reply in a task's thread: a background run's result, not an answer. The model gets it as a task update instead
   fold?: boolean; // on a user line: Koji's own fold-in turn, not something the user typed
   foldedUpTo?: number; // on a main chat's reply: side answers before this message line reached the model (set only when the turn succeeded)
 }
@@ -130,6 +137,46 @@ export function mainThread(project: string, harness: HarnessId, model: string, e
   return meta;
 }
 
+/** The thread of an inbox item, archived or not. */
+export const threadOf = (slug: string): ChatMeta | null => listChats().find((c) => c.task === slug) ?? null;
+
+/** A new thread for an inbox item. `sessions: {}`: a background result can land before the first message, and a chat with
+ *  turns or replies but no `sessions` reads as an old one whose session doesn't exist (same as forkChat). */
+export function createTaskChat(slug: string, title: string, project: string | undefined, r: { harness: HarnessId; model: string; effort: string | null }): ChatMeta {
+  const meta: ChatMeta = { ...createChat(r.harness, r.model, r.effort), title: title.slice(0, 120), named: true, task: slug, sessions: {}, ...(project ? { project } : {}) };
+  saveMeta(meta);
+  return meta;
+}
+
+/** This chat is the thread of inbox/<slug>.md from now on. `title`: a chat with nothing said yet takes the task's title. */
+export function linkTask(id: string, slug: string, title?: string) {
+  const m = getChat(id);
+  if (m) saveMeta({ ...m, task: slug, ...(title ? { title: title.slice(0, 120), named: true, sessions: {} } : {}) });
+}
+
+/** Where a chat's messages are, from the repo's root. */
+export const chatPath = (id: string): string => { const m = getChat(id); return m ? path.relative(KOJI_HOME, archiveFile(m)).split(path.sep).join('/') : ''; };
+
+/** The task's title changed: its thread follows, unless the user renamed the thread. */
+export function retitleThread(id: string, from: string, to: string) {
+  const m = getChat(id);
+  if (m && from !== to && m.title === from.slice(0, 120)) saveMeta({ ...m, title: to.slice(0, 120) });
+}
+
+/** The task came back (a reminder, Later, a new result): its archived thread returns to the list. */
+export function showThread(slug: string) {
+  const c = threadOf(slug);
+  if (c?.archived) setArchived([c.id], false);
+}
+
+/** The task's file was deleted: its thread stays as a plain chat, so a later task with the same name can't take it over. */
+export function dropTask(slug: string) {
+  const c = threadOf(slug);
+  if (!c) return;
+  const { task: _t, ...rest } = c;
+  saveMeta(rest);
+}
+
 /** An agent sends the user elsewhere (app/new-chat.mjs): a project's main thread (made if missing) or a new loose chat,
  *  with `carry` waiting in its composer. The page jumps there and shows the text; the user presses Send. */
 export function sendUserTo(from: ChatMeta, project: string | null, carry: string): ChatMeta {
@@ -194,7 +241,7 @@ export function detachSideChat(id: string): ChatMeta | null {
 /** Why this chat can't be forked now, or null. `running`: a reply is in progress (fork from a finished reply only). */
 export function forkBlocker(src: ChatMeta, running: boolean): string | null {
   if (running) return 'Wait for the reply to finish, then fork.';
-  if (!readMessages(src.id).some((m) => m.role === 'assistant')) return 'Nothing to fork yet: no finished reply.';
+  if (!readMessages(src.id).some((m) => m.role === 'assistant' && !m.ran)) return 'Nothing to fork yet: no finished reply.';
   return null;
 }
 
@@ -273,7 +320,7 @@ export function forkSource(meta: ChatMeta, h: HarnessId): string | undefined {
 }
 
 /** This harness's session on the chat, or null if it hasn't seen the chat yet. Older chats only had their first harness. */
-export function sessionOf(meta: ChatMeta, h: HarnessId): { id: string; upTo: number; total?: number } | null {
+export function sessionOf(meta: ChatMeta, h: HarnessId): { id: string; upTo: number; total?: number; task?: number } | null {
   const s = meta.sessions?.[h];
   if (s) return s;
   return !meta.sessions && h === meta.harness && meta.turns > 0 ? { id: meta.harnessSession ?? meta.id, upTo: Infinity } : null;
@@ -281,6 +328,14 @@ export function sessionOf(meta: ChatMeta, h: HarnessId): { id: string; upTo: num
 
 /** The session id a harness uses the first time it runs this chat (in its current folder). */
 export const sessionIdFor = (meta: ChatMeta): string => meta.fresh ?? meta.id;
+
+/** A first turn that fails (usage limit, crash) isn't marked seen, but the harness may have saved its session already,
+ *  and Claude refuses to create the same id twice. If the next turn would create it again, give it a new id.
+ *  (A brand-new chat resumes its own id instead, see sessionOf, so it's left alone.) */
+export function renewSessionId(id: string, h: HarnessId) {
+  const meta = getChat(id);
+  if (meta && !sessionOf(meta, h)) saveMeta({ ...meta, fresh: crypto.randomUUID() });
+}
 
 /** Called when a run ends, whatever the result: a move made during it has now taken effect. */
 export function clearPendingMove(id: string) {
@@ -304,14 +359,14 @@ export function priorTotal(meta: ChatMeta, h: HarnessId): number {
 }
 
 /** Record that harness `h` has seen the chat up to now. `sessionId` is only given when the harness picks its own (Codex). */
-export function markSeen(id: string, h: HarnessId, sessionId?: string, total?: number) {
+export function markSeen(id: string, h: HarnessId, sessionId?: string, total?: number, task?: number) {
   const meta = getChat(id);
   if (!meta) return;
   if (meta.pendingMove) return; // the run that just ended was in the old folder: the new folder's session starts clean
   const had = sessionOf(meta, h);
   const sessions = { ...meta.sessions };
   const keep = total ?? had?.total;
-  sessions[h] = { id: sessionId ?? had?.id ?? sessionIdFor(meta), upTo: readMessages(id).length, ...(typeof keep === 'number' ? { total: keep } : {}) };
+  sessions[h] = { id: sessionId ?? had?.id ?? sessionIdFor(meta), upTo: readMessages(id).length, ...(typeof keep === 'number' ? { total: keep } : {}), ...(task != null ? { task } : {}) };
   saveMeta({ ...meta, sessions });
 }
 
@@ -392,6 +447,14 @@ export function renameChat(id: string, name: string): ChatMeta | null {
   return getChat(id);
 }
 
+/** Whether the next reply is spoken: set by each message the user sends. */
+export function setVoice(id: string, on: boolean) {
+  const meta = getChat(id);
+  if (!meta || !!meta.voice === on) return;
+  const { voice: _v, ...rest } = meta;
+  saveMeta(on ? { ...rest, voice: true } : rest);
+}
+
 /** Archive or restore chats (hidden from the list, nothing deleted). Returns how many changed. */
 export function setArchived(ids: string[], archived: boolean): number {
   let n = 0;
@@ -456,7 +519,7 @@ const MAIN_HANDOFF_TOKENS = 4_000; // a main thread's new segment leans on the b
 export function withHandoff(meta: ChatMeta, h: HarnessId, message: string, canFork = false): { prompt: string; sent: number; total: number } {
   const everything = readMessages(meta.id); // upTo counts archive lines, errors and notes included
   const seen = sessionOf(meta, h);
-  const talk = (m: ChatMessage) => (m.role === 'user' || m.role === 'assistant') && !m.alongside && !m.fold; // landed answers and fold-in lines reach the model through the fold-in prompt only
+  const talk = (m: ChatMessage) => (m.role === 'user' || m.role === 'assistant') && !m.alongside && !m.fold && !m.ran; // landed answers and fold-in lines reach the model through the fold-in prompt only, background results through the task's updates
   // Messages this harness already saw (or wrote itself, or got via a session fork) aren't missed.
   const forked = canFork && !seen && meta.forkedUpTo && h === meta.harness && forkSource(meta, h) ? meta.forkedUpTo : 0;
   const todo = everything.filter((m, i) => i >= forked && talk(m) && (!seen || (i >= seen.upTo && m.harness !== h)));

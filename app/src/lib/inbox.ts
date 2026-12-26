@@ -3,8 +3,8 @@ import { frontmatter } from './frontmatter';
 import fs from 'node:fs';
 import path from 'node:path';
 import { INBOX_DIR, ensureDir } from './paths';
-import { parseRepeat, nextRemind, REPEATS } from './repeat';
-import { getChat, appendMessage } from './chats';
+import { parseRepeat, nextRemind, monthDay, local, REPEATS } from './repeat';
+import { getChat, appendMessage, dropTask } from './chats';
 
 // inbox/*.md: one file per item, a little frontmatter plus a markdown body with an
 // "## Updates" list. Same format Koji uses (see .claude/skills/inbox/SKILL.md).
@@ -15,13 +15,16 @@ export interface InboxItem {
   slug: string;
   title: string;
   for: Who;
-  status: 'open' | 'done' | 'later'; // later = parked by the user; nothing acts on it until it is reopened
+  status: 'open' | 'done' | 'later'; // later = parked until `until:`; nothing acts on it before that
   created: string;
   from?: string; // who filed it, e.g. "heartbeat"
   extra?: Record<string, string>; // any other frontmatter keys, kept as-is
   body: string; // markdown before "## Updates"
   updates: string[]; // "- 2026-10-02: ..." lines, without the leading "- "
 }
+
+/** Made from a normal chat (lib/marks.ts): it only says when or why the chat comes back. Nothing is said in the file, so no scan or cycle acts on it. */
+export const isMark = (i: InboxItem): boolean => i.from === 'thread' && i.for === 'user';
 
 function parseValue(raw: string): string {
   const v = raw.trim();
@@ -128,18 +131,24 @@ function slugify(title: string): string {
   return slug;
 }
 
+/** One update line of the app's own on an item. Returns the repo-relative path. */
+export function addLine(item: InboxItem, by: 'user' | 'koji', text: string): string {
+  item.updates.push(`${today()} (${by}): ${text}`);
+  return save(item);
+}
+
 /** Each change returns the item and the repo-relative path that changed. */
 export function createItem(
   title: string,
   forWho: Who,
   body: string,
-  opts: { from?: string; extra?: Record<string, string>; by?: 'user' | 'koji'; note?: string } = {},
+  opts: { from?: string; extra?: Record<string, string>; by?: 'user' | 'koji'; note?: string; status?: 'open' | 'later' } = {},
 ) {
   const item: InboxItem = {
     slug: slugify(title),
     title: title.trim(),
     for: forWho,
-    status: 'open',
+    status: opts.status ?? 'open',
     created: today(),
     from: opts.from,
     extra: opts.extra,
@@ -149,44 +158,148 @@ export function createItem(
   return { item, path: save(item) };
 }
 
-/**
- * A done item with `repeat:` leaves the next one behind: same title and body, remind: moved forward. The done item
- * gets `next: <slug>` (in memory; the caller saves it), so the link is visible and a second one is never made.
- */
-function spawnNext(item: InboxItem): { item: InboxItem; path: string } | null {
-  const repeat = parseRepeat(item.extra?.repeat);
-  if (!repeat || item.extra?.next) return null;
-  const remind = nextRemind(item.extra?.remind ?? '', repeat);
-  if (!remind) return null;
-  const { next: _skip, ...extra } = item.extra ?? {};
-  const made = createItem(item.title, item.for, item.body, {
-    from: item.from,
-    extra: { ...extra, remind },
-    by: 'koji',
-    note: `repeats ${repeat}; made when ${item.slug} was marked done.`,
-  });
-  item.extra = { ...item.extra, next: made.item.slug };
-  return made;
+/** Koji asked again in the same reply: the mark carries the newer question. */
+export function editMark(i: InboxItem, title: string, body: string, extra: Record<string, string>): string {
+  Object.assign(i, { title, body, extra });
+  return save(i);
 }
 
-/** Done items a model or hand edit closed without the app: make their next repeat. Returns the repo-relative paths changed. */
-export function sweepRepeats(): string[] {
+// ---- Later: a parked item comes back at `until:` ----
+
+/** 9:00 in `days` days. Tomorrow = 1; a parked item with no return date gets LATER_DAYS. */
+export function morningIn(days: number, now = Date.now()): string {
+  const d = new Date(now);
+  d.setDate(d.getDate() + days);
+  d.setHours(9, 0, 0, 0);
+  return local(d);
+}
+const LATER_DAYS = 30;
+
+/** An `until:` value in ms; a date alone means 9:00 that day. NaN when missing or unusable. */
+export function untilTime(v = ''): number {
+  const s = v.trim();
+  return new Date(/^\d{4}-\d{2}-\d{2}$/.test(s) ? `${s}T09:00` : s || NaN).getTime();
+}
+
+/** Why a return time picked in the app can't be used, or null. */
+export function untilProblem(v: string, now = Date.now()): string | null {
+  if (!/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/.test(v) || Number.isNaN(untilTime(v))) return 'That time is not valid.';
+  return untilTime(v) <= now ? 'That time has already passed.' : null;
+}
+
+/** Parked by a model or a hand edit without a usable `until:`: it gets one, so nothing stays parked forever by accident. */
+export function giveReturnDate(i: InboxItem, now = Date.now()): string {
+  const until = morningIn(LATER_DAYS, now);
+  i.extra = { ...i.extra, until };
+  i.updates.push(`${today()} (koji): no return date was set, so it comes back ${until.replace('T', ' ')}.`);
+  return save(i);
+}
+
+/** A parked item's time has come: open again. */
+export function wakeItem(i: InboxItem): string {
+  const { until: _u, ...extra } = i.extra ?? {};
+  i.extra = extra;
+  i.status = 'open';
+  i.updates.push(`${today()} (koji): back from Later.`);
+  return save(i);
+}
+
+// ---- Repeats: one file for good. Finishing a round moves `remind:` to the next one. ----
+
+const isAhead = (i: InboxItem, now: number) => new Date(i.extra?.remind ?? '').getTime() > now;
+
+/** Move `remind:` one period on (past `now`). Returns the new time, or null when the item doesn't repeat. */
+function moveOn(i: InboxItem, now: number): string | null {
+  const repeat = parseRepeat(i.extra?.repeat);
+  const remind = i.extra?.remind ?? '';
+  const anchor = Number(i.extra?.monthday) || undefined;
+  const next = repeat && nextRemind(remind, repeat, new Date(now), anchor);
+  if (!next) return null;
+  const { monthday: _m, ...extra } = i.extra!;
+  const day = monthDay(new Date(remind), anchor);
+  i.extra = { ...extra, remind: next, ...(repeat === 'month' && day > 28 ? { monthday: String(day) } : {}) };
+  return next;
+}
+
+/**
+ * End this round of a repeating item: open again, `remind:` on the next round, back with whoever owns it. Changes the item
+ * in memory; the caller saves. Returns the next time, or null when it doesn't repeat (then done just means done).
+ * When Koji has the round and the time is already ahead, it moved when the round was handed over or started, so it stays.
+ * Items with `next:` are from before 2026-12-22, when each round got its own file: theirs already exists.
+ */
+function finishRound(i: InboxItem, now: number): string | null {
+  if (!parseRepeat(i.extra?.repeat) || i.extra?.next) return null;
+  const moved = isAhead(i, now) && (i.for === 'koji' || i.extra?.owner);
+  const next = moved ? i.extra!.remind : moveOn(i, now);
+  if (!next) return null;
+  const { owner, until: _u, ...extra } = i.extra!;
+  if (owner) i.for = owner === 'koji' ? 'koji' : 'user';
+  i.extra = extra;
+  i.status = 'open';
+  return next;
+}
+const ROUND_DONE = 'this round is done';
+const roundLine = (next: string) => `${today()} (koji): ${ROUND_DONE}; next one ${next.replace('T', ' ')}.`;
+
+/** Repeating items a model or hand edit marked done: end the round here, so the file rolls on. Returns the paths changed. */
+export function sweepRepeats(now = Date.now()): string[] {
   const paths: string[] = [];
   for (const i of listInbox()) {
-    if (i.status !== 'done' || !i.extra?.repeat || i.extra.next) continue;
-    const made = spawnNext(i);
-    if (!made) continue;
-    i.updates.push(`${today()} (koji): marked done in the file; next one: ${made.item.slug}, reminds ${made.item.extra?.remind}.`);
-    paths.push(save(i), made.path);
+    if (i.status !== 'done' || i.extra?.delete === 'yes') continue;
+    const next = finishRound(i, now);
+    if (!next) continue;
+    i.updates.push(roundLine(next));
+    paths.push(save(i));
   }
   return paths;
+}
+
+/** The user's repeating item that Koji had for one round (`owner: user`) goes back to the user when the next round starts. */
+export function startRounds(now = Date.now()): string[] {
+  const paths: string[] = [];
+  for (const i of listInbox()) {
+    if (i.status !== 'open' || !i.extra?.owner || !i.extra.remind || isAhead(i, now)) continue;
+    const { owner, ...extra } = i.extra;
+    i.for = owner === 'koji' ? 'koji' : 'user';
+    i.extra = extra;
+    i.updates.push(`${today()} (koji): a new round starts.`);
+    paths.push(save(i));
+  }
+  return paths;
+}
+
+/** A scheduled run started on a repeating item: its time moves on, the item stays open. */
+export function moveSchedule(slug: string, now = Date.now()): string | null {
+  const i = getItem(slug);
+  const was = i?.extra?.remind ?? '';
+  const next = i && moveOn(i, now);
+  if (!next) return null;
+  i.updates.push(`${today()} (koji): started on schedule (${was.replace('T', ' ')}); next run ${next.replace('T', ' ')}.`);
+  return save(i);
+}
+
+/**
+ * Stop a repeat for good. Between rounds there is nothing left to do, so the item is done. A round that is waiting
+ * (or parked, or with Koji) stays, as a one-time item.
+ */
+export function stopRepeat(slug: string, now = Date.now()) {
+  const item = getItem(slug);
+  if (!item) return null;
+  if (!item.extra?.repeat) return { item, path: null };
+  const ahead = isAhead(item, now);
+  const { repeat: _r, monthday: _m, owner, ...extra } = item.extra;
+  item.extra = extra;
+  if (ahead && owner) delete item.extra.remind; // Koji has this round; the time was the next one's
+  else if (ahead && item.status === 'open') item.status = 'done';
+  item.updates.push(`${today()} (koji): stopped repeating, from the app${item.status === 'done' ? '; marked done.' : '. This one is the last.'}`);
+  return { item, path: save(item) };
 }
 
 /** Items a chat run created (slugs not in `before`, first update by Koji) get `chat: <id>`, so their result can come back. Returns paths changed. */
 export function stampChat(before: Set<string>, chatId: string): string[] {
   const paths: string[] = [];
   for (const i of listInbox()) {
-    if (before.has(i.slug) || i.extra?.chat || !/^\d{4}-\d{2}-\d{2} \(koji\)/.test(i.updates[0] ?? '')) continue;
+    if (before.has(i.slug) || i.extra?.chat || isMark(i) || !/^\d{4}-\d{2}-\d{2} \(koji\)/.test(i.updates[0] ?? '')) continue;
     i.extra = { ...i.extra, chat: chatId };
     paths.push(save(i));
   }
@@ -216,32 +329,49 @@ export function sweepChatReports(): { paths: string[]; chats: string[] } {
   return out;
 }
 
-export function changeItem(slug: string, change: { update?: string; for?: Who; status?: 'open' | 'done' | 'later' }) {
+export function changeItem(slug: string, change: { update?: string; for?: Who; status?: 'open' | 'done' | 'later'; until?: string }, now = Date.now()) {
   const item = getItem(slug);
   if (!item) return null;
   const notes: string[] = [];
   if (change.update?.trim()) notes.push(change.update.trim().replace(/\s*\r?\n\s*/g, ' '));
   if (change.for && change.for !== item.for) {
+    const was = item.for;
     item.for = change.for;
     notes.push(change.for === 'koji' ? named('handed to Koji.') : 'handed back to the user.');
-    // A past `remind:` on a task for Koji means "run it now" (dueScheduled), so handing it over would start a second run.
-    const when = item.extra?.remind ? new Date(item.extra.remind).getTime() : NaN;
-    if (change.for === 'koji' && when <= Date.now()) {
-      const { remind: _r, ...rest } = item.extra!;
-      item.extra = rest;
-      notes.push('reminder cleared.');
+    if (change.for === 'koji' && item.extra?.remind) {
+      const past = !isAhead(item, now);
+      if (parseRepeat(item.extra.repeat) && !item.extra.owner && (past || /^picked /.test(change.update ?? ''))) {
+        // Answering a repeating item hands over this round only: `owner:` gets it back, and the time is already the next round's.
+        if (moveOn(item, now)) item.extra = { ...item.extra, owner: was };
+      } else if (past) {
+        // A past `remind:` on a task for Koji means "run it now" (dueScheduled), so handing it over would start a second run.
+        const { remind: _r, ...rest } = item.extra;
+        item.extra = rest;
+        notes.push('reminder cleared.');
+      }
     }
   }
-  if (change.status && change.status !== item.status) {
+  let next: string | null = null;
+  // A second Done on the same round (a stale page, a second device) must not skip the next one.
+  const again = change.status === 'done' && isAhead(item, now) && (item.updates.at(-1) ?? '').startsWith(`${today()} (koji): ${ROUND_DONE}`);
+  if (change.status === 'later') {
+    const until = change.until || (item.status === 'later' && item.extra?.until) || morningIn(LATER_DAYS, now);
+    if (item.status !== 'later' || until !== item.extra?.until) {
+      item.status = 'later';
+      item.extra = { ...item.extra, until };
+      notes.push(`moved to Later, back ${until.replace('T', ' ')}.`);
+    }
+  } else if (change.status && change.status !== item.status && !again) {
     const was = item.status;
-    item.status = change.status;
-    notes.push(change.status === 'done' ? 'marked done.' : change.status === 'later' ? 'moved to Later.' : was === 'later' ? 'back from Later.' : 'reopened.');
+    if (item.extra?.until) { const { until: _u, ...rest } = item.extra; item.extra = rest; }
+    next = change.status === 'done' ? finishRound(item, now) : null;
+    if (!next) item.status = change.status;
+    notes.push(change.status === 'done' ? 'marked done.' : was === 'later' ? 'back from Later.' : 'reopened.');
   }
   if (!notes.length) return { item, path: null, next: null };
-  // A repeating item just marked done leaves the next one behind.
-  const next = change.status === 'done' ? spawnNext(item) : null;
-  if (next) notes.push(`next one: ${next.item.slug}, reminds ${next.item.extra?.remind}.`);
   item.updates.push(`${today()} (user): ${notes.join(' · ')}`);
+  // Its own (koji) line, last: the item is open again, and a (user) line at the end would start an inbox scan for nothing.
+  if (next) item.updates.push(roundLine(next));
   return { item, path: save(item), next };
 }
 
@@ -292,7 +422,7 @@ export function setSchedule(slug: string, s: { remind?: string; repeat?: string 
   const repeat = remind ? (s.repeat ?? '').trim() : '';
   const problem = scheduleProblem(item.for, remind, repeat);
   if (problem) return problem;
-  const extra = { ...(item.extra ?? {}) };
+  const { monthday: _m, ...extra } = item.extra ?? {}; // a new time picks its own day of the month
   if (extra.remind === (remind || undefined) && extra.repeat === (repeat || undefined)) return { item, path: null };
   if (remind) extra.remind = remind; else delete extra.remind;
   if (repeat) extra.repeat = repeat; else delete extra.repeat;
@@ -306,6 +436,7 @@ export function setSchedule(slug: string, s: { remind?: string; repeat?: string 
 export function deleteItem(slug: string): string | null {
   if (!getItem(slug)) return null;
   fs.unlinkSync(file(slug));
+  dropTask(slug);
   return path.relative(path.dirname(INBOX_DIR), file(slug)).split(path.sep).join('/');
 }
 

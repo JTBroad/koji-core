@@ -43,7 +43,20 @@ Reads `memory/`, `pages/`. Read-only for now. Koji edits memory, and the user re
   per message `{time, role, text, harness, model, costUsd}`. It's plain text and the same format for every
   harness. The dream cycle reads this archive instead of digging through each harness's session folder.
   (Sessions run outside the app, e.g. Claude Code directly, are still found in the harness folders.)
-- **Web app only:** project cards, the Brief panel, side-by-side runs, broadcast mode, read aloud and Copy prompt.
+- **One list:** tasks and chats share the chat list: Upcoming, Needs you, then threads. Each task has its own thread, so a
+  reply or a tapped choice is answered there, and background results land there. **One at a time** in the Needs you header
+  steps through them, with 6 seconds to undo an answer. Upcoming opens a look-only calendar. **Later** and **Remind me** work
+  on normal chats too. On by default; the list's ⋯ menu goes back to the classic list. The Inbox page still works.
+- **Voice (optional, runs on this computer, no cost per use):** `node app/voice-model.mjs` adds the mic (about 500 MB) and
+  `node app/voice-out.mjs` adds a speaking voice (about 200 MB, English, needs Python 3.9+). Each takes `remove`. With both, the
+  wave button turns the message box into a voice bar: tap to talk, or hands-free. Voice and speed: Status → Setup → Voice.
+  Without them, the voice button stays hidden and Read aloud uses the browser's voice.
+- **Long replies:** a reply may run 12 hours and is stopped after 2 hours of silence (`chatMaxMinutes` and
+  `chatQuietMinutes` in `state/control.json`). Background work waits while a chat replies.
+- **Grok Bot link (optional, off by default):** Status → Setup → Grok Bot. Jobs go out by webhook, and results come back through
+  a write-only door on your tailnet. Read the `grok-bot` skill first, because the Tailscale fence has to come before the switch.
+- **Web app only:** all four above, plus project cards, the Brief panel, side-by-side runs, broadcast mode, read aloud and
+  Copy prompt. (`node app/grok.mjs` works from any harness, but the result shows up in the app.)
   In a plain Claude Code, Copilot CLI, pi or Codex session you get the skills and the `projects/<name>/brief.md`
   rules, nothing else.
 - **Size watch:** the Status page shows the archive size. Past a threshold (default 100 MB, set in
@@ -160,6 +173,8 @@ node up.mjs          # builds, starts in the background, http://127.0.0.1:4321 (
   server keeps serving, waits for Koji's current job to finish, swaps the build in, and restarts the server. A failed
   build leaves the old app running and reports the error. A crashed server is restarted (at most 5 times in 10 min).
   Status: `state/app.json`. Build output: `logs/app-build.log`. Changes to `start.mjs` itself need a manual restart.
+- **Tests:** `node app/test-all.mjs` runs every test in `app/`, a few at a time (about 25 s, no model calls). Add a word to run
+  only matching ones: `node app/test-all.mjs chat`. It lists what it skips. Run it after changing app code.
 - **In a terminal instead:** `npm start` runs the same supervisor in the foreground (Ctrl+C stops it).
 - **First visit:** set a password (10+ characters). The app **starts paused**, so nothing runs until you press Resume.
 - **Heads-up:** no dream cycle has ever run, so pressing **Resume** starts one right away. That costs up to the

@@ -430,7 +430,7 @@ function agyEffort(model: string, effort: string | null): string | null {
 const agy: Adapter = {
   label: 'Antigravity',
   note: 'Google login (Gemini and a few other models). Shows tokens, not cost. Allowed: files, search, read-only shell, git add/commit/log, web lookups, saving a download.',
-  caps: { dollarCap: false, allowlist: true, web: true, resume: true, images: false, limits: null, fork: false },
+  caps: { dollarCap: false, allowlist: true, web: true, resume: true, images: false, limits: 'poll', fork: false },
   cmd: AGY_CMD,
   get models() { return Object.keys(agyTable()); },
   command: (r) => {
@@ -536,7 +536,7 @@ const grokEffort = (model: string, effort: string | null): string | null => {
 const grok: Adapter = {
   label: 'Grok',
   note: 'Grok login (xAI). Cost is list price; on a Grok plan it isn\'t billed. Koji\'s allowlist runs freely, push and deletes are denied, and Grok\'s safety check judges the rest.',
-  caps: { dollarCap: false, allowlist: false, web: true, resume: true, images: false, limits: null, fork: true },
+  caps: { dollarCap: false, allowlist: false, web: true, resume: true, images: false, limits: 'poll', fork: true },
   cmd: GROK_CMD,
   get models() { return Object.keys(grokTable()); },
   quietStderr: /sandbox could not be applied|^warning: /i,

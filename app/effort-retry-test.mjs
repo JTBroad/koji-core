@@ -4,7 +4,7 @@
 //   3. a turn's cost comes from the session's AI credits.
 // Run: node app/effort-retry-test.mjs
 // Puts a fake `copilot` on PATH, runs a chat turn through the real engine against a throwaway KOJI_HOME.
-import { test } from 'node:test';
+import { test, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -83,4 +83,6 @@ test('a turn costs the AI credits it used', () => {
 });
 
 // The engine keeps timers alive; leave once the report has printed.
-test.after(() => setTimeout(() => process.exit(process.exitCode ?? 0), 1500));
+let failed = 0; // the forced exit below comes before the runner sets its own code
+afterEach((t) => { if (!t.passed) { failed = 1; console.error(t.error?.cause ?? t.error); } });
+test.after(() => setTimeout(() => process.exit(failed), 1500));

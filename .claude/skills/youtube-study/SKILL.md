@@ -22,8 +22,8 @@ The user points at a video or audio file and wants the words. Skip everything be
    are no speaker labels and that names and jargon can be misheard.
 
 ## Big batches (many videos, or over an hour of audio)
-In the app, a chat reply stops at 30 minutes. Local whisper runs about 5 min per 20 min of audio, so a batch outlives it.
-Don't sit in a loop waiting for it: the chat will time out. Instead:
+Local whisper runs about 5 min per 20 min of audio, so a batch can take hours.
+Don't sit in a loop waiting for it: background work waits while a chat replies. Instead:
 1. Write a script that skips finished `txt/` files, start it detached, and log to `work/<job>/`.
 2. File a `for: koji` inbox item with the resume command and what "done" looks like (all `txt/` files present, log quiet).
 3. End the reply with what's running and where the results will land. Heartbeats finish the rest.
@@ -35,8 +35,8 @@ with `chat: <id>` and the chat's own model and effort, and post each update line
   Stop at the live edge, `cat` the `.part-FragN` files in numeric order, convert to 16 kHz mono wav, transcribe with a time offset.
 - Transcribe as a harness background job: a detached whisper dies when the chat session restarts.
   If it dies anyway, resume from the last stamp in the txt: `<venv-python> -I <this-skill>/transcribe-resume.py audio.wav txt/<id>.txt <seconds>`. Unattended heartbeats can't start detached jobs (denied); a chat's background job can.
-- Don't wait in the chat for the stream to end. A watcher loop or Monitor holds the chat open, and the app cuts it at 30 minutes:
-  chats have timed out that way. Post the update, set the item's `remind:` to about when the stream should end, and stop.
+- Don't wait in the chat for the stream to end. A watcher loop or Monitor holds the chat open, background work waits for it,
+  and a reply with no output for 2 hours is stopped as stuck. Post the update, set the item's `remind:` to about when the stream should end, and stop.
 - A chat-owned item can also be picked up by an inbox scan. Before grabbing audio, check `txt/` for the newest stamp so two runs don't redo the same part.
 
 ## Lens
@@ -58,6 +58,9 @@ Work in `downloads/youtube-study/<name>/` (any gitignored folder outside this re
      its python (`Scripts/python.exe` on Windows, `bin/python` elsewhere) `-m pip install faster-whisper`.
    - Run: `<venv-python> -I <this-skill>/transcribe.py audio.wav txt/<id>.txt` (faster-whisper `small.en`, int8).
      Delete `audio.wav` after. Whisper adds punctuation but can still mishear names; say so in the summary.
+   **Over about 100 KB** (roughly 2 hours of talk)? Split it before a cheap reader gets it, then run one reader per part, at the same time,
+   each with its own `--pad`. One reader on a whole 180 KB transcript hit its budget and returned nothing; parts cost about $0.02 each.
+   `awk -v o=txt/<id>.part '{n+=length($0)+1; if(!p||n>70000){p++; n=length($0)+1} print > (o p ".txt")}' txt/<id>.txt`
    **Just a summary?** Stop after the transcript: read it (or hand it to Haiku if long) and summarize by section with
    rough timestamps. Spot-check Haiku's quotes and timestamps against the transcript; it has invented some. Deliver
    it as a page, `pages/<slug>.html` (gist box, collapsible sections,

@@ -4,7 +4,8 @@ import { STATE_DIR, KOJI_HOME, readJson, writeJson } from './paths';
 import { getControl, type HeartbeatSettings } from './control';
 import { listInbox, type InboxItem } from './inbox';
 import { holdReason, listProjects, nextTask } from './projects';
-import { readRuns } from './runs';
+import { readRuns, type Run } from './runs';
+import { itemHash } from './scan';
 import { lastUserActivity } from './activity';
 
 // Heartbeat: Koji's own initiative, on a schedule Koji picks.
@@ -70,14 +71,28 @@ const ago = (t: number | null) => {
 
 const daysSince = (ymd: string) => (ymd ? Math.max(0, Math.round((Date.now() - new Date(ymd + 'T12:00:00').getTime()) / 86400_000)) : 0);
 
+/** The user and Koji last talked about it in its thread, and nothing on the task has changed since: no work for a beat. */
+export function settledInThread(slug: string, runs: Run[] = readRuns()): boolean {
+  const last = runs.filter((r) => r.task === slug || (r.job === 'beat' && r.items?.includes(slug))).pop();
+  return !!last?.left && last.left === itemHash(slug);
+}
+
+/** Koji already looked at the task (a beat, or a turn in its thread) and its file hasn't changed since: a beat would only look again. */
+export function nothingNew(slug: string, runs: Run[] = readRuns()): boolean {
+  if (settledInThread(slug, runs)) return true;
+  const last = runs.filter((r) => r.job === 'beat' && r.items?.includes(slug)).pop();
+  try { return !!last && new Date(last.started).getTime() > fs.statSync(path.join(KOJI_HOME, 'inbox', `${slug}.md`)).mtimeMs; } catch { return true; }
+}
+
 /** Koji items that can move now without the user: open, for Koji, not parked or waiting on another task, not
  *  stuck (a beat ran on it and left its file unchanged). One per project path so side-by-side beats never edit the
  *  same code; within a path, the item that waited longest goes first, so projects take turns. The app starts these
- *  without asking the gate: pending items must not hold up other work. */
-export function readyItems(): InboxItem[] {
+ *  without asking the gate: pending items must not hold up other work. `skip`: items with a message waiting in their thread. */
+export function readyItems(skip: Set<string> = new Set()): InboxItem[] {
   const all = listInbox();
   const plist = listProjects();
-  const beats = readRuns().filter((r) => r.job === 'beat');
+  const runs = readRuns();
+  const beats = runs.filter((r) => r.job === 'beat');
   const lastBeat = (slug: string) => {
     const r = beats.filter((x) => x.items?.includes(slug)).pop();
     return r ? new Date(r.started).getTime() : 0;
@@ -86,10 +101,7 @@ export function readyItems(): InboxItem[] {
   const out: InboxItem[] = [];
   const open = all.filter((x) => x.status === 'open' && x.for === 'koji');
   for (const i of open.sort((a, b) => lastBeat(a.slug) - lastBeat(b.slug) || a.created.localeCompare(b.created))) {
-    if (holdReason(i, all, plist)) continue;
-    let mtime = 0;
-    try { mtime = fs.statSync(path.join(KOJI_HOME, 'inbox', `${i.slug}.md`)).mtimeMs; } catch { continue; }
-    if (lastBeat(i.slug) > mtime) continue; // stuck: wait until the item changes
+    if (skip.has(i.slug) || holdReason(i, all, plist) || nothingNew(i.slug, runs)) continue; // nothing new: wait until the item changes
     const where = plist.find((p) => p.name === i.extra?.project)?.path || KOJI_HOME;
     if (paths.has(where)) continue;
     paths.add(where);
@@ -158,7 +170,7 @@ export function buildDigest(): string {
       const lastUpd = i.updates[i.updates.length - 1] ?? '';
       const who = /\(user\)/.test(lastUpd) ? 'user' : 'koji';
       const note = lastUpd.replace(/^\S+\s+(\((user|koji)\):\s*)?/, '').slice(0, 90);
-      const hold = holdReason(i, all, plist);
+      const hold = holdReason(i, all, plist) ?? (i.for === 'koji' && settledInThread(i.slug) ? 'answered in its thread, nothing new' : null);
       return `- [${i.for === 'user' ? 'waiting on user' : 'for Koji'}, ${daysSince(i.created)} d old${i.from ? ', ' + i.from + ' task' : ''}${hold ? ', parked: ' + hold : ''}] ${i.title} (inbox/${i.slug}.md) | last (${who}): ${note}`;
     }),
     `Koji's own open tasks (from: heartbeat): ${ownOpen} of max 3.`,
@@ -200,7 +212,7 @@ export function parseGate(text: string): { decision: 'ok' | 'do'; intent?: strin
  *  sometimes picks these against its rules; a beat on one can only repeat the question. */
 export function waitsOnUser(intent: string, items: InboxItem[] = listInbox()): boolean {
   const named = [...intent.matchAll(/inbox\/([a-z0-9-]+)\.md/g)].map((m) => items.find((i) => i.slug === m[1]));
-  return named.length > 0 && named.every((i) => i?.status === 'open' && i.for === 'user' && !/\(user\)/.test(i.updates[i.updates.length - 1] ?? ''));
+  return named.length > 0 && named.every((i) => i?.status === 'open' && (settledInThread(i.slug) || (i.for === 'user' && !/\(user\)/.test(i.updates[i.updates.length - 1] ?? ''))));
 }
 
 /** "NEXT: 6 check whether the budget got answered" -> hours + reason. */

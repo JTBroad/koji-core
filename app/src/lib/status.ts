@@ -3,7 +3,7 @@ import { engine } from './engine';
 import { STATE_DIR, readJson } from './paths';
 import { getControl, modelEffort } from './control';
 import { harnessList, unusable, HARNESS_IDS, type HarnessId } from './harnesses';
-import { loadUsage, refreshUsage } from './usage';
+import { loadUsage, readingNow, refreshUsage } from './usage';
 import { readRuns, monthSpendUsd, lastRunEnded } from './runs';
 import { listInbox } from './inbox';
 import { loadScanState } from './scan';
@@ -14,7 +14,7 @@ import { awakeState } from './awake';
 /** Everything the Status page shows, in one JSON snapshot. */
 export function statusSnapshot() {
   const control = getControl();
-  void refreshUsage(HARNESS_IDS.filter((id) => control.harnesses[id])); // background, at most every 15 min; shows next refresh
+  void refreshUsage(HARNESS_IDS.filter((id) => control.harnesses[id])); // background, at most every 15 min; the page looks again while it runs
   const cycle = (job: 'dream' | 'improve') => ({
     ...control[job],
     lastDone: engine.lastDone(job)?.toISOString() ?? null,
@@ -28,6 +28,7 @@ export function statusSnapshot() {
     receipt: buildReceipt(),
     harnesses: harnessList(control.harnesses),
     usage: loadUsage(),
+    usageReading: readingNow(),
     modelEffort: modelEffort(),
     current: engine.current ? { run: engine.current.run, log: engine.current.log.slice(-100) } : null,
     awake: awakeState(), // keep-awake while working: held, releasing, or off

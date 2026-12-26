@@ -89,7 +89,7 @@ export function blockedBy(item: InboxItem, items: InboxItem[]): string[] {
 /** A project's next task: its oldest open item that isn't blocked. */
 export function nextTask(name: string, items: InboxItem[]): InboxItem | undefined {
   return items
-    .filter((i) => i.extra?.project === name && i.status === 'open' && !blockedBy(i, items).length)
+    .filter((i) => i.extra?.project === name && i.status === 'open' && i.from !== 'thread' && !blockedBy(i, items).length)
     .sort((a, b) => a.created.localeCompare(b.created) || a.slug.localeCompare(b.slug))[0];
 }
 

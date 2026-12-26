@@ -192,7 +192,7 @@ const name = agentName();
         try {
           const j = await post('/api/inbox', { action: 'create', title: (tag + text).slice(0, 200), for: 'koji', body: `About [[${slug}]] (\`${path}\`).${text.length > 200 ? `\n\n${text}` : ''}` });
           q.value = ''; grow();
-          toast('Filed in the Inbox', { label: 'Open', run: () => { location.href = `/inbox?i=${j.slug}`; } });
+          toast('Added to your threads', { label: 'Open', run: () => { location.href = `/chat?task=${j.slug}`; } });
         } catch (e) { toast((e as Error).message); }
         busy = false;
       }

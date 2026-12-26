@@ -1,10 +1,12 @@
 import type { APIRoute } from 'astro';
-import { listChats, createChat, checkFolder, setChatFolder, moveChat, suggestFolders, setChatDir, renameChat, setArchived, setPinned, setChatProject, getChat, readMessages, switchChat, previewOf, searchChats, sideBlocker, createSideChat, detachSideChat, forkBlocker, forkChat, createAlongside, wantsAlongside, deleteChat, freshStart, mainThread, rolloverReason, type HarnessId } from '../../../lib/chats';
+import { listChats, createChat, checkFolder, setChatFolder, moveChat, suggestFolders, setChatDir, renameChat, setArchived, setPinned, setChatProject, getChat, readMessages, switchChat, previewOf, searchChats, sideBlocker, createSideChat, detachSideChat, forkBlocker, forkChat, createAlongside, wantsAlongside, deleteChat, freshStart, mainThread, rolloverReason, setVoice, type HarnessId } from '../../../lib/chats';
 import { harnessList, unusable, ADAPTERS, HARNESS_IDS } from '../../../lib/harnesses';
 import { engine } from '../../../lib/engine';
 import { modelEffort, EFFORTS, getControl } from '../../../lib/control';
 import { branchOf } from '../../../lib/git';
 import { listQueue, enqueue, unqueue } from '../../../lib/queue';
+import { closeTasks, queuedTasks } from '../../../lib/task-threads';
+import { taskRows, searchTasks } from '../../../lib/task-rows';
 import { limitedHarnesses } from '../../../lib/runs';
 import { fallbackFor } from '../../../lib/fallback';
 import { listProjects, briefOf, briefStamp } from '../../../lib/projects';
@@ -19,14 +21,8 @@ function harnessesNow() {
 
 // Start a chat turn now, or queue it if there's no room (or earlier messages are waiting).
 function sendOrQueue(id: string, message: string) {
-  if (engine.blockedFor('chat', id) || listQueue().some((q) => q.chatId === id)) {
-    enqueue(id, message);
-    engine.drainQueue(); // the oldest may be able to start right away
-    engine.emit('change');
-    return json({ ok: true, queued: true });
-  }
-  const err = engine.run('chat', 'manual', { chatId: id, message });
-  return err ? json({ error: err }, 409) : json({ ok: true });
+  const r = engine.sendOrQueue(id, message);
+  return r.error ? json({ error: r.error }, 409) : json({ ok: true, ...r });
 }
 
 // Run a message side by side with this chat's reply: a forked chat that reports back here. If it can't start, the message waits in the queue.
@@ -44,9 +40,9 @@ const json = (data: unknown, status = 200) =>
   new Response(JSON.stringify(data), { status, headers: { 'content-type': 'application/json' } });
 
 export const GET: APIRoute = ({ url }) => {
-  // ?q=words: just the ids of chats whose messages match, for the list's search box
+  // ?q=words: just the ids of chats whose messages match, and the tasks that do, for the list's search box
   const q = url.searchParams.get('q');
-  if (q !== null) return json({ ids: searchChats(q.slice(0, 200)) });
+  if (q !== null) return json({ ids: searchChats(q.slice(0, 200)), tasks: searchTasks(q.slice(0, 200)) });
   // ?brief=<project>: projects/<name>/brief.md as HTML, for the Brief panel
   const brief = url.searchParams.get('brief');
   if (brief !== null) {
@@ -55,6 +51,8 @@ export const GET: APIRoute = ({ url }) => {
   }
   const replying = engine.chatsReplying;
   const chats = listChats();
+  // Tasks a run is on now: a beat's items, or a reply in the task's thread
+  const working = new Set([...engine.active.values()].flatMap((a) => (a.run.job === 'beat' ? a.run.items ?? [] : a.run.job === 'chat' ? chats.find((c) => c.id === a.run.items?.[0])?.task ?? [] : [])));
   return json({
     chats: chats.map((c) => ({ ...c, preview: previewOf(c), ...(c.folder ? { branch: branchOf(c.folder) } : {}) })),
     folderSuggestions: suggestFolders([...new Set(chats.map((c) => c.folder).filter((f): f is string => !!f))]),
@@ -67,6 +65,8 @@ export const GET: APIRoute = ({ url }) => {
     alongside: getControl().alongside !== false,
     // Cards in the chat list: name, status, and the goal's first line as the "where it stands" line
     projects: listProjects().map((p) => ({ name: p.name, status: p.status, line: p.goal.trim().split(/\s*\n/)[0].slice(0, 140), briefAt: briefStamp(p.name) })),
+    // The new list's tasks (scripts/one-list.ts)
+    tasks: taskRows(working, queuedTasks()),
     // The Yes / No strip at the top of the list
     suggestions: openSuggestions(),
   });
@@ -143,7 +143,13 @@ export const POST: APIRoute = async ({ request }) => {
   if (b.action === 'archive') {
     // Hide (or restore) one or more chats. Reversible; nothing is deleted.
     const ids = Array.isArray(b.ids) ? b.ids.map(String).slice(0, 500) : [];
-    return json({ ok: true, changed: setArchived(ids, b.archived !== false) });
+    // A task's thread: archiving it marks the task done, restoring reopens it.
+    const tasks = closeTasks(ids, b.archived !== false);
+    const changed = setArchived(ids, b.archived !== false);
+    if (tasks.paths.length) engine.commitOrQueue(tasks.paths, `inbox: ${tasks.slugs.length === 1 ? tasks.slugs[0] : `${tasks.slugs.length} tasks`} ${b.archived !== false ? 'done' : 'reopened'} from the chat list via app`);
+    for (const s of tasks.slugs) engine.markInboxChanged(s);
+    engine.emit('change');
+    return json({ ok: true, changed, tasks: tasks.slugs.length, next: tasks.next });
   }
   if (b.action === 'pin') {
     // Pin (or unpin) chats to the top of the list. Reversible.
@@ -213,6 +219,7 @@ export const POST: APIRoute = async ({ request }) => {
     if (!sendTo) return json({ error: 'Chat not found.' }, 404);
     const message = String(b.message ?? '').slice(0, 50_000);
     if (!message.trim()) return json({ error: 'Empty message.' }, 400);
+    setVoice(id, b.voice === true); // from voice mode: the reply starts with a spoken part
     if (sendTo.archived) setArchived([id], false); // talking to it again brings it back to the list
     // A main thread rolls over between turns: a fresh session that starts from the project brief plus a short catch-up
     const roll = !engine.chatsReplying.includes(id) && !listQueue().some((q) => q.chatId === id) ? rolloverReason(sendTo) : null;

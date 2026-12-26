@@ -60,7 +60,7 @@ fs.writeFileSync(path.join(archive, `${chatId}.jsonl`), [
 
 // Onboard the scratch instance to get a session cookie.
 const pw = 'escape-test-' + Math.random().toString(36).slice(2);
-const form = new URLSearchParams({ name: 'Scratch', password: pw, confirm: pw });
+const form = new URLSearchParams({ name: 'Scratch', password: pw, confirm: pw, timeZone: 'America/New_York' });
 const res = await fetch(new URL('/api/setup', base), { method: 'POST', body: form, redirect: 'manual', headers: { origin: new URL(base).origin } });
 const session = (res.headers.get('set-cookie') ?? '').match(/^([^=]+)=([^;]+)/);
 if (!session) {
@@ -144,22 +144,22 @@ const view = await evaluate(`new Promise(async (done) => {
   const wait = (ms) => new Promise((r) => setTimeout(r, ms));
   document.querySelector('[data-zoom]').click();
   await wait(300);
-  const f = document.querySelector('#viewer-scroll iframe');
+  const f = document.querySelector('[data-v="scroll"] iframe');
   const sandbox = f?.getAttribute('sandbox');
-  for (let i = 0; i < 6; i++) document.getElementById('zoom-in').click();
-  const top = [document.getElementById('zoom-reset').textContent, f.style.transform];
-  for (let i = 0; i < 9; i++) document.getElementById('zoom-out').click();
-  const low = [document.getElementById('zoom-reset').textContent, f.style.transform];
-  document.getElementById('zoom-reset').click();
-  const reset = document.getElementById('zoom-reset').textContent;
-  document.getElementById('viewer-close').click();
-  done({ sandbox, top, low, reset, closed: !document.querySelector('#viewer-scroll iframe') });
+  for (let i = 0; i < 6; i++) document.querySelector('[data-v="in"]').click();
+  const top = [document.querySelector('[data-v="reset"]').textContent, f.style.transform];
+  for (let i = 0; i < 9; i++) document.querySelector('[data-v="out"]').click();
+  const low = [document.querySelector('[data-v="reset"]').textContent, f.style.transform];
+  document.querySelector('[data-v="reset"]').click();
+  const reset = document.querySelector('[data-v="reset"]').textContent;
+  document.querySelector('[data-v="close"]').click();
+  done({ sandbox, top, low, reset, closed: !document.querySelector('[data-v="scroll"] iframe') });
 })`);
 // Minimize survives a reload (localStorage, this browser only).
 await evaluate(`document.querySelector('[data-card]').click()`);
 await send('Page.reload');
 await new Promise((r) => setTimeout(r, 2000));
-const stayed = await evaluate(`({ frames: document.querySelectorAll('#thread iframe').length, label: document.querySelector('[data-card]')?.textContent })`);
+const stayed = await evaluate(`({ frames: document.querySelectorAll('#thread iframe').length, label: document.querySelector('[data-card]')?.title })`);
 
 const leaked = apiRequests.filter((r) => cookieSent.includes(r)).length;
 const checks = {

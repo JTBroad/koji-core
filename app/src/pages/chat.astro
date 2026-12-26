@@ -3,10 +3,11 @@ import Layout from '../layouts/Layout.astro';
 import { agentName } from '../lib/identity';
 const name = agentName();
 ---
-<Layout title="Koji · Chat" wide>
-  <div class="md:grid md:grid-cols-[240px_1fr] md:gap-6">
-    <!-- Chat list: its own screen on phones, a sidebar on wide screens -->
-    <aside id="side" class="md:sticky md:top-16 md:-mt-3 md:block md:max-h-[calc(100dvh-5rem)] md:self-start md:overflow-y-auto">
+<Layout title="Koji · Chat" full>
+  <div id="cols" class="md:grid md:grid-cols-[16rem_1fr] md:gap-6">
+    <!-- Chat list: its own screen on phones, a sidebar against the left edge on wide screens, from the nav to the bottom
+         (the negative margins cancel main's padding) -->
+    <aside id="side" class="md:sticky md:top-(--nav) md:-mt-5 md:-mb-(--main-pb) md:-ml-4 md:block md:h-[calc(100dvh-var(--nav))] md:self-start md:overflow-y-auto md:border-r md:border-stone-200 md:p-3 md:dark:border-stone-800">
       <div class="mb-2 flex items-center gap-2">
         <h1 class="mr-auto font-semibold md:hidden">Chats</h1>
         <button id="new-btn" class="btn btn-soft md:flex-1">+ New chat</button>
@@ -16,6 +17,7 @@ const name = agentName();
           <div id="list-menu-panel" class="absolute right-0 top-full z-40 mt-1 hidden w-44 rounded-xl border border-stone-200 bg-white py-1 text-sm shadow-lg dark:border-stone-700 dark:bg-stone-900">
             <button type="button" id="select-btn" class="menu-item" title="Pick several chats to archive or delete">Select</button>
             <button type="button" id="archived-btn" class="menu-item hidden" title="Show or hide archived chats"></button>
+            <button type="button" id="one-btn" class="menu-item"></button>
           </div>
         </div>
       </div>
@@ -29,11 +31,13 @@ const name = agentName();
       </div>
       <!-- Koji's project suggestions: Yes files the chats (making the project if it's new), No is remembered -->
       <div id="suggest" class="mb-2 space-y-2 empty:hidden"></div>
+      <!-- The new list's groups: Upcoming and Needs you (scripts/one-list.ts). Empty on the classic list. -->
+      <div id="one" class="-mx-4 md:mx-0"></div>
       <nav id="list" class="-mx-4 divide-y divide-stone-200 md:mx-0 md:space-y-0.5 md:divide-y-0 dark:divide-stone-800"></nav>
     </aside>
 
-    <!-- One centered column: header, messages, composer -->
-    <section id="main" class="mx-auto hidden min-h-[calc(100dvh-var(--nav)-1.25rem-var(--main-pb))] w-full min-w-0 max-w-3xl flex-col md:flex">
+    <!-- Header, messages, composer: all the width beside the list (a new chat's start screen stays centered, see global.css) -->
+    <section id="main" class="mx-auto hidden min-h-[calc(100dvh-var(--nav)-1.25rem-var(--main-pb))] w-full min-w-0 flex-col md:flex">
       <!-- Stays pinned under the nav so the back button and title are always in reach -->
       <header class="subhead -mt-5 py-1 md:mx-0 md:px-0 md:py-2">
         <button id="back" class="back md:hidden" aria-label="All chats">‹</button>
@@ -41,22 +45,36 @@ const name = agentName();
           <h1 id="title" class="cursor-pointer truncate font-semibold"></h1>
           <p id="sub" class="text-xs text-stone-500 max-md:hidden"></p>
         </div>
+        <!-- A task's own actions (scripts/one-list.ts): words on wide screens, icons on phones -->
+        <div id="task-acts" class="relative ml-auto hidden shrink-0 items-center [&:not(.hidden)]:flex">
+          <button type="button" id="task-done" class="task-act" aria-label="Done"><svg viewBox="0 0 24 24" class="size-5" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12.5l4.5 4.5L19 7.5" /></svg><span class="max-md:hidden">Done</span></button>
+          <button type="button" id="task-later" class="task-act" aria-label="Later" aria-expanded="false" title="Put it away until a day you pick"><svg viewBox="0 0 24 24" class="size-5" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="8.5" /><path d="M12 7.5V12l3 2" /></svg><span class="max-md:hidden">Later</span></button>
+          <button type="button" id="task-reopen" class="task-act" title="It was done: open it again">Reopen</button>
+          <div id="later-panel" class="absolute right-0 top-full z-40 mt-1 hidden w-64 max-w-[calc(100vw-2rem)] rounded-xl border border-stone-200 bg-white py-1 text-sm shadow-lg dark:border-stone-700 dark:bg-stone-900"></div>
+        </div>
         <!-- One "⋯" menu keeps the title's row free (the phone cut titles short); on phones it also holds the message count and cost -->
-        <div id="chat-menu" class="relative ml-auto hidden shrink-0">
+        <div id="chat-menu" class="relative ml-auto hidden shrink-0 [#task-acts:not(.hidden)+&]:ml-0">
           <button type="button" id="menu-toggle" class="icon-btn" aria-label="Chat actions" aria-expanded="false" title="Folders, rename, archive, delete"><svg viewBox="0 0 24 24" class="size-5" fill="currentColor" aria-hidden="true"><circle cx="5" cy="12" r="1.6" /><circle cx="12" cy="12" r="1.6" /><circle cx="19" cy="12" r="1.6" /></svg></button>
           <div id="menu-panel" class="absolute right-0 top-full z-40 mt-1 hidden w-40 rounded-xl border border-stone-200 bg-white py-1 text-sm shadow-lg dark:border-stone-700 dark:bg-stone-900">
-            <p id="sub-menu" class="mb-1 border-b border-stone-200 px-3 pb-2 pt-1 text-xs text-stone-500 md:hidden dark:border-stone-800"></p>
+            <p id="sub-menu" class="empty:hidden mb-1 border-b border-stone-200 px-3 pb-2 pt-1 text-xs text-stone-500 md:hidden dark:border-stone-800"></p>
             <button type="button" id="side-chat" class="menu-item hidden" title="Ask a quick question that knows this chat, without adding to it">Side question</button>
             <button type="button" id="fresh-chat" class="menu-item hidden" title="Keep this chat, but start a new session: the next reply gets a short catch-up instead of re-reading everything">Fresh start</button>
             <button type="button" id="fork-chat" class="menu-item hidden" title="A new chat with this conversation so far. Try another direction; this one stays as it is">Fork</button>
             <button type="button" id="folders-open" class="menu-item" title="The folder this chat works in, and extra folders it can also read and edit">Folders…</button>
             <button type="button" id="pin-chat" class="menu-item" title="Keep this chat at the top of the list (in a main thread: its project's card)">Pin to top</button>
             <button type="button" id="brief-open" class="menu-item hidden" title="Show this project's brief (its short current state) in a panel on the right">Brief</button>
+            <a id="task-open" class="menu-item hidden" title="The task this chat belongs to: its details, choices and history">Open task</a>
+            <button type="button" id="task-run" class="menu-item hidden" title="Work on this task now, in the background. The result lands here">Run now</button>
+            <button type="button" id="task-wake" class="menu-item hidden" title="Bring it back from Later now">Bring back now</button>
+            <button type="button" id="task-when" class="menu-item hidden" title="A reminder, or for Koji's tasks when to run, once or repeating">Schedule…</button>
+            <button type="button" id="task-stop" class="menu-item hidden" title="No more rounds after this one">Stop repeating</button>
+            <button type="button" id="proj-status" class="menu-item hidden" title="Whether work goes on in this project">Project status…</button>
             <button type="button" id="project-open" class="menu-item" title="File this chat under a project, so it nests on that project's card in the list">Project…</button>
             <button type="button" id="rename-chat" class="menu-item" title="Rename this chat (empty name = automatic name)">Rename</button>
             <button type="button" id="archive-chat" class="menu-item" title="Hide this chat from the list (nothing is deleted)">Archive</button>
             <button type="button" id="delete-chat" class="menu-item text-red-600 dark:text-red-400" title="Delete this chat and its uploads">Delete</button>
           </div>
+          <div id="when-panel" class="absolute right-0 top-full z-40 mt-1 hidden w-80 max-w-[calc(100vw-2rem)] rounded-2xl border border-stone-200 bg-white p-2 text-sm shadow-lg dark:border-stone-700 dark:bg-stone-900"></div>
           <div id="projects-panel" class="absolute right-0 top-full z-40 mt-1 hidden max-h-80 w-60 max-w-[calc(100vw-2rem)] overflow-y-auto rounded-2xl border border-stone-200 bg-white py-1 text-sm shadow-lg dark:border-stone-700 dark:bg-stone-900"></div>
           <!-- Folders live here, not in the model picker: where a chat works is a chat setting, not a model choice. The inputs stay in the composer form via form="composer". -->
           <div id="folders-panel" class="absolute right-0 top-full z-40 mt-1 hidden w-72 max-w-[calc(100vw-2rem)] space-y-2 rounded-2xl border border-stone-200 bg-white p-3 text-xs text-stone-500 shadow-lg dark:border-stone-700 dark:bg-stone-900">
@@ -71,6 +89,8 @@ const name = agentName();
         <p class="text-lg font-medium">What are we working on?</p>
       </div>
 
+      <!-- The new list: the task this thread belongs to (details and history), folded once there are messages -->
+      <div id="task-card" class="empty:hidden"></div>
       <div id="thread" class="flex-1 space-y-5 pb-4 pt-3"></div>
 
       <!-- Side question: its own chat, forked from this one on its first turn, so it knows the context and this thread stays as it is.
@@ -95,7 +115,9 @@ const name = agentName();
       <form id="composer" class="sticky bottom-0 bg-stone-50 pb-[max(0.75rem,env(safe-area-inset-bottom))] dark:bg-stone-950">
         <!-- Scrolled up? One tap back to the bottom; it also says what waits there (working, queued) -->
         <button type="button" id="jump" class="jump hidden"></button>
-        <div class="composer relative">
+        <!-- A task's answer buttons -->
+        <div id="picks" class="flex flex-wrap gap-2 pb-2 empty:hidden"></div>
+        <div id="msg-box" class="composer relative">
           <div id="refs" class="absolute bottom-full left-0 right-0 z-10 mb-1 hidden max-h-64 overflow-y-auto rounded-lg border border-stone-200 bg-white text-sm shadow-lg dark:border-stone-700 dark:bg-stone-900"></div>
           <textarea id="msg" name="message" rows="1" class="sm:min-h-15" placeholder={`Message ${name}… / for skills, : to paste one`}></textarea>
           <div class="flex items-center gap-1">
@@ -103,6 +125,7 @@ const name = agentName();
             <button id="attach" type="button" class="icon-btn" aria-label="Attach files" title="Attach files"><svg viewBox="0 0 24 24" class="size-4.5" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 11.5l-8.6 8.6a5.5 5.5 0 0 1-7.8-7.8l8.6-8.6a3.7 3.7 0 0 1 5.2 5.2l-8.6 8.6a1.8 1.8 0 0 1-2.6-2.6l8-8" /></svg></button>
             <button id="mic" type="button" class="icon-btn hidden" aria-label="Voice typing" title="Voice typing: tap to start, tap again to stop"></button>
             <button id="mic-cancel" type="button" class="hidden px-2 text-xs text-stone-500 underline" title="Discard the recording">Cancel</button>
+            <button id="voice-on" type="button" class="icon-btn hidden" aria-label="Voice mode" title="Voice mode: talk, and hear the answers"></button>
             <!-- One pill shows harness · model and the effort word; tapping it opens the pickers -->
             <span class="flex-1"></span>
             <span id="meter" class="hidden shrink-0 max-sm:hidden items-center gap-1.5 px-1 text-[11px] tabular-nums text-stone-400 dark:text-stone-600" title="Context: how much of the model's memory this chat uses"><span class="h-1 w-8 overflow-hidden rounded-full max-sm:hidden bg-stone-200 dark:bg-stone-800"><span id="meter-fill" class="block h-full rounded-full bg-stone-400 dark:bg-stone-500"></span></span><span id="meter-text"></span></span>
@@ -118,13 +141,74 @@ const name = agentName();
             <button id="send" type="submit" class="send" aria-label="Send">↑</button>
           </div>
         </div>
+        <!-- Voice mode (scripts/voice-mode.ts): takes the message box's place while it's on -->
+        <div id="voice-modes" class="voice-modes hidden" role="group" aria-label="How to talk">
+          <button type="button" data-free="0" title="Tap the mic, talk, tap to send">Tap to talk</button>
+          <button type="button" data-free="1" title="The mic stays on: just talk, and talk over me to cut in">Hands-free</button>
+        </div>
+        <div id="voice-bar" class="voice-bar hidden" role="group" aria-label="Voice mode">
+          <button type="button" id="voice-left" class="voice-side"></button>
+          <div class="min-w-0 flex-1 text-center">
+            <canvas id="voice-wave" class="block h-5 w-full sm:h-7" aria-hidden="true"></canvas>
+            <div class="flex flex-wrap items-center justify-center gap-1 text-xs text-stone-500 sm:flex-nowrap dark:text-stone-400"><span id="voice-state" class="truncate max-sm:w-full" role="status"></span><select id="voice-pick" class="voice-pick" aria-label="Voice" title="Switch voices"></select><select id="voice-speed" class="voice-pick" aria-label="Talking speed" title="How fast I talk"></select></div>
+          </div>
+          <button type="button" id="voice-talk" class="voice-talk"></button>
+          <button type="button" id="voice-end" class="voice-side" aria-label="End voice mode" title="End voice mode"><svg viewBox="0 0 24 24" class="size-4.5" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18" /></svg></button>
+        </div>
       </form>
+      <!-- The new list: what's typed becomes a task instead (scripts/new-task.ts) -->
+      <div id="new-acts" class="hidden">
+        <div class="flex justify-center gap-1">
+          <button type="button" id="new-remind" class="task-act aria-pressed:bg-stone-200 aria-pressed:text-stone-900 dark:aria-pressed:bg-stone-800 dark:aria-pressed:text-stone-100" aria-pressed="false" title="A push on your phone at a time you pick, or just a to-do">Remind me</button>
+          <button type="button" id="new-run" class="task-act aria-pressed:bg-stone-200 aria-pressed:text-stone-900 dark:aria-pressed:bg-stone-800 dark:aria-pressed:text-stone-100" aria-pressed="false" title={`${name} does it in the background, at a time you pick or when there's room`}>Run later</button>
+        </div>
+        <div id="new-when" class="mx-auto mt-2 hidden max-w-sm rounded-2xl border border-stone-200 bg-white p-3 text-sm dark:border-stone-700 dark:bg-stone-900"></div>
+      </div>
       <nav id="starters" class="mt-3 hidden space-y-1" aria-label="Starters"></nav>
+    </section>
+
+    <!-- One at a time (scripts/stack.ts): what needs you, one question per screen -->
+    <section id="stack" class="mx-auto hidden min-h-[calc(100dvh-var(--nav)-1.25rem-var(--main-pb))] w-full min-w-0 max-w-2xl flex-col" aria-label="One at a time">
+      <header class="subhead -mt-5 py-1 md:mx-0 md:px-0 md:py-2">
+        <button type="button" id="stack-back" class="back" aria-label="Back to the list">‹</button>
+        <h1 id="stack-n" class="font-semibold tabular-nums"></h1>
+        <span id="stack-pips" class="ml-auto flex gap-1" aria-hidden="true"></span>
+      </header>
+      <article id="stack-card" tabindex="-1" class="my-auto min-w-0 pb-6 outline-none"></article>
+      <div id="stack-foot" class="sticky bottom-0 z-10 bg-stone-50 before:pointer-events-none before:absolute before:inset-x-0 before:bottom-full before:h-8 before:bg-linear-to-t before:from-stone-50 before:to-transparent dark:before:from-stone-950 pb-[max(0.5rem,env(safe-area-inset-bottom))] pt-2 dark:bg-stone-950">
+        <div id="stack-picks" class="space-y-2 pb-2.5 empty:hidden"></div>
+        <form id="stack-form" class="composer flex items-end">
+          <textarea id="stack-msg" rows="1" class="max-h-32!" aria-label="Answer in your own words"></textarea>
+          <button type="submit" class="send" aria-label="Send">↑</button>
+        </form>
+        <div class="mt-1 flex justify-between">
+          <button type="button" id="stack-prev" class="task-act disabled:opacity-40">Previous</button>
+          <div class="relative">
+            <button type="button" id="stack-later" class="task-act" aria-expanded="false" title="Put it away until a day you pick"><svg viewBox="0 0 24 24" class="size-5" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="8.5" /><path d="M12 7.5V12l3 2" /></svg>Later</button>
+            <div id="stack-later-panel" class="absolute bottom-full left-1/2 z-40 mb-1 hidden w-64 max-w-[calc(100vw-2rem)] -translate-x-1/2 rounded-xl border border-stone-200 bg-white py-1 text-sm shadow-lg dark:border-stone-700 dark:bg-stone-900"></div>
+          </div>
+          <button type="button" id="stack-open" class="task-act" title="Its whole history, and room to talk it over">Open thread</button>
+          <button type="button" id="stack-skip" class="task-act disabled:opacity-40" title="Leave it for now; nothing changes">Skip</button>
+        </div>
+        <p class="pt-1 text-center text-xs text-stone-500 max-md:hidden pointer-coarse:hidden">Keys: 1 to 3 answer, L later, ← → move, Esc leaves</p>
+      </div>
+    </section>
+
+    <!-- Calendar (scripts/calendar.ts): when each task comes back, runs or is due -->
+    <section id="cal" class="hidden w-full min-w-0 pb-8" aria-label="Calendar">
+      <header class="subhead -mt-5 py-1 md:mx-0 md:px-0 md:py-2">
+        <button type="button" id="cal-back" class="back" aria-label="Back to the list">‹</button>
+        <h1 id="cal-title" class="mr-auto font-semibold" aria-live="polite"></h1>
+        <button type="button" id="cal-today" class="task-act">Today</button>
+        <button type="button" id="cal-prev" class="task-act disabled:opacity-30" aria-label="Previous month"><svg viewBox="0 0 24 24" class="size-5" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m15 6-6 6 6 6" /></svg></button>
+        <button type="button" id="cal-next" class="task-act" aria-label="Next month"><svg viewBox="0 0 24 24" class="size-5" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9 6 6 6-6 6" /></svg></button>
+      </header>
+      <div id="cal-body"></div>
     </section>
   </div>
 
   <!-- Brief panel: the project's brief.md, sliding in from the right. Close with ×, Escape, or the menu item again -->
-  <aside id="brief-panel" aria-label="Project brief" aria-hidden="true" class="fixed inset-y-0 right-0 z-50 flex w-full max-w-md translate-x-full flex-col border-l border-stone-200 bg-white shadow-2xl transition-transform duration-200 ease-out motion-reduce:transition-none dark:border-stone-800 dark:bg-stone-950">
+  <aside id="brief-panel" aria-label="Project brief" aria-hidden="true" class="fixed inset-y-0 right-0 z-50 flex w-full max-w-md translate-x-full flex-col border-l border-stone-200 bg-white shadow-2xl aria-hidden:shadow-none transition-transform duration-200 ease-out motion-reduce:transition-none dark:border-stone-800 dark:bg-stone-950">
     <div class="flex items-center gap-2 border-b border-stone-200 px-4 py-3 dark:border-stone-800">
       <div class="min-w-0 flex-1"><p class="truncate font-semibold">Brief · <span id="brief-name"></span></p><p id="brief-sub" class="truncate text-xs text-stone-500"></p></div>
       <button type="button" id="brief-close" class="icon-btn" aria-label="Close brief" title="Close">✕</button>
@@ -139,19 +223,27 @@ const name = agentName();
     import { fallbackFor } from '../lib/fallback';
     import { openPageViewer, setViewerSend } from '../scripts/page-viewer';
     import { speak, stop as stopSpeaking, canSpeak } from '../scripts/speak';
+    import { mountVoice } from '../scripts/voice-mode';
+    import { hideTags, type Line } from '../lib/say';
     import { looksSecret, originalText } from '../scripts/broadcast';
     import { copyAgentPrompt } from '../scripts/agent-prompt';
+    import { oneOn, firstVisit, oneSince, setOne, mountOneList, groupsHtml, markHtml, taskRowHtml, cardHtml, choicesHtml, markHint, answerTask, type TaskItem } from '../scripts/one-list';
+    import { mountStack } from '../scripts/stack';
+    import { mountNewTask } from '../scripts/new-task';
+    import { mountCalendar } from '../scripts/calendar';
+    import { bucketOf, type TaskRow } from '../lib/one-list';
+    import type { Runner } from '../scripts/picker';
 
     const SPEAKER_ICON = '<svg viewBox="0 0 24 24" class="size-3.5" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M11 5 6 9H3v6h3l5 4z"/><path d="M15.5 8.5a5 5 0 0 1 0 7"/><path d="M18.5 5.5a9 9 0 0 1 0 13"/></svg>';
     const STOP_SPEAK_ICON = '<svg viewBox="0 0 24 24" class="size-3.5" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="6" y="6" width="12" height="12" rx="2"/></svg>';
 
-    type Chat = { id: string; title: string; preview?: string; harness: string; model: string; effort: string | null; updated: string; turns: number; costUsd: number; folder?: string; dirs?: string[]; branch?: string | null; archived?: boolean; openedFrom?: string; sideOf?: string; project?: string; main?: boolean; pinned?: boolean; openedAt?: string; carry?: string; alongsideOf?: string; landed?: boolean };
+    type Chat = { id: string; title: string; preview?: string; harness: string; model: string; effort: string | null; updated: string; turns: number; costUsd: number; folder?: string; task?: string; dirs?: string[]; branch?: string | null; archived?: boolean; openedFrom?: string; sideOf?: string; project?: string; main?: boolean; pinned?: boolean; openedAt?: string; carry?: string; alongsideOf?: string; landed?: boolean };
     type Proj = { name: string; status: string; line: string; briefAt?: string };
     let projects: Proj[] = [];
     let briefShown: { project: string; at: string } | null = null; // the Brief panel's project and file stamp (null: closed)
     type Sug = { id: string; kind: "new" | "move"; project: string; chats: string[]; why: string };
     let suggestions: Sug[] = [];
-    type Msg = { time: string; role: 'user' | 'assistant' | 'error' | 'note'; text: string; html?: string; steps?: string[]; stepCount?: number; harness?: string; model?: string; effort?: string | null; costUsd?: number | null; ctx?: number; limited?: boolean; limitResetAt?: string | null; restart?: boolean; link?: string; alongside?: string; asked?: string; fold?: boolean };
+    type Msg = { time: string; role: 'user' | 'assistant' | 'error' | 'note'; text: string; ran?: boolean; html?: string; steps?: string[]; stepCount?: number; harness?: string; model?: string; effort?: string | null; costUsd?: number | null; ctx?: number; limited?: boolean; limitResetAt?: string | null; restart?: boolean; link?: string; alongside?: string; asked?: string; fold?: boolean; reply?: boolean; said?: Line[] };
 
     let chats: Chat[] = [];
     let harnesses: { id: string; label: string; enabled: boolean; available: boolean; limited?: boolean; why: string; note: string; caps: Caps; models: string[] }[] = [];
@@ -161,6 +253,11 @@ const name = agentName();
     let queue: { id: string; chatId: string; message: string; at: string }[] = [];
     let alongsideOn = true; // the Run alongside button + trigger words (alongside in state/control.json)
     let current: string | null = new URLSearchParams(location.search).get('id');
+    // The new list: every task, the open task that has no chat yet (?task=<slug>), and the open thread's task with its text
+    let tasks: TaskRow[] = [], fromServer: TaskRow[] = []; // tasks = the server's rows with answers still held for Undo laid over them
+    let taskOnly: string | null = current ? null : new URLSearchParams(location.search).get('task');
+    let item: TaskItem | null = null;
+    let runDefault: Runner = { harness: 'claude', model: '', effort: '' };
     let composingNew = false; // phones: the New chat screen is open
     let messages: Msg[] = [];
     let speakingIndex: number | null = null; // the reply being read aloud, if any
@@ -214,17 +311,26 @@ const name = agentName();
       (!!c.alongsideOf && !c.project && chats.some((m) => m.id === c.alongsideOf));
     // Search: title and last-reply preview match at once; the server adds chats whose older messages match.
     let query = '';
-    let deepHits: { q: string; ids: Set<string> } | null = null;
+    let deepHits: { q: string; ids: Set<string>; tasks: Set<string> } | null = null;
     const matches = (c: Chat) => {
       if (!query) return true;
       const words = query.toLowerCase().split(/\s+/).filter(Boolean);
       const hay = `${c.title}\n${c.preview ?? ''}`.toLowerCase();
       return words.every((w) => hay.includes(w)) || (deepHits?.q === query && deepHits.ids.has(c.id));
     };
+    const taskMatches = (t: TaskRow) => !query || query.toLowerCase().split(/\s+/).filter(Boolean).every((w) => t.title.toLowerCase().includes(w)) || (deepHits?.q === query && deepHits.tasks.has(t.slug));
+    /** Tasks with no thread in this view (none yet, or it's on the other side of Archived): rows of their own. */
+    const looseTasks = (archived: boolean) => tasks.filter((t) => !(t.mark && t.status === 'done') && (t.status === 'done') === archived && !chats.some((c) => c.task === t.slug && !!c.archived === archived));
     const shownChats = () => chats.filter((c) => !!c.archived === showArchived && !isSide(c) && matches(c));
 
     function renderList() {
-      const nArch = chats.filter((c) => c.archived).length;
+      const one = oneOn(), now = Date.now();
+      $('cols').classList.toggle('one-cols', one);
+      ($('search') as HTMLInputElement).placeholder = one ? 'Search' : 'Search chats';
+      $('one-btn').textContent = one ? 'Use the classic list' : 'Use the new list';
+      $('one-btn').title = one ? 'Back to chats only; tasks stay on the Inbox page' : 'Tasks and chats in one list: Upcoming, Needs you, then threads';
+      const taskOf = new Map(one ? tasks.map((t) => [t.slug, t]) : []);
+      const nArch = chats.filter((c) => c.archived).length + (one ? looseTasks(true).length : 0);
       if (!nArch) showArchived = false;
       $('archived-btn').classList.toggle('hidden', !nArch);
       $('archived-btn').textContent = showArchived ? '‹ Back to chats' : `Archived (${nArch})`;
@@ -236,9 +342,16 @@ const name = agentName();
       ($('bulk-archive') as HTMLButtonElement).disabled = ($('bulk-delete') as HTMLButtonElement).disabled = !picked.size;
       const defHarness = harnesses.find((x) => x.enabled)?.id; // a new chat's harness; rows only mark the ones that differ
       const state = (c: Chat) => {
-        const run = busy.replying.includes(c.id);
-        return { run, unread: !run && c.id !== current && !!seen[c.id] && c.updated > seen[c.id] };
+        const t = c.task ? taskOf.get(c.task) : undefined;
+        const run = busy.replying.includes(c.id) || t?.run === 'working';
+        // A result can land in a task's thread you never opened: that's new too
+        return { run, unread: !run && c.id !== current && (seen[c.id] ? c.updated > seen[c.id] : !!t && c.updated > oneSince()) };
       };
+      const DOT = { run: '<span class="size-2 shrink-0 animate-pulse rounded-full bg-orange-500" title="Working" aria-label="Working"></span>', unread: '<span class="size-2 shrink-0 rounded-full bg-green-500" title="New reply" aria-label="New reply"></span>' };
+      // New list: a task of Koji's says where it stands, instead of its age
+      const waiting = (c: Chat) => { const t = c.task ? taskOf.get(c.task) : undefined; return t && t.run !== 'working' && bucketOf(t, now) === 'rest' ? t : undefined; };
+      // A normal chat with something for the user: it shows under Needs you and keeps its place in the list
+      const asks = (c: Chat) => { const t = c.task ? taskOf.get(c.task) : undefined; return !!t?.mark && bucketOf(t, now) === 'needs'; };
       const PIN = '<svg viewBox="0 0 24 24" class="size-3 shrink-0 self-center text-stone-400" fill="currentColor" aria-label="Pinned"><title>Pinned</title><path d="M16 3a1 1 0 0 1 .7 1.7L15 6.4v4.2l2.7 2.7a1 1 0 0 1-.7 1.7H13v5l-1 2-1-2v-5H7a1 1 0 0 1-.7-1.7L9 10.6V6.4L7.3 4.7A1 1 0 0 1 8 3z"/></svg>';
       const row = (c: Chat, nested = false) => {
         const { run, unread } = state(c);
@@ -255,11 +368,11 @@ const name = agentName();
         const folder = where ? `<span class="block truncate text-xs text-stone-500" title="${esc(tip)}">${where}</span>` : '';
         const preview = c.preview ? `<span class="block truncate text-xs text-stone-500 md:hidden">${esc(c.preview)}</span>` : '';
         return `<a href="?id=${c.id}" data-chat="${c.id}" draggable="true" class="flex items-center gap-2 ${nested ? 'rounded-lg px-2 py-2 md:py-1' : 'px-4 py-3 md:rounded-lg md:px-2 md:py-1.5'} ${c.id === current && !selecting ? 'bg-stone-200 dark:bg-stone-800' : 'hover:bg-stone-100 dark:hover:bg-stone-900'} ${!run && !unread && c.id !== current ? 'md:text-stone-600 md:dark:text-stone-400' : ''}">
-          ${box}<span class="min-w-0 flex-1"><span class="flex items-baseline gap-2">${c.harness !== defHarness && harnessMark(c.harness) ? `<span class="shrink-0 self-center" title="${esc(label(c.harness))}">${harnessMark(c.harness)}</span>` : ''}${c.pinned ? PIN : ''}<span class="min-w-0 flex-1 truncate text-sm ${unread ? 'font-semibold' : ''}">${esc(c.title)}</span><span class="shrink-0 text-xs text-stone-500 tabular-nums">${ago(c.updated)}</span></span>${nested ? '' : preview}${nested ? '' : folder}</span>
+          ${box}<span class="min-w-0 flex-1"><span class="flex items-baseline gap-2">${c.harness !== defHarness && harnessMark(c.harness) ? `<span class="shrink-0 self-center" title="${esc(label(c.harness))}">${harnessMark(c.harness)}</span>` : ''}${c.pinned ? PIN : ''}<span class="min-w-0 flex-1 truncate text-sm ${unread ? 'font-semibold' : ''}">${esc(c.title)}</span>${waiting(c) ? markHtml(waiting(c)!) : asks(c) ? '<span class="shrink-0 text-xs font-medium text-amber-700 dark:text-amber-400">Needs you</span>' : `<span class="shrink-0 text-xs text-stone-500 tabular-nums">${ago(c.updated)}</span>`}</span>${nested ? '' : preview}${nested ? '' : folder}</span>
           ${dot}</a>`;
       };
-      const empty = `<p class="px-4 text-sm text-stone-500 md:px-2">${query ? 'No chats match.' : showArchived ? 'Nothing archived.' : 'No chats yet.'}</p>`;
-      const list = shownChats();
+      const empty = `<p class="px-4 text-sm text-stone-500 md:px-2">${query ? (one ? 'Nothing matches.' : 'No chats match.') : showArchived ? 'Nothing archived.' : 'No chats yet.'}</p>`;
+      let list = shownChats();
       // Searching, archived, or picking several: one flat list. Otherwise chats filed under a project nest on its card.
       const flat = !!(query || showArchived || selecting);
       // Suggestions: three at a time, each names the chats it would move (first three, then "+N")
@@ -273,53 +386,77 @@ const name = agentName();
           <div class="mt-2 flex items-center gap-2"><button type="button" data-sug-yes="${esc(s.id)}" class="btn btn-primary px-3 py-1 text-xs">Yes</button><button type="button" data-sug-no="${esc(s.id)}" class="btn px-3 py-1 text-xs">No</button>${s.why ? `<span class="min-w-0 flex-1 truncate text-right text-xs text-stone-500">${esc(s.why)}</span>` : ''}</div>
         </div>`;
       }).join('') + (!flat && suggestions.length > 3 ? `<p class="px-4 text-xs text-stone-500 md:px-2">${suggestions.length - 3} more suggestion${suggestions.length === 4 ? '' : 's'} after these</p>` : '');
-      if (flat) { $('list').innerHTML = list.map((c) => row(c)).join('') || empty; return; }
+      // New list: tasks sit in the list too. The ones without a chat are drawn from their file.
+      let extra = one && !selecting ? looseTasks(showArchived).filter(taskMatches) : [];
+      const tRow = (t: TaskRow, nested = false) => taskRowHtml(t, t.slug === taskOnly, nested);
+      $('one').innerHTML = one && !flat ? groupsHtml(tasks, stack.current() ?? taskOnly ?? chats.find((c) => c.id === current)?.task ?? null, stack.on() ? 'stack' : cal.on() ? 'cal' : null, (slug) => {
+        const c = chats.find((x) => x.task === slug), st = c && state(c);
+        return st?.run ? DOT.run : st?.unread ? DOT.unread : '';
+      }) : '';
+      if (flat) {
+        $('list').innerHTML = [...list.map((c) => ({ at: c.updated, html: row(c) })), ...extra.map((t) => ({ at: t.at, html: tRow(t) }))]
+          .sort((x, y) => y.at.localeCompare(x.at)).map((x) => x.html).join('') || empty;
+        return;
+      }
+      if (one) {
+        extra = extra.filter((t) => bucketOf(t, now) === 'rest');
+        // A task that needs you, or anything parked, shows above only. A normal chat that needs you shows in both. A scheduled task of Koji's stays, for its last result,
+        // and so does a chat that only has a reminder on it. A main thread is its project's card, whatever else it is.
+        list = list.filter((c) => {
+          const t = c.task ? taskOf.get(c.task) : undefined, b = t && bucketOf(t, now);
+          return !!c.main || asks(c) || (b !== 'needs' && (b !== 'upcoming' || ((t!.for === 'koji' || t!.mark) && t!.status === 'open') || state(c).unread || state(c).run));
+        });
+      }
       const cards = projects
-        .map((p) => ({ p, kids: list.filter((c) => c.project === p.name) }))
-        .filter((x) => x.kids.length)
-        .sort((a, b) => b.kids[0].updated.localeCompare(a.kids[0].updated));
+        .map((p) => ({ p, kids: list.filter((c) => c.project === p.name), todo: extra.filter((t) => t.project === p.name) }))
+        .filter((x) => x.kids.length || x.todo.length)
+        .map((x) => ({ ...x, at: [x.kids[0]?.updated ?? '', ...x.todo.map((t) => t.at)].sort().at(-1)! }));
       const loose = list.filter((c) => !c.project || !projects.some((p) => p.name === c.project));
       const cutoff = new Date(Date.now() - FADE_DAYS * 86400_000).toISOString();
-      const cardItems = cards.map(({ p, kids: all }) => {
+      const cardItems = cards.map(({ p, kids: all, todo, at }) => {
         // The main thread is the card itself (tap the name); the tree holds the other chats
-        const main = all.find((c) => c.main), kids = all.filter((c) => !c.main), last = all[0];
+        const main = all.find((c) => c.main), kids = all.filter((c) => !c.main);
+        const n = kids.length + todo.length; // what the card unfolds to
+        // Koji's tasks here, counted on the folded card
+        const marks = [...todo, ...kids.flatMap((c) => waiting(c) ?? [])];
         const mainHere = !!main && main.id === current;
-        const isOpen = projOpen.has(p.name), hasCurrent = kids.some((c) => c.id === current);
-        const run = all.some((c) => state(c).run), unread = !run && all.some((c) => state(c).unread);
+        const isOpen = projOpen.has(p.name), hasCurrent = kids.some((c) => c.id === current) || todo.some((t) => t.slug === taskOnly);
+        const run = all.some((c) => state(c).run) || todo.some((t) => t.run === 'working'), unread = !run && all.some((c) => state(c).unread);
         // Same dot as a chat row: pulsing orange while the main thread (or a chat under it) works, green for an unread reply
         const dot = run ? '<span class="size-2 shrink-0 animate-pulse rounded-full bg-orange-500" title="Working" aria-label="Working"></span>'
           : unread ? '<span class="size-2 shrink-0 rounded-full bg-green-500" title="New reply" aria-label="New reply"></span>' : '';
         const quiet = !run && !unread && !mainHere; // read and idle: dimmed on wide screens, like a row
         // Faded: filed here and untouched for two weeks. Still there, folded under "older" until opened or replied to.
-        const fresh = kids.filter((c) => c.pinned || c.updated >= cutoff || c.id === current || state(c).run || state(c).unread).sort((x, y) => Number(!!y.pinned) - Number(!!x.pinned));
+        const fresh = kids.filter((c) => c.pinned || c.updated >= cutoff || c.id === current || state(c).run || state(c).unread || waiting(c) || asks(c)).sort((x, y) => Number(!!y.pinned) - Number(!!x.pinned));
         const old = kids.filter((c) => !fresh.includes(c));
         const showOld = olderOpen.has(p.name);
         const tree = !isOpen ? '' : `<div class="mb-1 ml-4 mr-1 border-l border-stone-200 pl-1.5 dark:border-stone-700">
-          ${fresh.map((c) => row(c, true)).join('')}
+          ${todo.map((t) => tRow(t, true)).join('')}${fresh.map((c) => row(c, true)).join('')}
           ${old.length ? `<button type="button" data-proj-older="${esc(p.name)}" class="w-full rounded-lg px-2 py-1 text-left text-xs text-stone-500 hover:bg-stone-100 dark:hover:bg-stone-900">${showOld ? 'Hide older' : `${old.length} older`}</button>` : ''}
           ${showOld ? old.map((c) => row(c, true)).join('') : ''}
         </div>`;
         return `<div data-proj-drop="${esc(p.name)}" class="mx-4 my-2 rounded-xl border bg-white md:mx-0 dark:bg-stone-900/60 ${hasCurrent && !isOpen ? 'border-stone-400 dark:border-stone-500' : 'border-stone-200 dark:border-stone-800'}">
           <div class="flex items-stretch rounded-xl ${mainHere ? 'bg-stone-200 dark:bg-stone-800' : ''}">
-            <button type="button" data-proj-toggle="${esc(p.name)}" aria-expanded="${isOpen}" aria-label="${isOpen ? 'Hide' : 'Show'} chats in ${esc(projLabel(p.name))}" title="${kids.length ? `${isOpen ? 'Hide' : 'Show'} its ${kids.length} chat${kids.length === 1 ? '' : 's'}` : 'No other chats yet'}" class="flex shrink-0 items-start rounded-l-xl py-2.5 pl-3 pr-1.5 hover:bg-stone-50 dark:hover:bg-stone-900 ${kids.length ? '' : 'opacity-30'}">
-              <svg viewBox="0 0 24 24" class="mt-1 size-3.5 text-stone-400 transition-transform ${isOpen && kids.length ? 'rotate-90' : ''}" fill="none" stroke="currentColor" stroke-width="2.5" aria-hidden="true"><path d="m9 6 6 6-6 6"/></svg>
+            <button type="button" data-proj-toggle="${esc(p.name)}" aria-expanded="${isOpen}" aria-label="${isOpen ? 'Hide' : 'Show'} chats in ${esc(projLabel(p.name))}" title="${n ? `${isOpen ? 'Hide' : 'Show'} its ${n} ${one ? 'thread' : 'chat'}${n === 1 ? '' : 's'}` : 'No other chats yet'}" class="flex shrink-0 items-start rounded-l-xl py-2.5 pl-3 pr-1.5 hover:bg-stone-50 dark:hover:bg-stone-900 ${n ? '' : 'opacity-30'}">
+              <svg viewBox="0 0 24 24" class="mt-1 size-3.5 text-stone-400 transition-transform ${isOpen && n ? 'rotate-90' : ''}" fill="none" stroke="currentColor" stroke-width="2.5" aria-hidden="true"><path d="m9 6 6 6-6 6"/></svg>
             </button>
             <button type="button" data-proj-main="${esc(p.name)}" title="Open the main thread" class="flex min-w-0 flex-1 items-start gap-2 rounded-r-xl py-2.5 pr-3 text-left ${mainHere ? '' : 'hover:bg-stone-50 dark:hover:bg-stone-900'}">
               <span class="min-w-0 flex-1">
-                <span class="flex items-baseline gap-2">${main?.pinned ? PIN : ''}<span class="min-w-0 flex-1 truncate text-sm ${unread ? 'font-bold' : 'font-semibold'} ${quiet ? 'md:text-stone-600 md:dark:text-stone-400' : ''}">${esc(projLabel(p.name))}</span><span class="shrink-0 text-xs text-stone-500 tabular-nums">${kids.length ? `${kids.length} · ` : ''}${ago(last.updated)}</span></span>
+                <span class="flex items-baseline gap-2">${main?.pinned ? PIN : ''}<span class="min-w-0 flex-1 truncate text-sm ${unread ? 'font-bold' : 'font-semibold'} ${quiet ? 'md:text-stone-600 md:dark:text-stone-400' : ''}">${esc(projLabel(p.name))}</span>${p.status === 'paused' || p.status === 'done' ? `<span class="shrink-0 text-xs text-stone-500">${projLabel(p.status)}</span>` : ''}<span class="shrink-0 text-xs text-stone-500 tabular-nums">${n ? `${n} · ` : ''}${ago(at)}</span></span>
                 ${p.line ? `<span class="mt-0.5 line-clamp-2 text-xs text-stone-500">${esc(p.line)}</span>` : ''}
+                ${marks.length && !isOpen ? `<span class="mt-0.5 block text-xs text-stone-500">${marks.length === 1 ? markHtml(marks[0]) : `${marks.length} tasks for ${AGENT}`}</span>` : ''}
               </span>
               ${dot ? `<span class="mt-1.5 flex">${dot}</span>` : ''}
             </button>
-          </div>${kids.length ? tree : ''}</div>`;
-      }).map((html, i) => ({ at: cards[i].kids[0].updated, pin: cards[i].kids.some((c) => c.main && c.pinned), html }));
+          </div>${n ? tree : ''}</div>`;
+      }).map((html, i) => ({ at: cards[i].at, pin: cards[i].kids.some((c) => c.main && c.pinned), html }));
       // One list, newest first: a project card sits where its latest chat would. Loose chats untouched for two weeks
       // fold into "N older" at the bottom (open, working, or unread ones never fold). Dropping a chat on a loose row unfiles it.
-      const looseFresh = loose.filter((c) => c.pinned || c.updated >= cutoff || c.id === current || state(c).run || state(c).unread);
+      const looseFresh = loose.filter((c) => c.pinned || c.updated >= cutoff || c.id === current || state(c).run || state(c).unread || waiting(c) || asks(c));
       const looseOld = loose.filter((c) => !looseFresh.includes(c));
       const showLooseOld = olderOpen.has('');
       const looseRow = (c: Chat) => row(c).replace('<a ', '<a data-proj-drop="" ');
-      const items = [...cardItems, ...looseFresh.map((c) => ({ at: c.updated, pin: !!c.pinned, html: looseRow(c) }))]
+      const items = [...cardItems, ...looseFresh.map((c) => ({ at: c.updated, pin: !!c.pinned, html: looseRow(c) })), ...extra.filter((t) => !projects.some((p) => p.name === t.project)).map((t) => ({ at: t.at, pin: false, html: tRow(t) }))]
         .sort((x, y) => Number(y.pin) - Number(x.pin) || y.at.localeCompare(x.at)); // pinned first, then newest
       const olderHtml = (looseOld.length ? `<button type="button" data-proj-older="" class="w-full px-4 py-1.5 text-left text-xs text-stone-500 hover:bg-stone-100 md:rounded-lg md:px-2 dark:hover:bg-stone-900">${showLooseOld ? 'Hide older' : `${looseOld.length} older`}</button>` : '')
         + (showLooseOld ? looseOld.map(looseRow).join('') : '');
@@ -328,10 +465,14 @@ const name = agentName();
 
     function renderView() {
       // Phones show one screen at a time; wide screens show both (md: classes win).
-      const inThread = !!current || composingNew;
+      const st = stack.on(), ca = cal.on(), inThread = !!current || composingNew || !!taskOnly || st || ca;
       $('side').classList.toggle('hidden', inThread);
-      $('main').classList.toggle('hidden', !inThread);
-      $('main').classList.toggle('flex', inThread);
+      $('main').classList.toggle('hidden', !inThread || st || ca);
+      $('main').classList.toggle('flex', inThread && !st && !ca);
+      $('main').classList.toggle('md:flex', !st && !ca);
+      $('cal').classList.toggle('hidden', !ca);
+      $('stack').classList.toggle('hidden', !st); $('stack').classList.toggle('flex', st);
+      document.documentElement.classList.toggle('in-stack', st);
       // On phones an open chat drops the app nav, so its own bar (back, title, ⋯) is the only one. Back brings the nav back.
       document.documentElement.classList.toggle('in-thread', inThread);
     }
@@ -441,6 +582,8 @@ const name = agentName();
     function messageHtml(m: Msg, i: number) {
       if (m.role === 'user' && m.fold) return noteHtml({ ...m, role: 'note' }); // Koji's own fold-in turn, not something the user typed
       if (m.role === 'user') return userHtml(m.text);
+      // Koji's short reply to a Grok Bot result: saved as a note so no later run is handed it, shown as a reply
+      if (m.role === 'note' && m.reply) return `<div class="px-1"><div class="mb-1 text-xs text-stone-500">↳ On Grok Bot’s result</div><div class="md">${m.html ?? esc(m.text)}</div><div class="mt-0.5 text-[11px] text-stone-400 tabular-nums dark:text-stone-500">${esc(modelLabel(m.model))}${m.costUsd != null ? ` · ${money(m.costUsd)}` : ''}</div></div>`;
       if (m.role === 'note') return noteHtml(m);
       if (m.role === 'error') {
         // A usage-limit stop is the last thing in the chat: offer to wait for the reset, or move to another harness.
@@ -454,12 +597,12 @@ const name = agentName();
         return `<div class="whitespace-pre-wrap wrap-anywhere rounded-lg bg-red-100 px-3 py-2 text-sm text-red-800 dark:bg-red-950 dark:text-red-200">${m.limited ? '<b>Limited.</b> ' : ''}${esc(m.text)}${m.alongside ? ` <button type="button" data-chat="${m.alongside}" class="underline">Open thread</button>` : ''}${choices}${m.limited ? '' : `<div class="mt-2 text-xs"><button type="button" data-agent-prompt="${i}" class="rounded-full bg-red-200 px-3 py-1 font-medium dark:bg-red-900" title="Copy a fix-it prompt for ${AGENT} or any agent">Copy prompt</button></div>`}</div>`;
       }
       const asked = [...messages.slice(0, i)].reverse().find((x) => x.role === 'user');
-      const took = asked && !m.alongside ? ` · ${span(new Date(m.time).getTime() - new Date(asked.time).getTime())}` : '';
+      const took = asked && !m.alongside && !m.ran ? ` · ${span(new Date(m.time).getTime() - new Date(asked.time).getTime())}` : '';
       // One quiet line: copy icon, then model, time and cost. The harness and exact model id sit in the tooltip.
       const last = m === [...messages].reverse().find((x) => x.role === 'assistant');
       const open = last || metaOpen.has(`${current}:${i}`);
       const effort = m.effort ? ` ${m.effort === 'xhigh' ? 'XHigh' : m.effort[0].toUpperCase() + m.effort.slice(1)}` : '';
-      const ran = m.alongside ? `<div class="mb-1 truncate text-xs text-stone-500">↳ Ran alongside: “${esc(m.asked ?? '')}” · <button type="button" data-chat="${m.alongside}" class="underline">Open thread</button></div>` : '';
+      const ran = m.alongside ? `<div class="mb-1 truncate text-xs text-stone-500">↳ Ran alongside: “${esc(m.asked ?? '')}” · <button type="button" data-chat="${m.alongside}" class="underline">Open thread</button></div>` : m.ran ? '<div class="mb-1 text-xs text-stone-500">↳ Ran in the background</div>' : '';
       return `<div class="px-1" ${last ? '' : `data-reply="${i}"`}>${ran}${foldHtml(m, i, took)}<div class="md">${m.html ? withCodeCopy(m.html) : esc(m.text)}</div>${pageCard(m.html ?? '', `${current}:${i}`)}
         ${open ? `<div class="-ml-1.5 mt-0.5 flex items-center gap-1 text-[11px] text-stone-400 tabular-nums dark:text-stone-500">
           <button type="button" data-copy="${i}" class="grid size-7 shrink-0 place-items-center rounded-md hover:bg-stone-200 hover:text-stone-800 dark:hover:bg-stone-800 dark:hover:text-stone-200" title="Copy" aria-label="Copy"><svg viewBox="0 0 24 24" class="size-3.5" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="9" width="12" height="12" rx="2" /><path d="M5 15H4a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1h10a1 1 0 0 1 1 1v1" /></svg></button>
@@ -471,7 +614,7 @@ const name = agentName();
       const start = lastUserTime();
       const last = streamLines[streamLines.length - 1] ?? '';
       return `<div id="live" class="px-1">
-        <div id="stream" class="whitespace-pre-wrap wrap-anywhere text-sm leading-relaxed">${esc(streamText)}</div>
+        <div id="stream" class="whitespace-pre-wrap wrap-anywhere text-sm leading-relaxed">${esc(hideTags(streamText))}</div>
         <div class="trow mt-2">
           <button type="button" id="steps" aria-expanded="${stepsOpen}" title="${stepsOpen ? 'Hide steps' : 'Show steps'}" class="flex min-w-0 items-center gap-1 hover:text-stone-800 dark:hover:text-stone-200">
             ${small(ICON.term, 'animate-pulse')}<span class="font-medium">Working</span>
@@ -522,8 +665,39 @@ const name = agentName();
       return out;
     }
 
+    /** The task on top of its thread: the card, the answer buttons, and its actions in the header. Null: a plain chat, all hidden. */
+    function renderTask(chat: Chat | undefined) {
+      const i = item && item.slug === (chat?.task ?? taskOnly) ? item : null;
+      const t = i && tasks.find((x) => x.slug === i.slug);
+      const taskBusy = !!t?.run || working();
+      const set = (id: string, html: string) => { if (drawn.get($(id)) !== html) { $(id).innerHTML = html; drawn.set($(id), html); } };
+      // A normal chat that comes back later has no task to show: one line above the message box says it all
+      set('task-card', i && !i.mark ? cardHtml(i, !!messages.length, withCodeCopy) : '');
+      set('picks', i ? (i.mark && !taskBusy ? markHint(i) : '') + choicesHtml(i, taskBusy) : '');
+      syncActions(i, !!chat, taskBusy);
+      return i;
+    }
+
     function renderThread(scroll = false) {
       const chat = chats.find((c) => c.id === current);
+      const task = renderTask(chat);
+      newTask.show(!chat && !taskOnly && oneOn());
+      if (!chat && taskOnly) {
+        // A task nobody has talked on yet: the card, and the composer to start its thread
+        $('hello').classList.replace('flex', 'hidden'); $('starters').classList.add('hidden'); $('thread').classList.remove('hidden');
+        $('title').textContent = task?.title ?? ''; $('sub').textContent = $('sub-menu').textContent = '';
+        $('chat-menu').classList.toggle('hidden', !task);
+        for (const b of ['side-chat', 'fresh-chat', 'fork-chat', 'folders-open', 'pin-chat', 'brief-open', 'task-open', 'proj-status', 'project-open', 'rename-chat', 'archive-chat']) $(b).classList.add('hidden');
+        $('delete-chat').classList.remove('hidden');
+        toggleBrief(false);
+        if (task) syncTaskModel(task);
+        patchThread(jobHtml()); shown = 0;
+        $('meter').classList.add('hidden'); $('meter').classList.remove('flex');
+        if (scroll) window.scrollTo(0, 0);
+        syncJump();
+        return;
+      }
+      $('folders-open').classList.remove('hidden');
       const stick = scroll || nearBottom();
       $('hello').classList.toggle('hidden', !!chat);
       $('hello').classList.toggle('flex', !chat);
@@ -532,7 +706,7 @@ const name = agentName();
       if (!chat) {
         renderStarters();
         $('title').textContent = 'New chat'; $('chat-menu').classList.remove('hidden');
-        for (const b of ['side-chat', 'fresh-chat', 'fork-chat', 'pin-chat', 'brief-open', 'project-open', 'rename-chat', 'archive-chat', 'delete-chat']) $(b).classList.add('hidden');
+        for (const b of ['side-chat', 'fresh-chat', 'fork-chat', 'pin-chat', 'brief-open', 'task-open', 'proj-status', 'project-open', 'rename-chat', 'archive-chat', 'delete-chat']) $(b).classList.add('hidden');
         toggleBrief(false);
         $('sub').textContent = '';
         field('folder').disabled = false;
@@ -541,11 +715,14 @@ const name = agentName();
       }
       $('title').textContent = chat.title; $('chat-menu').classList.remove('hidden');
       for (const b of ['pin-chat', 'project-open', 'rename-chat', 'archive-chat', 'delete-chat']) $(b).classList.remove('hidden'); $('pin-chat').textContent = chat.pinned ? 'Unpin' : chat.main ? 'Pin card to top' : 'Pin to top'; $('archive-chat').textContent = chat.archived ? 'Restore' : 'Archive';
+      if (task && task.status !== 'done') $('archive-chat').classList.add('hidden'); // Done is how a task's thread is archived
       $('sub').textContent = $('sub-menu').textContent = `${chat.turns} message${chat.turns === 1 ? '' : 's'} · ${money(chat.costUsd)} total${chat.folder ? ` · 📁 ${chat.folder}` : ''}${chat.dirs?.length ? ` · ＋ ${chat.dirs.map((d) => d.split(/[\\/]/).filter(Boolean).pop()).join(', ')}` : ''}`;
       $('side-chat').classList.toggle('hidden', !harnesses.find((h) => h.id === chat.harness)?.caps.fork || !chat.turns || !!chat.sideOf);
       $('fresh-chat').classList.toggle('hidden', !chat.turns || !!messages.at(-1)?.restart);
       $('fork-chat').classList.toggle('hidden', !chat.turns);
       $('brief-open').classList.toggle('hidden', !chat.project);
+      $('proj-status').classList.toggle('hidden', !(chat.main && chat.project));
+      $('task-open').classList.toggle('hidden', !chat.task || oneOn()); ($('task-open') as HTMLAnchorElement).href = `/inbox?i=${chat.task ?? ''}`;
       syncBrief(chat);
       syncPickers(chat);
       patchThread([...messages.map(messageHtml), ...(working() ? [liveHtml()] : []), ...jobHtml(), ...alongsideHtml(), ...queuedHtml(), ...statusHtml(chat)]);
@@ -564,8 +741,9 @@ const name = agentName();
         fetch('/api/inbox?brief=1').then((r) => (r.ok ? r.json() : { items: [] })).then((j) => { inboxOpen = j.items; if (!current) renderStarters(); }).catch(() => {});
       }
       const tile = (attrs: string, icon: string, title: string, hint: string) => `<button type="button" ${attrs} class="starter">${small(icon)}<span class="min-w-0 flex-1 truncate">${esc(title)}</span><span class="shrink-0 text-xs text-stone-500">${hint}</span></button>`;
-      const items = inboxOpen.slice(0, 2).map((i) => tile(`data-starter="inbox/${esc(i.slug)}.md" data-title="${esc(i.title)}"`, ICON.list, i.title, i.for === 'user' ? 'Your call' : 'Inbox'));
-      const recent = chats.filter((c) => !c.archived && !isSide(c)).slice(0, 4 - items.length).map((c) => tile(`data-chat="${c.id}"`, ICON.chat, c.title, ago(c.updated)));
+      // New list: a task opens its own thread. Classic: a draft that points at the item.
+      const items = inboxOpen.slice(0, 2).map((i) => tile(oneOn() ? `data-task="${esc(i.slug)}"` : `data-starter="inbox/${esc(i.slug)}.md" data-title="${esc(i.title)}"`, ICON.list, i.title, i.for === 'user' ? 'Your call' : oneOn() ? `${AGENT}’s task` : 'Inbox'));
+      const recent = chats.filter((c) => !c.archived && !isSide(c) && !inboxOpen!.slice(0, 2).some((i) => i.slug === c.task)).slice(0, 4 - items.length).map((c) => tile(`data-chat="${c.id}"`, ICON.chat, c.title, ago(c.updated)));
       $('starters').innerHTML = [...items, ...recent].join('');
     }
 
@@ -619,15 +797,21 @@ const name = agentName();
       send.title = stop ? 'Stop' : working() || other ? 'Queue' : 'Send';
     }
 
+    let asks = 0, newest = 0; // which request for the list this is, and the latest one drawn
     async function loadList() {
+      const n = ++asks, arrived = stack.arrived();
       const r = await fetch('/api/chats');
       if (r.status === 401) return (location.href = '/login');
       const j = await r.json();
-      chats = j.chats; harnesses = j.harnesses; modelEffort = j.modelEffort; busy = j.busy; leftovers = j.leftovers ?? []; queue = j.queue ?? []; alongsideOn = j.alongside !== false; projects = j.projects ?? []; suggestions = j.suggestions ?? [];
+      if (n < newest) return; // a newer list is already up
+      newest = n;
+      chats = j.chats; harnesses = j.harnesses; modelEffort = j.modelEffort; busy = j.busy; leftovers = j.leftovers ?? []; queue = j.queue ?? []; alongsideOn = j.alongside !== false; projects = j.projects ?? []; suggestions = j.suggestions ?? []; fromServer = j.tasks ?? []; tasks = stack.over(fromServer, arrived);
       $('folder-suggestions').innerHTML = (j.folderSuggestions ?? []).map((f: string) => `<option value="${esc(f)}"></option>`).join('');
       if (!field('harness').options.length) fillPickers();
       announce();
-      markSeen(); renderList(); renderBusy();
+      const started = taskOnly && chats.find((c) => c.task === taskOnly);
+      if (started) return open(started.id); // the open task just got its chat: go on there
+      markSeen(); renderList(); renderBusy(); stack.draw(); cal.draw();
     }
 
     // The agent can open a chat or move this one with app/new-chat.mjs: say so, and jump to a chat it opened from here.
@@ -650,23 +834,52 @@ const name = agentName();
       if (here && before.has(here.id) && before.get(here.id) !== here.folder) toast(`Now working in ${here.folder ?? 'Koji’s folder'}`);
     }
 
+    /** The open thread's task, with its text and history. The classic list leaves it to the Inbox page, unless a link asked for the task. */
+    async function loadItem() {
+      const slug = taskOnly ?? (oneOn() ? chats.find((c) => c.id === current)?.task : undefined);
+      if (!slug) { item = null; return; }
+      const r = await fetch(`/api/inbox?slug=${encodeURIComponent(slug)}`).catch(() => null);
+      if (slug !== (taskOnly ?? chats.find((c) => c.id === current)?.task)) return; // moved on meanwhile
+      // A mark that is done has nothing left to say: a plain chat
+      if (r?.ok) { const j = await r.json(); item = j.item.mark && j.item.status === 'done' ? null : j.item; runDefault = j.runDefault; return; }
+      if (r?.status !== 404) return; // offline or restarting: keep what's shown
+      item = null;
+      if (taskOnly) { toast('That task is gone'); open(null); }
+    }
     async function loadChat(scroll = false) {
-      if (!current) { messages = []; renderThread(); return; }
-      const r = await fetch(`/api/chats/${current}`);
+      const id = current, slug = taskOnly;
+      if (!id) { messages = []; await loadItem(); if (current === id && taskOnly === slug) renderThread(scroll); return; }
+      const [r] = await Promise.all([fetch(`/api/chats/${id}`), loadItem()]);
+      if (current !== id) return;
       if (!r.ok) { current = null; messages = []; renderView(); renderThread(); return; }
-      messages = (await r.json()).messages;
+      const got = (await r.json()).messages;
+      if (current !== id) return;
+      messages = got;
       renderThread(scroll);
+      voice.sync();
+    }
+    /** Open a task: its chat, or the task itself when nothing was said on it yet. */
+    function openTask(slug: string) {
+      const c = chats.find((x) => x.task === slug);
+      open(c?.id ?? null, false, c ? null : slug);
     }
 
-    function open(id: string | null, isNew = false) {
+    function open(id: string | null, isNew = false, task: string | null = null) {
+      const taskAt = (chat: string | null, slug: string | null) => slug ?? chats.find((c) => c.id === chat)?.task, next = taskAt(id, task);
+      stack.leave(next);
+      // Opened from the calendar: leaving goes back there, also after the task got its chat meanwhile
+      fromCal = cal.on() ? !!(id || task) : fromCal && !!next && next === taskAt(current, taskOnly);
+      cal.leave();
+      if (!sending) voice.end(); // voice mode stays with its chat; a first message just gives it one
       stopSpeaking(); speakingIndex = null;
       if (id !== current) closeSide();
-      current = id; pending = null; attacher.reset();
+      if (id !== current || task !== taskOnly) { item = null; messages = []; }
+      current = id; taskOnly = task; pending = null; attacher.reset();
       composingNew = isNew;
-      history.replaceState(null, '', id ? `?id=${id}` : '/chat');
+      history.replaceState(null, '', id ? `?id=${id}` : task ? `?task=${task}` : '/chat');
       streamText = ''; streamLines = []; stepsOpen = false; shown = 0; pickerKey = '';
       markSeen(); renderView(); renderList(); renderBusy();
-      if (!id && !isNew) window.scrollTo(0, 0); // back to the list starts at the top, not wherever the thread was
+      if (!id && !isNew && !task) window.scrollTo(0, 0); // back to the list starts at the top, not wherever the thread was
       loadChat(true);
       if (!id) fillPickers();
     }
@@ -691,6 +904,26 @@ const name = agentName();
       syncEffort();
       if (chat.effort) field('effort').value = chat.effort;
       syncPill();
+    }
+    /** A task with no chat yet: the pickers show the model it will run on, and changing them changes the task. */
+    function syncTaskModel(i: TaskItem) {
+      const v = i.runner ?? runDefault, key = ['task', i.slug, v.harness, v.model, v.effort].join('|');
+      for (const n of ['harness', 'model', 'effort']) field(n).disabled = false;
+      if (key === pickerKey) return;
+      pickerKey = key;
+      field('folder').value = '';
+      field('harness').innerHTML = harnesses.filter((x) => x.enabled).map((x) => `<option value="${x.id}" ${x.available ? '' : 'disabled'}>${esc(x.label)}</option>`).join('');
+      if (harnesses.some((x) => x.id === v.harness && x.enabled)) field('harness').value = v.harness;
+      syncModels();
+      if (harnesses.find((x) => x.id === field('harness').value)?.models.includes(v.model)) field('model').value = v.model;
+      syncEffort();
+      if (v.effort) field('effort').value = v.effort;
+      syncNote(); syncPill();
+    }
+    async function setTaskModel() {
+      if (!taskOnly) return;
+      if (await postJson('/api/inbox', { action: 'runner', slug: taskOnly, harness: field('harness').value, model: field('model').value, effort: field('effort').value })) toast(`This task runs on ${modelLabel(field('model').value)}`);
+      await loadChat();
     }
     async function switchNow() {
       const r = await fetch('/api/chats', { method: 'POST', headers: { 'content-type': 'application/json' },
@@ -787,6 +1020,20 @@ const name = agentName();
       $('projects-panel').classList.toggle('hidden', !open);
     }
     $('project-open').addEventListener('click', () => setTimeout(() => toggleProjects(true)));
+    // Project status, from the main thread's menu (tap the card's name). Only active projects' tasks run by themselves.
+    const STATUS_TEXT: Record<string, string> = { active: `${AGENT} works on its tasks`, planning: 'Tasks wait until it’s active', paused: 'On hold, tasks wait', done: 'Finished, tasks wait' };
+    $('proj-status').addEventListener('click', () => setTimeout(() => {
+      const p = projects.find((x) => x.name === chats.find((c) => c.id === current)?.project);
+      if (!p) return;
+      $('projects-panel').innerHTML = `<p class="px-3 pb-1 pt-1.5 text-xs text-stone-500">${esc(projLabel(p.name))}</p>` + Object.entries(STATUS_TEXT).map(([s, text]) => `<button type="button" data-set-status="${s}" data-for="${esc(p.name)}" aria-pressed="${s === p.status}" class="flex w-full items-baseline gap-2 px-3 py-1.5 text-left hover:bg-stone-100 pointer-coarse:min-h-11 dark:hover:bg-stone-800 ${s === p.status ? 'font-semibold' : ''}"><span class="w-3 shrink-0">${s === p.status ? '✓' : ''}</span><span class="min-w-0"><span class="block">${projLabel(s)}</span><span class="block text-xs font-normal text-stone-500">${esc(text)}</span></span></button>`).join('');
+      $('projects-panel').classList.remove('hidden');
+    }));
+    async function setProjStatus(name: string, status: string) {
+      const was = projects.find((p) => p.name === name)?.status;
+      if (was === status || !(await postJson('/api/inbox', { action: 'project-status', project: name, status }))) return;
+      await loadList();
+      toast(`${projLabel(name)}: ${status}`, was ? { label: 'Undo', run: () => setProjStatus(name, was) } : undefined);
+    }
     // Brief: the current chat's project brief in a right-hand panel. It follows the open chat and reloads when the file changes.
     const briefIsOpen = () => !$('brief-panel').classList.contains('translate-x-full');
     async function loadBrief(project: string) {
@@ -828,6 +1075,7 @@ const name = agentName();
       if (n === 'harness') { syncModels(); syncNote(); }
       syncPill();
       if (current && ['harness', 'model', 'effort'].includes(n)) switchNow();
+      else if (taskOnly && ['harness', 'model', 'effort'].includes(n)) setTaskModel();
       if ((current || pending) && n === 'folder') setFolderNow(field('folder').value);
     };
     form.addEventListener('change', onPick);
@@ -846,7 +1094,7 @@ const name = agentName();
     }
     // Attach, paste and drop (files go to archive/uploads/<chat-id>/) and voice typing: shared with the inbox (scripts/composer.ts).
     const attacher = mountAttach({ button: $('attach'), input: $('file') as HTMLInputElement, drop: form, text: () => $('msg') as HTMLTextAreaElement,
-      target: async () => { const id = await ensureChat(); return id ? `chat=${id}` : null; }, grow: () => grow() });
+      target: async () => { if (taskOnly) return `item=${taskOnly}`; const id = await ensureChat(); return id ? `chat=${id}` : null; }, grow: () => grow() });
     mountMic({ mic: $('mic'), cancel: $('mic-cancel'), text: () => $('msg') as HTMLTextAreaElement, grow: () => grow() });
     const ICON = { stop: line('<rect x="6" y="6" width="12" height="12" rx="2" />'),
       edit: line('<path d="M4 20h4L19 9l-4-4L4 16z" />'), up: line('<path d="M12 19V5M6 11l6-6 6 6" />'), x: line('<path d="M6 6l12 12M18 6L6 18" />'),
@@ -866,8 +1114,23 @@ const name = agentName();
       await loadList(); renderThread();
     }
 
-    // Sending.
+    // Sending. Voice mode sends through here too, so a first message, a task and the queue all work the same.
+    let sending = false; // a message is on its way: opening the chat it made isn't leaving the thread
     async function send() {
+      if (sending) return;
+      sending = true;
+      try { await sendNow(); } finally { sending = false; }
+    }
+    const voice = mountVoice({
+      send: async (text) => {
+        const t = $('msg') as HTMLTextAreaElement;
+        t.value = [t.value.trim(), text].filter(Boolean).join('\n\n'); grow(); // a typed line or an attached file goes along
+        await send(); renderBusy();
+        return !t.value.trim();
+      },
+      working, draft: () => !!($('msg') as HTMLTextAreaElement).value.trim(), messages: () => messages,
+    });
+    async function sendNow() {
       const t = $('msg') as HTMLTextAreaElement;
       const text = t.value.trim();
       if (!text) {
@@ -876,13 +1139,15 @@ const name = agentName();
       }
       if (text === '/clear') { t.value = ''; grow(); refClose(); return clearNow(); }
       if (text === '/fork') { t.value = ''; grow(); refClose(); return forkNow(); }
+      if (taskOnly) return sendTask(taskOnly, { text });
       const id = await ensureChat();
       if (!id) return;
       streamText = ''; streamLines = []; stepsOpen = false;
-      const r = await fetch('/api/chats', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ action: 'send', id, message: text }) });
+      const r = await fetch('/api/chats', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ action: 'send', id, message: text, voice: voice.on() }) });
       const j = await r.json().catch(() => ({}));
       if (!r.ok) toast(j.error ?? `Error ${r.status}`);
       else {
+        voice.sent(!!(j.queued || j.alongside));
         if (j.queued) toast('Queued: it runs as soon as there’s room');
         else if (j.alongside) toast('Running alongside', { label: 'Undo', run: () => undoAlongside(j.alongside) });
         t.value = ''; attacher.reset(); pending = null; grow();
@@ -890,6 +1155,65 @@ const name = agentName();
       }
     }
     form.onsubmit = (e) => { e.preventDefault(); send(); };
+    /** A first message on a task, or a tap on one of its answers (with whatever is typed as the note). The text stays in the box if it fails. */
+    let sendingTask = false;
+    async function sendTask(slug: string, m: { text: string; choice?: string }) {
+      if (sendingTask) return;
+      sendingTask = true;
+      const t = $('msg') as HTMLTextAreaElement, box = t.value;
+      $('picks').querySelectorAll('button').forEach((b) => (b.disabled = true));
+      try {
+        const id = await answerTask(slug, m);
+        if (!id) { await loadList(); return; }
+        if (t.value === box) t.value = ''; // not what was typed meanwhile
+        attacher.reset(); grow();
+        await loadList();
+        if (id !== current) open(id); else await loadChat(true);
+      } finally {
+        sendingTask = false;
+        $('picks').querySelectorAll('button').forEach((b) => (b.disabled = false));
+      }
+    }
+    // One at a time: takes the thread's place on the page until you go back or open something
+    // The calendar takes the thread's place too. A thread opened from it goes back to it, at the same month and day.
+    let fromCal = false;
+    const cal = mountCalendar({ tasks: () => tasks, back: () => open(null) });
+    function openCal(day = '', keep = false) {
+      open(null); cal.start(day, keep);
+      renderView(); renderList(); cal.show();
+    }
+    const leaveThread = () => (fromCal ? openCal('', true) : open(null));
+    /** After a request: only if that thread is still on screen, so a slow answer can't close what you opened meanwhile. */
+    const leaveIf = (at: { id?: string | null; slug?: string | null }) => {
+      if (at.id ? current === at.id : !!at.slug && at.slug === (taskOnly ?? chats.find((c) => c.id === current)?.task)) leaveThread();
+    };
+    const stack = mountStack({ tasks: () => tasks, back: () => open(null), codeCopy: withCodeCopy,
+      reload: async () => { await loadList(); await loadChat(); },
+      retask: () => { tasks = stack.over(fromServer); stack.draw(); renderList(); renderTask(chats.find((c) => c.id === current)); },
+      open: (slug, text) => { openTask(slug); const box = $('msg') as HTMLTextAreaElement; if (text.trim() && !box.value.trim()) { box.value = text; grow(); renderBusy(); } } });
+    function openStack() {
+      open(null); stack.start();
+      history.replaceState(null, '', '?stack=1');
+      renderView(); stack.draw(); renderList();
+    }
+    $('one').addEventListener('click', (e) => { if ((e.target as HTMLElement).closest('#stack-go')) { if (stack.on()) open(null); else openStack(); }
+      const c = (e.target as HTMLElement).closest('[data-cal-open]') as HTMLElement | null, day = c?.dataset.calOpen;
+      if (c) { if (cal.on() && !day) open(null); else openCal(day); } });
+    const newTask = mountNewTask({ box: () => $('msg') as HTMLTextAreaElement, chat: () => pending, projects: () => projects,
+      runner: () => ({ harness: field('harness').value, model: field('model').value, effort: field('effort').value }),
+      added: async () => { ($('msg') as HTMLTextAreaElement).value = ''; grow(); await loadList(); open(null); },
+      back: async (text, chat) => { await loadList(); open(null, true); pending = chat; ($('msg') as HTMLTextAreaElement).value = text; grow(); renderBusy(); } });
+    const syncActions = mountOneList({ tasks: () => tasks, item: () => item, open: openTask, leave: leaveIf,
+      plain: () => { const c = chats.find((x) => x.id === current); return oneOn() && c && !item && c.turns && !c.main && !c.sideOf && !c.archived && !(c.task && tasks.some((t) => t.slug === c.task && t.status !== 'done')) ? c.id : null; },
+      chat: () => current,
+      isMain: () => !!chats.find((c) => c.id === current)?.main,
+      reload: async () => { await loadList(); await loadChat(); }, redraw: () => { stack.draw(); cal.draw(); renderList(); renderTask(chats.find((c) => c.id === current)); } });
+    $('one-btn').onclick = async () => {
+      setOne(!oneOn()); picked.clear();
+      if (stack.on() || cal.on()) open(null); // they belong to the new list
+      renderList(); await loadChat();
+      toast(oneOn() ? 'New list: tasks and chats together' : 'Classic list. Tasks are on the Inbox page', { label: 'Undo', run: () => $('one-btn').click() });
+    };
     const grow = () => { const t = $('msg'); t.style.height = 'auto'; t.style.height = `${t.scrollHeight}px`; };
     $('msg').addEventListener('input', () => { grow(); renderBusy(); });
     $('msg').addEventListener('paste', (e) => {
@@ -989,12 +1313,22 @@ const name = agentName();
       if (k.key === 'Enter' && !k.shiftKey && !k.isComposing && !matchMedia('(pointer: coarse)').matches) { k.preventDefault(); send(); }
     });
     $('new-btn').onclick = () => { open(null, true); ($('msg') as HTMLTextAreaElement).focus(); };
-    $('back').onclick = () => open(null);
+    $('back').onclick = leaveThread;
     $('delete-chat').onclick = async () => {
+      // In the new list the task and its chat are one thread, so they go together
+      const slug = item && (taskOnly ?? (oneOn() ? item.slug : null)), id = current;
+      if (slug) {
+        if (!confirm(id ? 'Delete this thread: the task, its chat and uploads? The chat can’t be brought back.' : 'Delete this task? Git keeps the file, so it can be brought back.')) return;
+        if (id) { const r = await fetch(`/api/chats/${id}`, { method: 'DELETE' }); if (!r.ok) return toast((await r.json().catch(() => ({}))).error ?? 'Could not delete'); }
+        const ok = await postJson('/api/inbox', { action: 'delete', slug });
+        leaveIf({ id, slug }); await loadList();
+        if (ok) toast('Deleted');
+        return;
+      }
       if (!current || !confirm('Delete this chat and its uploads? This cannot be undone.')) return;
-      const r = await fetch(`/api/chats/${current}`, { method: 'DELETE' });
+      const r = await fetch(`/api/chats/${id}`, { method: 'DELETE' });
       if (!r.ok) return toast((await r.json().catch(() => ({}))).error ?? 'Could not delete');
-      open(null); await loadList();
+      leaveIf({ id }); await loadList();
     };
     async function renameChat(id: string) {
       const c = chats.find((x) => x.id === id);
@@ -1030,8 +1364,12 @@ const name = agentName();
     $('fork-chat').onclick = forkNow;
     async function archiveChats(ids: string[], archived: boolean) {
       const r = await fetch('/api/chats', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ action: 'archive', ids, archived }) });
-      if (!r.ok) return toast((await r.json().catch(() => ({}))).error ?? 'Could not archive');
-      toast(archived ? `Archived ${ids.length}` : `Restored ${ids.length}`);
+      const j = await r.json().catch(() => ({}));
+      if (!r.ok) return toast(j.error ?? 'Could not archive');
+      // A task's thread: archiving it is how you finish the task, so say so and offer the way back.
+      const n = j.tasks ?? 0, tasks = n === 1 ? (j.next ? `This round is done, next one ${j.next.replace('T', ' ')}` : `Task ${archived ? 'done' : 'reopened'}`) : `${n} tasks ${archived ? 'done' : 'reopened'}`;
+      if (n && archived) toast(`Archived ${ids.length}. ${tasks}`, { label: j.next ? 'Restore' : 'Undo', run: () => archiveChats(ids, false) });
+      else toast(`${archived ? 'Archived' : 'Restored'} ${ids.length}${n ? `. ${tasks}` : ''}`);
       await loadList();
     }
     $('pin-chat').onclick = async () => {
@@ -1045,7 +1383,7 @@ const name = agentName();
       const c = chats.find((x) => x.id === current);
       if (!c) return;
       await archiveChats([c.id], !c.archived);
-      if (!c.archived) open(null); else renderThread();
+      if (!c.archived) leaveIf({ id: c.id }); else renderThread();
     };
     $('select-btn').onclick = () => { selecting = !selecting; picked.clear(); renderList(); };
     $('bulk-done').onclick = () => { selecting = false; picked.clear(); renderList(); };
@@ -1065,7 +1403,8 @@ const name = agentName();
         const q = query;
         const r = await fetch(`/api/chats?q=${encodeURIComponent(q)}`);
         if (!r.ok || q !== query) return;
-        deepHits = { q, ids: new Set((await r.json()).ids) };
+        const hit = await r.json();
+        deepHits = { q, ids: new Set(hit.ids), tasks: new Set(hit.tasks ?? []) };
         renderList();
       }, 250);
     });
@@ -1114,7 +1453,7 @@ const name = agentName();
       if (a) { e.preventDefault(); renameChat(a.dataset.chat!); }
     });
     // Tap the title to go back to the list, like the ‹ button. Wide screens have no back (the list is always shown), so it jumps to the start there.
-    $('title').onclick = () => $('back').offsetParent ? open(null) : window.scrollTo({ top: 0, behavior: 'smooth' });
+    $('title').onclick = () => $('back').offsetParent ? leaveThread() : window.scrollTo({ top: 0, behavior: 'smooth' });
 
     document.addEventListener('click', async (e) => {
       const el = e.target as HTMLElement;
@@ -1146,6 +1485,8 @@ const name = agentName();
       if (tog) { projOpen.flip(tog.dataset.projToggle!); renderList(); return; }
       const older = el.closest('[data-proj-older]') as HTMLElement | null;
       if (older) { olderOpen.flip(older.dataset.projOlder!); renderList(); return; }
+      const st8 = el.closest('[data-set-status]') as HTMLElement | null;
+      if (st8) { toggleProjects(false); await setProjStatus(st8.dataset.for!, st8.dataset.setStatus!); return; }
       const setProj = el.closest('[data-set-proj]') as HTMLElement | null;
       if (setProj && current) { toggleProjects(false); await fileChats([current], setProj.dataset.setProj || null); return; }
       if (a && selecting && a.closest('#list')) {
@@ -1184,6 +1525,8 @@ const name = agentName();
         if (current && await postJson('/api/control', { action: 'stop', chatId: current, sendNow: !!el.closest('[data-send-now]') })) toast(el.closest('[data-send-now]') ? 'Stopped: your next message starts now' : 'Stopped');
         return;
       }
+      const choice = el.closest('[data-one-choice]') as HTMLElement | null;
+      if (choice && item) { sendTask(item.slug, { choice: choice.dataset.oneChoice!, text: ($('msg') as HTMLTextAreaElement).value.trim() }); return; }
       if (el.closest('[data-new-chat]')) { $('new-btn').click(); return; }
       if (el.closest('[data-fresh-chat]')) { freshChat(); return; }
       const st = el.closest('[data-starter]') as HTMLElement | null;
@@ -1334,29 +1677,30 @@ const name = agentName();
 
     // Live: streamed text for this chat, and a reload when a run starts or ends.
     // Don't redraw while a dropdown is open: on phones that closes the picker (and scrolls the page).
+    const picking = () => document.activeElement instanceof HTMLSelectElement && !document.activeElement.id.startsWith('voice-'); // the voice and speed lists aren't redrawn, and a reply has to get through
     const es = onChange(async () => {
-      if (document.activeElement instanceof HTMLSelectElement) return;
+      if (picking()) return;
       await loadList(); await loadChat();
       if (sideOpen()) await loadSide();
     });
     es.addEventListener('leftovers', async () => {
-      if (document.activeElement instanceof HTMLSelectElement) return;
+      if (picking()) return;
       await loadList(); renderThread();
     });
     es.addEventListener('chat', (e) => {
       const d = JSON.parse((e as MessageEvent).data);
       if (d.reload) {
-        if (d.chatId === current && !(document.activeElement instanceof HTMLSelectElement)) void loadChat();
+        if (d.chatId === current && !(picking())) void loadChat();
         if (d.chatId === sideId && sideOpen()) void loadSide();
         return;
       }
       if (sideId && d.chatId === sideId) { if (d.delta) { sideStream += d.delta; renderSide(); } return; }
       if (d.chatId !== current) return;
       const stick = nearBottom();
-      if (d.delta) streamText += d.delta;
+      if (d.delta) { streamText += d.delta; voice.delta(d.delta); }
       if (d.line) streamLines.push(d.line);
       if (!document.getElementById('live')) return renderThread();
-      $('stream').textContent = streamText;
+      $('stream').textContent = hideTags(streamText);
       $('step-count').textContent = `· ${streamLines.length} step${streamLines.length === 1 ? '' : 's'}`;
       $('last-step').textContent = streamLines[streamLines.length - 1] ?? '';
       if (d.line) $('step-list').insertAdjacentHTML('beforeend', `<div class="truncate">${esc(d.line)}</div>`);
@@ -1391,7 +1735,10 @@ const name = agentName();
     }
 
     addEventListener('pagehide', () => stopSpeaking());
+    if (oneOn() && !current && !taskOnly && new URLSearchParams(location.search).has('stack')) stack.start();
+    else if (oneOn() && !current && !taskOnly && new URLSearchParams(location.search).has('cal')) cal.start(new URLSearchParams(location.search).get('cal') ?? '');
     renderView();
-    loadList().then(() => loadChat(true));
+    loadList().then(() => { void stack.recover(); return loadChat(true); });
+    if (firstVisit) toast('Tasks and chats are one list now', { label: 'Use the classic list', run: () => $('one-btn').click() }, 8000);
   </script>
 </Layout>

@@ -3,12 +3,14 @@
 // Usage: node .claude/skills/flatpack/shot.mjs pages/<slug>.html [--pdf]
 // Writes work/flatpack/<slug>-<width>-<n>.png (phone 390 and desktop 1000, cut into screen-sized pieces),
 // and with --pdf also downloads/manuals/<slug>.pdf (the print version, to send or print).
-// Prints any element that sticks out past the page width (horizontal scroll on a phone).
+// Prints any element that sticks out past the page width (horizontal scroll on a phone), and any script error.
+// The page is served with the app's own sandbox header (no browser storage, no sibling files), so what works here
+// works in the app. Opening the file straight from disk hid three blank or broken pages in December 2026.
+import http from 'node:http';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { spawn } from 'node:child_process';
-import { pathToFileURL } from 'node:url';
 
 const file = process.argv[2];
 const wantPdf = process.argv.includes('--pdf');
@@ -37,7 +39,28 @@ const evaluate = async (expr) => (await send('Runtime.evaluate', { expression: e
 const outDir = 'work/flatpack';
 fs.mkdirSync(outDir, { recursive: true });
 for (const f of fs.readdirSync(outDir)) if (f.startsWith(slug + '-')) fs.rmSync(path.join(outDir, f));
-const url = pathToFileURL(path.resolve(file)).href;
+// Same header as app/src/pages/pages/[slug].ts, read from there so the two can't drift; the text is a fallback for a repo without the app.
+const route = 'app/src/pages/pages/[slug].ts';
+const csp = /'(sandbox [^']+)'/.exec(fs.existsSync(route) ? fs.readFileSync(route, 'utf8') : '')?.[1]
+  ?? 'sandbox allow-scripts allow-popups allow-popups-to-escape-sandbox allow-modals';
+const server = http.createServer((req, res) => {
+  const p = decodeURIComponent(new URL(req.url, 'http://x').pathname);
+  const media = path.resolve('.' + p.replace(/^\/api\/files/, ''));
+  if (p === `/pages/${slug}`) {
+    res.writeHead(200, { 'content-type': 'text/html; charset=utf-8', 'content-security-policy': csp });
+    res.end(fs.readFileSync(file, 'utf8').replace(/<head[^>]*>/i, (h) => h + '<script>window.koji={send(){}}</script>'));
+  } else if (p.startsWith('/api/files/downloads/') && media.startsWith(path.resolve('downloads') + path.sep) && fs.existsSync(media)) {
+    res.writeHead(200); fs.createReadStream(media).pipe(res);
+  } else { res.writeHead(404); res.end(); } // like the app: a page's sibling files don't load
+});
+await new Promise((r) => server.listen(0, '127.0.0.1', r));
+const url = `http://127.0.0.1:${server.address().port}/pages/${slug}`;
+const errors = new Set();
+ws.addEventListener('message', (e) => { const m = JSON.parse(e.data);
+  if (m.method === 'Runtime.exceptionThrown') errors.add(m.params.exceptionDetails.exception?.description?.split('\n')[0] ?? m.params.exceptionDetails.text);
+  if (m.method === 'Network.responseReceived' && m.params.response.status >= 400 && !m.params.response.url.endsWith('/favicon.ico')) errors.add(`${m.params.response.status} ${m.params.response.url}`); });
+await send('Runtime.enable');
+await send('Network.enable');
 const pieceHeight = { 390: 1200, 1000: 1100 };
 const written = [];
 for (const width of [390, 1000]) {
@@ -63,7 +86,9 @@ if (wantPdf) {
   fs.writeFileSync(`downloads/manuals/${slug}.pdf`, Buffer.from(data, 'base64'));
   written.push(`downloads/manuals/${slug}.pdf`);
 }
+for (const e of errors) console.log(`ERROR in the app's sandbox: ${e}`);
 console.log(written.join('\n'));
 ws.close();
+server.close();
 browser.kill();
 setTimeout(() => { try { fs.rmSync(profile, { recursive: true, force: true }); } catch {} process.exit(0); }, 300);

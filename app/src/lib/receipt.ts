@@ -9,7 +9,7 @@ import { changedSince } from './git';
 export interface ReceiptItem {
   rank: 1 | 2 | 3;
   text: string;
-  link?: string; // app path, e.g. /inbox#slug
+  link?: string; // app path, e.g. /chat?task=slug
 }
 
 export interface Receipt {
@@ -43,10 +43,10 @@ export function buildReceipt(): Receipt | null {
   const memory = touched.filter((f) => f.startsWith('memory/') && f.endsWith('.md') && !MEMORY_SKIP.test(f));
 
   const items: ReceiptItem[] = [
-    ...waiting.map((i): ReceiptItem => ({ rank: 1, text: `Waiting on you: ${i.title}`, link: `/inbox#${i.slug}` })),
+    ...waiting.map((i): ReceiptItem => ({ rank: 1, text: `Waiting on you: ${i.title}`, link: `/chat?task=${i.slug}` })),
     ...done.map((i): ReceiptItem => {
       const art = artifactPath(i);
-      return { rank: 2, text: `Done: ${i.title}${art ? ` (${art})` : ''}`, link: `/inbox#${i.slug}` };
+      return { rank: 2, text: `Done: ${i.title}${art ? ` (${art})` : ''}`, link: `/chat?task=${i.slug}` };
     }),
     ...(memory.length ? [{ rank: 3, text: `Memory: ${plural(memory.length, 'note')} changed`, link: '/memory' } as ReceiptItem] : []),
   ];

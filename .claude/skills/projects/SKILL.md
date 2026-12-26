@@ -29,6 +29,11 @@ In the app, chats can be filed under a project (`project` in `state/chats.json`)
 **main thread** (`main: true`): a rolling chat that starts each fresh session from this brief. It rolls over between
 turns when the context is about 75% full, or after a 6-hour break with a big context. Other harnesses: just read and keep the brief.
 
+**Check the brief before you trust it.** When the code has its own git repo, list what shipped after the brief was last changed:
+`git -C <path> log --oneline --since="$(git log -1 --format=%cI -- projects/<name>/brief.md)"`
+Any commits there? Read their subjects, fix the brief first, then answer or plan. And when you ship work on a project,
+update its brief in the same run.
+
 ## Tasks are inbox items
 A task is a normal inbox item (see the `inbox` skill) with two extra frontmatter keys:
 ```markdown
