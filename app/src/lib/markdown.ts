@@ -19,6 +19,9 @@ const md = new Marked({
     },
     // Returning false falls back to marked's own renderer.
     link({ href, tokens }) {
+      // [Report](/pages/x.html): the same link linkifyPages makes, so chat shows its page card and it opens in a new tab.
+      const page = /^\/?pages\/([a-z0-9-]+)(?:\.html)?(#[\w-]+)?$/.exec(href);
+      if (page) return `<a class="wikilink" href="/pages/${page[1]}${page[2] ?? ''}" target="_blank" rel="noopener">${this.parser.parseInline(tokens)}</a>`;
       return safeLink(href) ? false : this.parser.parseInline(tokens);
     },
     image({ href, text }) {

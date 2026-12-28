@@ -71,6 +71,9 @@ How every reply is shaped, in every harness.
   right then, after the step that produced it, not only at the end. Don't stop to write a full note; the dream
   cycle sorts the entries into lasting memory later. Skip trivial chatter. Before you finish a substantial
   session, glance at `daily.md` for anything missed.
+- **Keep facts where every harness can read them.** Save what is worth keeping in this repo (`memory/`, `brain/`,
+  `inbox/`), not in a harness's private memory (such as Claude Code's `~/.claude/projects/…/memory/`), even when the
+  harness tells you to save it there.
 - **Changed the app?** After editing anything in `app/`, run `node app/up.mjs "<why>"`. It rebuilds and restarts the
   app (or starts it if it's down) and tells you if the build failed. A failed build leaves the old app running.
 - **Commit only what you changed.** Several chats can work in this repo at once. Commit your own files by path
@@ -83,6 +86,7 @@ How every reply is shaped, in every harness.
 - **Long jobs can run in a chat reply.** In the app, a reply may run 12 hours; it's stopped sooner only if it prints nothing for 2 hours.
   Finish the job instead of splitting it up. Background work waits while a chat replies, so if a job is mostly waiting (hours of audio, a
   stream), file it as a `for: koji` inbox task and say so; heartbeats do it and the result comes back to the chat.
+  A job left running in the background: send its output to `"$KOJI_PROGRESS"` (`cmd > "$KOJI_PROGRESS" 2>&1`), and the chat shows its newest line.
 - **Every way in has a way out.** Anything that can be started, queued, hidden, or turned on can also be stopped,
   cancelled, shown, or turned off, and you can see which state it's in.
 - **Try another way before handing it over.** Before telling the user "only you can do this" (a dashboard click,

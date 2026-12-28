@@ -59,6 +59,7 @@ export interface ChatMessage {
   model?: string;
   effort?: string | null;
   costUsd?: number | null;
+  followUp?: string; // written on its own after the reply, when a background job ended: that reply's run id (engine.ts, postFollowUp)
   ctx?: number; // tokens the model read for this reply (Claude only): what a cold prompt cache re-reads
   limitResetAt?: string | null; // on an error line: the harness hit its usage limit; when it resets, if known
   limited?: boolean; // on an error line: this was a usage-limit stop
@@ -378,6 +379,12 @@ export function markSeen(id: string, h: HarnessId, sessionId?: string, total?: n
   const keep = total ?? had?.total;
   sessions[h] = { id: sessionId ?? had?.id ?? sessionIdFor(meta), upTo: readMessages(id).length, ...(typeof keep === 'number' ? { total: keep } : {}), ...(task != null ? { task } : {}) };
   saveMeta({ ...meta, sessions });
+}
+
+/** The harness's running cost moved without a turn (a follow-up after the reply), so the next reply isn't charged for it. */
+export function setSessionTotal(id: string, h: HarnessId, total: number) {
+  const meta = getChat(id), had = meta && sessionOf(meta, h);
+  if (meta && had) saveMeta({ ...meta, sessions: { ...meta.sessions, [h]: { ...had, total } } });
 }
 
 /** Change a chat's harness, model, and effort. Keeps the old harness's session so switching back resumes it. */

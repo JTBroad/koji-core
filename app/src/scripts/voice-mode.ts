@@ -64,6 +64,7 @@ export function mountVoice(o: {
     $('voice-modes').querySelectorAll<HTMLElement>('button').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.mode === mode())));
     void listenFreely();
     $('msg-box').classList.toggle('hidden', on && !typing);
+    $('voice-typing').classList.toggle('hidden', !on || !typing);
     $('voice-on').setAttribute('aria-pressed', String(on));
     $('voice-on').title = on ? 'Back to the voice bar' : 'Voice mode: talk, and hear the answers';
     $('voice-on').setAttribute('aria-label', $('voice-on').title);
@@ -207,7 +208,7 @@ export function mountVoice(o: {
     else if (!free && saying()) { quiet = o.working(); hush(); }
     else { typing = true; view(); ($('msg') as HTMLTextAreaElement).focus(); }
   };
-  $('voice-end').onclick = end;
+  $('voice-end').onclick = $('voice-quit').onclick = end;
   $('voice-on').onclick = start;
 
   // Light up the sentence being said, in the reply and in its live text's place once it's drawn
@@ -225,7 +226,7 @@ export function mountVoice(o: {
 
   const label = (s: string) => {
     const who = nowSaying()?.voice, needName = nameOnly && !convo.open(saying());
-    return s === 'listening' ? (free ? 'I hear you' : 'Tap to send') : s === 'muted' ? 'Mic is off' : s === 'hearing' ? 'Got it…' : s === 'speaking' ? (who && who !== voiceInfo.voice ? `${who} talking` : free && ears ? (needName ? `Say “${AGENT}” to cut in` : 'Talk to cut in') : 'Tap to cut in')
+    return s === 'listening' ? (free ? 'I hear you' : 'Tap to send') : s === 'muted' ? 'Tap to turn on' : s === 'hearing' ? 'Got it…' : s === 'speaking' ? (who && who !== voiceInfo.voice ? `${who} talking` : free && ears ? (needName ? `Say “${AGENT}” to cut in` : 'Talk to cut in') : 'Tap to cut in')
       : s === 'thinking' ? 'Working on it' : o.draft() ? 'Your draft goes too' : waiting ? 'Go ahead' : free ? (needName ? `Say “${AGENT}”` : 'Just talk') : 'Tap to talk';
   };
   let shown = '', lv = 0;
@@ -236,9 +237,11 @@ export function mountVoice(o: {
     if (typing) return;
     const heard = ears?.state();
     const s = rec || heard === 'talking' ? 'listening' : hearing || heard === 'checking' ? 'hearing' : waiting ? 'idle' : saying() ? 'speaking' : free && muted ? 'muted' : o.working() ? 'thinking' : 'idle';
-    const text = label(s);
-    if (`${s}|${text}|${free}` !== shown) {
-      shown = `${s}|${text}|${free}`;
+    const text = label(s), open = !!rec || !!ears && !ears.dead(); // open: the browser really has the mic, also while Koji thinks or talks
+    if (`${s}|${text}|${free}|${open}` !== shown) {
+      shown = `${s}|${text}|${free}|${open}`;
+      $('voice-mic').textContent = open ? 'Mic on' : 'Mic off';
+      $('voice-mic').toggleAttribute('data-on', open);
       $('voice-bar').dataset.s = s;
       $('voice-state').textContent = text;
       const set = (b: HTMLButtonElement, icon: string, name: string) => { b.innerHTML = icon; b.title = name; b.setAttribute('aria-label', name); };

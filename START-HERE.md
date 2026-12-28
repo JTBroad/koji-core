@@ -58,6 +58,8 @@ Talk to it in the app (or in your harness, from this folder: it reads `AGENTS.md
 `inbox/`, its memory is `memory/`, and every change it makes to itself is a git commit you can read and revert.
 `README.md` and `APP.md` have the details.
 
+**Want it on your phone?** Follow **From your phone** in `README.md`, or ask your agent to walk you through it.
+
 ## What is yours, what is shared
 - **Yours, never shared:** `brain/` (who the agent is and who you are), `memory/`, `inbox/`, `pages/`, `projects/`,
   `GOALS.md`, `archive/`, `downloads/`, `state/`. They live only in this folder.

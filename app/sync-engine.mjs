@@ -261,6 +261,9 @@ for (const f of files) {
 // Removed upstream: engine files tracked here that the source no longer lists.
 for (const f of git(['ls-files']).split('\n').filter(Boolean)) {
   if (!isEngine(f) || incoming.has(f)) continue;
+  // Only a file the last release gave this copy. One it kept because it was edited here, or brought back since, is the
+  // copy's own: without this the next update took it for unchanged (its own last commit was the only base) and deleted it.
+  if (ver.files && !ver.files[f]) continue;
   const ours = readOurs(f);
   const base = ours == null ? null : baseOf(f, ours);
   if (base && sha(ours) === base.hash) plan.push({ f, action: 'delete' });

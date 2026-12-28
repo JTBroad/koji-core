@@ -58,11 +58,34 @@ shows on the Status page with its cost, and **Pause** stops all of it. A fourth,
 only when inbox files changed.
 
 ## From your phone
-The app only listens on this machine. Share it inside your Tailscale network, never publicly:
-```sh
-tailscale serve --bg 4321                       # use your port
-```
-Then open `https://<machine>.<tailnet>.ts.net` on any device in your tailnet.
+Use the app from your phone, from anywhere, with [Tailscale](https://tailscale.com): a private network between your own
+devices, free for personal use. Takes about ten minutes. Stuck? Ask your agent in the app to walk you through it.
+
+1. **On the computer that runs the app,** install Tailscale from https://tailscale.com/download and sign in.
+   On Linux, then run `sudo tailscale up`.
+2. **On your phone,** install the Tailscale app and sign in **with the same account**. Leave it switched on.
+3. **Share the app.** On the computer, with the app running:
+   ```sh
+   tailscale serve --bg 4321                       # use your port
+   ```
+   The first time, it may give you a link to turn on HTTPS. Open it and say yes. Your computer's name and your
+   network's name then appear in a public list of security certificates, so don't use anything private as a name.
+   The app itself stays reachable only from your devices.
+4. **Get the address:** `tailscale serve status` shows it. It looks like `https://<machine>.<tailnet>.ts.net`.
+5. **Open it on the phone** and sign in with your app password.
+6. **Add it to the home screen.** Android (Chrome): menu, then **Add to Home screen**. iPhone (Safari): **Share**, then
+   **Add to Home Screen**.
+7. **Turn on notifications** (optional). Open the app from the new icon, then Status → Setup → This device →
+   **Phone notifications**, and press **Send test**.
+
+**If it doesn't work**
+- **`tailscale` isn't found on a Mac:** use `/Applications/Tailscale.app/Contents/MacOS/Tailscale` in its place.
+- **Access denied on Linux:** put `sudo` in front.
+- **The page won't load:** check that Tailscale is on for both devices and the computer is awake, then that the app
+  opens on the computer itself at http://127.0.0.1:4321.
+- **To stop sharing:** `tailscale serve --https=443 off`.
+
+Use `serve`, never `tailscale funnel`: funnel puts the app on the open internet.
 
 **Two agents on one machine.** Each needs its own app `PORT` and its own HTTPS port in Tailscale (443, 8443 or 10000).
 Set `TS_HTTPS_PORT` for the second one (remembered like `PORT`) so its terminal lands on the right port:

@@ -235,6 +235,11 @@ kbd { @apply rounded border border-stone-300 px-1 font-mono text-[10px] dark:bor
 .voice-bar canvas { @apply text-amber-500; }
 .voice-bar[data-s='listening'] canvas { @apply text-red-500; }
 #voice-on[aria-pressed='true'] { @apply text-amber-600 dark:text-amber-400; }
+/* Says whether the open mic is really on, in every state of the bar */
+.voice-mic { @apply inline-flex shrink-0 items-center gap-1.5 font-medium before:size-2 before:rounded-full before:border before:border-current before:content-['']; }
+.voice-mic[data-on] { @apply text-red-600 before:border-red-500 before:bg-red-500 dark:text-red-400; }
+.voice-typing { @apply pb-2 text-center text-xs text-stone-500 dark:text-stone-400; }
+.voice-typing.hidden, #composer:has(#mic[data-rec]) .voice-typing { display: none; } /* voice typing has its own mic */
 .voice-pick { @apply min-h-6 shrink-0 cursor-pointer appearance-none rounded-full bg-stone-100 px-2 text-center text-xs font-medium text-stone-700 outline-offset-2 dark:bg-stone-800 dark:text-stone-300; field-sizing: content; }
 .said { @apply mb-2 border-l-[3px] border-amber-500 pl-3; }
 .said b { @apply block text-xs font-semibold text-sky-700 dark:text-sky-400; }

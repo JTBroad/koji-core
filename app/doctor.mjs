@@ -43,7 +43,7 @@ else {
 }
 
 // Harnesses: at least one is needed to do any work.
-const harnesses = [['claude', 'Claude Code'], ['copilot', 'Copilot CLI'], ['pi', 'pi'], ['codex', 'Codex'], ['agy', 'Antigravity'], ['grok', 'Grok'], ['gemini', 'Gemini CLI'], ['opencode', 'opencode']].filter(([c]) => has(c)
+const harnesses = [['claude', 'Claude Code'], ['copilot', 'Copilot CLI'], ['pi', 'pi'], ['codex', 'Codex'], ['agy', 'Antigravity'], ['grok', 'Grok'], ['gemini', 'Gemini CLI'], ['opencode', 'OpenCode']].filter(([c]) => has(c)
   || (c === 'agy' && win && fs.existsSync(path.join(process.env.LOCALAPPDATA ?? '', 'agy', 'bin', 'agy.exe'))) // its Windows installer skips PATH
   || (c === 'grok' && fs.existsSync(path.join(os.homedir(), '.grok', 'bin', win ? 'grok.exe' : 'grok')))); // installs to ~/.grok/bin
 if (harnesses.length) ok(`Harness: ${harnesses.map(([, n]) => n).join(', ')}`);

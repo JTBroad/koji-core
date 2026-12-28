@@ -4,6 +4,13 @@ The app posts these lines in the "What's new" chat after an update (`app/src/lib
 Newest first. One `## vX.Y.Z` heading per version with 1 to 5 lines under it: what you can do now, and where to find it. Everything here is public.
 `## vX.Y.Z (important)` makes copies take the update at their next hourly check instead of within a day. Use it for urgent fixes only.
 
+## v0.3.5
+- **Fewer built-in skills:** only the ones Koji needs to run come with it now. This update removes the video, design, research, PR guide and other extra skill files you haven't changed. To keep using one, ask your agent to bring it back from git.
+- **On your phone, step by step:** set it up with Tailscale by following From your phone in README.md, or ask your agent to walk you through it.
+- **OpenCode, with a model on your own computer:** a new harness, off until you switch it on. Status → Setup → Harnesses; the setup is in APP.md.
+- **Background jobs show how far they are** on the chat's Still running row.
+- **Fixes:** no more blank reply after a stopped background job, "job finished" messages reach their chat, page links ending in .html open, and voice mode always shows whether the mic is on.
+
 ## v0.3.4
 - **What's new, in your chats:** after an update, this chat comes to the top of your list with what changed. Ask about any of it right here. To turn it off: Status → Setup → Engine → Tell me what's new.
 - **Undo an update:** Status → Setup → Engine → Undo update. Your notes and chats stay as they are, and that version stays away until a newer one comes out.

@@ -17,7 +17,7 @@ import { expandSlash } from './skills';
 import { EFFORT_REFUSED, effortUnsupported, rememberEffortUnsupported } from './effort-support';
 import { splitSaid } from './say';
 import { voiceNote } from './tts';
-import { getChat, listChats, folderPreamble, mainPreamble, sessionIdFor, renewSessionId, clearPendingMove,appendMessage, archiveBytes, markSeen, sessionOf, priorTotal, withHandoff, forkSource, chatArchiveFile, readMessages, markLanded, foldPrompt, type ChatMeta } from './chats';
+import { getChat, listChats, folderPreamble, mainPreamble, sessionIdFor, renewSessionId, clearPendingMove,appendMessage, archiveBytes, markSeen, sessionOf, priorTotal, setSessionTotal, withHandoff, forkSource, chatArchiveFile, readMessages, markLanded, foldPrompt, type ChatMeta } from './chats';
 import { queuedTasks, recordAnswer, startTurn, endTurn, updatesOf, landBackground } from './task-threads';
 import { browserCommand } from '../../open-url.mjs';
 import { listInbox, createItem, deleteItem, markedForDelete, sweepRepeats, startRounds, sweepChatReports, stampChat, getItem, itemRunner, isMark } from './inbox';
@@ -25,6 +25,7 @@ import { replyInMark } from './marks';
 import { listQueue, unqueue, enqueue } from './queue';
 import { sendDueReminders, wakeLater, sendWakePush, dueScheduled, scheduledFor, scheduledStarted, retryScheduled } from './reminders';
 import { cleanWorkpads } from './workpads';
+import { progressFile, lastProgress, cleanProgress } from './progress';
 import { autoUpdate } from './engineupdate';
 import { postWhatsNew, NEWS_NOTE } from './whats-new';
 import { watchLogin } from './authalert';
@@ -32,6 +33,7 @@ import { startTimers } from './timers';
 import { onDoorNote, startDoor } from './door';
 import { replyToResult } from './door-reply';
 import { holdAwake } from './awake';
+import { notify } from './push';
 import { ADAPTERS, LIMIT_TEXT, unusable, spawnTarget, type HarnessId, type RunSpec, type Parsed } from './harnesses';
 import { loadHeartbeat, saveHeartbeat, scheduleNext, chainNext, MAX_PARALLEL, readyItems, buildDigest, gatePrompt, beatPrompt, parseGate, waitsOnUser, parseNext, isQuiet, GATE_SYSTEM } from './heartbeat';
 
@@ -82,10 +84,12 @@ function killTree(pid: number, child?: ChildProcess) {
   }
 }
 
-export type Leftover = { id: string; pid: number; pids?: number[]; chatId: string | null; job: Run['job']; harness: string; started: string; note: string };
+export type Leftover = { id: string; pid: number; pids?: number[]; chatId: string | null; job: Run['job']; harness: string; started: string; note: string; follows?: boolean }; // follows: a follow-up is expected in its chat
 const LEFTOVERS_FILE = path.join(STATE_DIR, 'leftovers.json');
 const CHAT_MAX_MINUTES = 12 * 60; // runaway guard for a chat reply (`chatMaxMinutes` in state/control.json). Was 30, which cut off real work
 const CHAT_QUIET_MINUTES = 120; // a chat reply with no output at all for this long is stuck (`chatQuietMinutes`). 2 h: the longest one background command may run
+const GRACE_MS = Number(process.env.KOJI_GRACE_MS) || 60_000; // answered but still running: wait this long, then finish the reply (the env var is for tests)
+const FOLLOW_UP_GAP_MS = 2 * 60_000; // replies' jobs that report in one chat this close together were watching the same thing: the first one speaks
 const RESTART_HOLD_MS = 10 * 60_000; // a waiting restart holds new chat messages this long, then lets them run (see restartHolds)
 const LEFTOVER_MAX_MS = 24 * 3600_000; // drop old entries on load so pid reuse never kills a stranger
 
@@ -145,6 +149,8 @@ class Engine extends EventEmitter {
   /** Every job running now, by run id. Chats may overlap each other and one cycle (up to `maxChats` chats); cycles run one at a time. */
   active = new Map<string, Current>();
   private leftovers = new Map<string, Leftover>(); // processes that outlived their reply (see grace); Stop ends them
+  private following = new Set<string>(); // leftovers whose output is still read, so their follow-up reaches the chat
+  private held = new Map<string, (() => void)[]>(); // chat id -> follow-ups waiting for the reply in progress there
   private timer: NodeJS.Timeout | null = null;
   private pending = new Map<string, string>(); // path -> commit message, held while a job runs
   private scanItems: ScanItem[] = []; // items the running scan was given
@@ -338,6 +344,7 @@ class Engine extends EventEmitter {
   start() {
     if (this.timer) return;
     this.loadLeftovers();
+    cleanProgress();
     this.sweepDeletes(); // items marked while the app was down
     try { postWhatsNew(); } catch (e) { console.error('[whats-new]', (e as Error).message); } // free; a copy that just updated says what changed
     setTimeout(() => this.tick(), 30_000); // catch up shortly after boot
@@ -356,6 +363,12 @@ class Engine extends EventEmitter {
     const cutoff = Date.now() - LEFTOVER_MAX_MS;
     let changed = false;
     for (const l of saved) {
+      // A restart closed the pipe its follow-up would have come through: say so in the chat, once.
+      if (l.follows && l.chatId) {
+        appendMessage(l.chatId, { time: new Date().toISOString(), role: 'note', text: named(`Koji restarted while a background job was still running (${l.note}), so its follow-up won't show up here. Ask how it went.`) });
+        delete l.follows;
+        changed = true;
+      }
       if (new Date(l.started).getTime() >= cutoff && leftoverAlive(l)) this.leftovers.set(l.id, l);
       else changed = true;
     }
@@ -370,14 +383,41 @@ class Engine extends EventEmitter {
     for (const [id, l] of this.leftovers) if (!leftoverAlive(l)) { this.leftovers.delete(id); changed = true; }
     if (changed) { this.saveLeftovers(); this.emit('leftovers'); }
   }
-  get leftoverJobs(): Leftover[] { return [...this.leftovers.values()]; }
+  /** Background jobs still running, with the newest line of the chat's progress log when the job writes one. */
+  get leftoverJobs(): (Leftover & { progress?: string })[] {
+    return [...this.leftovers.values()].map((l) => {
+      const progress = l.chatId && lastProgress(l.chatId, l.started);
+      return progress ? { ...l, progress } : l;
+    });
+  }
   stopLeftover(id: string): boolean {
     const l = this.leftovers.get(id);
     if (!l) return false;
+    this.following.delete(id); // stopped: nothing more from it goes in the chat
     if (l.pids?.length) for (const p of l.pids) if (pidAlive(p)) killTree(p);
     if (pidAlive(l.pid)) killTree(l.pid);
     this.dropLeftover(id);
     return true;
+  }
+
+  /** A finished reply's background job ended and the harness wrote about it: put that in the chat. */
+  private postFollowUp(run: Run, chatId: string, done: NonNullable<Parsed['done']>, costUsd: number | null) {
+    const chat = getChat(chatId);
+    if (!chat) return;
+    const now = Date.now(), at = new Date(now).toISOString();
+    const repeat = readMessages(chatId).some((m) => m.followUp && m.followUp !== run.id && now - Date.parse(m.time) < FOLLOW_UP_GAP_MS); // the same job may speak twice
+    // Its own line in the spend log, shown or not: the money was spent either way.
+    appendRun({ ...run, id: `${run.id}-late`, started: at, ended: at, result: done.ok ? 'success' : 'error', costUsd, commit: null,
+      summary: repeat ? `follow-up not shown, one was just posted: ${chat.title}` : `follow-up: ${chat.title}` });
+    if (repeat) return;
+    const spoken = done.ok && (chat.voice || done.text.trimStart().startsWith('<say')) ? splitSaid(done.text) : null;
+    const text = spoken?.said.length ? spoken.text : done.text;
+    appendMessage(chatId, done.ok
+      ? { time: at, role: 'assistant', text, followUp: run.id, harness: run.harness as HarnessId, model: run.model, effort: run.effort, costUsd, ...(done.ctx ? { ctx: done.ctx } : {}), ...(spoken?.said.length ? { said: spoken.said } : {}) }
+      : { time: at, role: 'error', text: `A background job ended, but its follow-up failed. ${short(done.text, 200)}`.trim() });
+    this.emit('chat', { chatId, reload: true });
+    this.emit('change');
+    if (!isQuiet(getControl().heartbeat)) void notify(chat.title, short(text.replace(/[*`#]/g, ''), 160), `/chat?id=${chatId}`).catch(() => {});
   }
 
   /** When a cycle last *succeeded*: newest of its last commit and its last successful run. */
@@ -540,9 +580,15 @@ class Engine extends EventEmitter {
     // A task's thread: tell the model about the task, and put what the user said on its file first, so a failed turn can't lose it.
     // Last step before the run: nothing after this can refuse it.
     const task = chat?.task && !marked ? startTurn(chat.task, opts.fold ? null : opts.message!, seenBefore?.task ?? null, folder ? path.join(KOJI_HOME, 'inbox', `${chat.task}.md`) : `inbox/${chat.task}.md`) : null;
+    // Background jobs of earlier replies (see grace). One still running: this turn shouldn't watch it too. One that already
+    // spoke: this turn's session may not have that message, so it's handed over.
+    const running = chat && s.harness === 'claude' ? [...this.leftovers.values()].filter((l) => l.chatId === chat.id && l.follows && this.following.has(l.id)) : [];
+    const jobNote = running.length ? named(`[Koji: a job you started in an earlier reply is still running in the background (${running.map((l) => l.note).join('; ')}). Koji posts its follow-up in this chat when it ends, so don't start another watcher or wait on it. You may be told it was stopped; it wasn't. Check on it if the user asks.]`) : '';
+    const posted = chat && seenBefore ? readMessages(chat.id).slice(seenBefore.upTo).filter((m) => m.followUp && m.harness === s.harness) : [];
+    const postedNote = posted.length ? named(`[Koji: since your last reply here, a background job ended and you posted this follow-up in the chat; the user can see it:\n\n${posted.map((m) => m.text.slice(0, 1500)).join('\n\n')}]`) : '';
     const spec: RunSpec = {
       // A new session gets the folder's preamble (folder chats) and the project brief pointer (main threads) before the message
-      prompt: chat ? [!seenBefore && folder ? folderPreamble(folder) : '', !seenBefore && chat.main && chat.project ? mainPreamble(chat.project) : '', !seenBefore && chat.alongsideOf ? SIDE_NOTE : '', !seenBefore && chat.feed === 'whats-new' ? named(NEWS_NOTE) : '', task ? named(task.turn.note) : '', mark?.note ? named(mark.note) : '', chat.voice && !opts.fold ? named(voiceNote()) : '', handoff!.prompt].filter(Boolean).join('\n\n') : named(prompt), // prompts and digests say "Koji"
+      prompt: chat ? [!seenBefore && folder ? folderPreamble(folder) : '', !seenBefore && chat.main && chat.project ? mainPreamble(chat.project) : '', !seenBefore && chat.alongsideOf ? SIDE_NOTE : '', !seenBefore && chat.feed === 'whats-new' ? named(NEWS_NOTE) : '', task ? named(task.turn.note) : '', postedNote, jobNote, mark?.note ? named(mark.note) : '', chat.voice && !opts.fold ? named(voiceNote()) : '', handoff!.prompt].filter(Boolean).join('\n\n') : named(prompt), // prompts and digests say "Koji"
       model: s.model,
       effort,
       maxUsd: s.maxUsd,
@@ -553,6 +599,7 @@ class Engine extends EventEmitter {
       session: chat ? { id: seenBefore?.id ?? sessionIdFor(chat), first: !seenBefore, ...(!seenBefore && adapter.caps.fork ? { forkFrom: forkSource(chat, harness) } : {}) } : undefined,
     };
     const { cmd, args } = spawnTarget(adapter.cmd, adapter.command(spec));
+    adapter.before?.(spec);
 
     const started = new Date();
     let id = started.toISOString().replace(/[:.]/g, '-');
@@ -604,6 +651,7 @@ class Engine extends EventEmitter {
       run.items = [chat.id];
       if (this.active.size === 1) inboxBefore = new Set(listInbox().map((i) => i.slug)); // alone, so any new item is this chat's
     }
+    let base: number | null = null; // the session's running cost before this reply, if the harness said it
     let hitLimit: { resetsAt: string | null } | null = null; // set when the harness reports it is out of usage
     const adapterState: Record<string, any> = { chat: !!chat }; // per-run memory for the adapter (e.g. Copilot's last message)
     const parse = (raw: string) => adapter.parse(raw, adapterState);
@@ -616,6 +664,8 @@ class Engine extends EventEmitter {
     };
 
     const steps: string[] = []; let stepCount = 0; // a chat reply keeps its last 40 steps, folded under the answer
+    let bg: string[] = []; // background tasks the harness last said are running
+    let runningUsd: number | null = null; // the harness's running cost after the last thing it said
     let lastStderr = ''; // the reason to show when a run fails without ever reporting a result
     // One launch per attempt. A harness that refuses --effort for a model gets one more try without it.
     let retried = false;
@@ -636,9 +686,9 @@ class Engine extends EventEmitter {
         ...process.env,
         KOJI_JOB: job,
         KOJI_MODEL: s.model ?? '',
-        ...(chat ? { KOJI_CHAT: chat.id } : {}),
+        ...(chat ? { KOJI_CHAT: chat.id, KOJI_PROGRESS: progressFile(chat.id) } : {}),
         ...(browserCmd ? { BROWSER: browserCmd } : {}),
-      }, // KOJI_JOB: app/up.mjs knows it's inside a job (don't wait on our own restart). KOJI_CHAT: app/new-chat.mjs starts from this chat. KOJI_MODEL + KOJI_JOB: app/ask.mjs logs who delegated. BROWSER: app/open-url.mjs posts links to the chat.
+      }, // KOJI_JOB: app/up.mjs knows it's inside a job (don't wait on our own restart). KOJI_CHAT: app/new-chat.mjs starts from this chat. KOJI_PROGRESS: where a background job writes how far it is (progress.ts). KOJI_MODEL + KOJI_JOB: app/ask.mjs logs who delegated. BROWSER: app/open-url.mjs posts links to the chat.
       stdio: ['ignore', 'pipe', 'pipe'],
       windowsHide: true,
       detached: process.platform !== 'win32', // own process group, so Stop can end the whole tree
@@ -649,8 +699,8 @@ class Engine extends EventEmitter {
       if (l && !leftoverAlive(l)) this.dropLeftover(run.id);
     });
     child.stdout!.on('data', (chunk: Buffer) => {
-      if (finished) return; // finished early (see grace): the log is closed
-      heard();
+      if (finished && !this.following.has(run.id)) return; // finished early (see grace), and nothing more is wanted
+      if (!finished) heard();
       out.write(chunk);
       buf += chunk.toString('utf8');
       let i;
@@ -658,20 +708,35 @@ class Engine extends EventEmitter {
         const raw = buf.slice(0, i);
         buf = buf.slice(i + 1);
         const p: any = parse(raw);
+        if (p.bg) bg = p.bg;
+        if (finished) { // the reply is over: all that's left to hear is the follow-up, when the job ends
+          if (p.usage) saveUsage(harness, p.usage);
+          if (p.done && chat) followUp(p.done);
+          continue;
+        }
         if (p.delta && chat) this.emit('chat', { chatId: chat.id, delta: p.delta });
         if (p.line) {
           addLine(p.line);
           if (chat) { this.emit('chat', { chatId: chat.id, line: p.line }); steps.push(p.line.slice(0, 160)); if (steps.length > 40) steps.shift(); stepCount++; }
         }
-        if (p.done) done = { summary: short(p.done.text, 300), ...p.done };
+        if (p.base != null && !done) base = p.base;
+        if (p.done) {
+          // A job that ends before Claude exits wakes it for one more answer. In a chat, keep the earlier one too: it was
+          // streamed to the user, and saving only the last one dropped it (22 replies up to 12-27).
+          const earlier = chat && harness === 'claude' && done?.ok && p.done.ok ? done.text.trim() : '';
+          done = { summary: short(p.done.text, 300), ...p.done, ...(earlier ? { text: [earlier, p.done.text.trim()].filter(Boolean).join('\n\n') } : {}) };
+        }
         if (p.done && !grace) grace = setTimeout(() => {
           addLine(`${adapter.label} sent its answer but did not exit within a minute (a background job is likely holding it open); finishing the reply and leaving that job running.`);
           if (child.pid) {
             const pids = descendantPids(child.pid);
-            this.addLeftover({ id: run.id, pid: child.pid, ...(pids.length ? { pids } : {}), chatId: chat?.id ?? null, job, harness, started: run.started, note: steps.at(-1) ?? 'background job' });
+            // Claude wakes up when its background task ends and writes about it, so keep reading a chat's. The other harnesses don't.
+            const listen = !!chat && harness === 'claude' && getControl().lateAnswers !== false;
+            if (listen) this.following.add(run.id);
+            this.addLeftover({ id: run.id, pid: child.pid, ...(pids.length ? { pids } : {}), chatId: chat?.id ?? null, job, harness, started: run.started, note: bg.join('; ') || (steps.at(-1) ?? 'background job'), ...(listen && bg.length ? { follows: true } : {}) });
           }
           onEnd(0);
-        }, 60_000);
+        }, GRACE_MS);
         if (p.usage) saveUsage(harness, p.usage);
         if (p.limit) hitLimit = p.limit;
       }
@@ -683,6 +748,19 @@ class Engine extends EventEmitter {
       if (t && EFFORT_REFUSED.test(t)) effortRefused = true;
       if (t && LIMIT_TEXT.test(t)) hitLimit ??= { resetsAt: null };
     });
+    const followUp = (d: NonNullable<Parsed['done']>) => {
+      if (d.ok && !d.text.trim()) return;
+      // The same running total as the reply's (see finish): this one costs what was added since.
+      const cost = runningUsd != null && typeof d.costUsd === 'number' && d.costUsd >= runningUsd ? d.costUsd - runningUsd : null;
+      if (typeof d.costUsd === 'number') { runningUsd = d.costUsd; setSessionTotal(chat!.id, harness, d.costUsd); }
+      const l = this.leftovers.get(run.id);
+      if (l?.follows && !bg.length) { delete l.follows; this.saveLeftovers(); }
+      const post = () => this.postFollowUp(run, chat!.id, d, cost);
+      // A reply in progress in this chat goes first, so the follow-up lands under it
+      if (this.chatsReplying.includes(chat!.id)) this.held.set(chat!.id, [...(this.held.get(chat!.id) ?? []), post]);
+      else post();
+    };
+    child.on('close', () => { if (this.following.delete(run.id) && !out.writableEnded) out.end(); });
     let finished = false;
     const onEnd = (codeOrErr: number | Error | null) => {
       if (finished) return;
@@ -709,7 +787,7 @@ class Engine extends EventEmitter {
         launch(again.cmd, again.args);
         return;
       }
-      out.end();
+      if (!this.following.has(run.id)) out.end(); // else its log stays open for the follow-up
       finish(codeOrErr);
     };
     child.on('error', onEnd);
@@ -746,8 +824,8 @@ class Engine extends EventEmitter {
       // Claude reports a resumed session's running total, not this reply's cost (seen via t3code #44311): charge the difference.
       let total: number | undefined;
       if (chat && harness === 'claude' && done && typeof done.costUsd === 'number') {
-        total = done.costUsd;
-        const prior = priorTotal(chat, harness);
+        total = runningUsd = done.costUsd;
+        const prior = base ?? priorTotal(chat, harness); // its own number wins: a session cut off mid-job resumes from an older total than ours
         if (prior > 0 && total >= prior) done.costUsd = total - prior;
       }
       run.costUsd = done?.costUsd ?? null;
@@ -839,6 +917,7 @@ class Engine extends EventEmitter {
         saveScanState(st);
       }
       this.active.delete(id);
+      if (chat) { const waiting = this.held.get(chat.id) ?? []; this.held.delete(chat.id); for (const post of waiting) post(); }
       holdAwake(this.active.size > 0);
       this.sweepDeletes();
       if (!this.active.size) this.flushPending();

@@ -5,7 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { claudeCommand, parseClaudeLine, CYCLE_TOOLS, SCAN_TOOLS } from './claude';
 import { claudeUsage, type Usage } from '../usage';
-import { STATE_DIR, readJson, writeJson } from '../paths';
+import { KOJI_HOME, STATE_DIR, readJson, writeJson } from '../paths';
 import { routerModels, learnModel, canonicalModel } from '../models';
 
 // The router's models (brain/router.md) come from lib/models.ts and follow Claude Code's own latest.
@@ -15,8 +15,8 @@ import { routerModels, learnModel, canonicalModel } from '../models';
 // and turns the harness's JSON output into: streamed text (delta), activity lines, and the final reply.
 // Which ones the user can pick is a setting (control.harnesses); Claude Code is on by default.
 
-export type HarnessId = 'claude' | 'copilot' | 'pi' | 'codex' | 'agy' | 'grok';
-export const HARNESS_IDS: HarnessId[] = ['claude', 'copilot', 'pi', 'codex', 'agy', 'grok'];
+export type HarnessId = 'claude' | 'copilot' | 'pi' | 'codex' | 'agy' | 'grok' | 'opencode';
+export const HARNESS_IDS: HarnessId[] = ['claude', 'copilot', 'pi', 'codex', 'agy', 'grok', 'opencode'];
 
 /** Fallback only, used until the live list below has been read once (v1.0.89). */
 const COPILOT_FALLBACK = [
@@ -97,6 +97,8 @@ export interface Parsed {
   delta?: string;
   line?: string;
   done?: { ok: boolean; costUsd: number | null; text: string; sessionId?: string; ctx?: number; retry?: string }; // ctx: tokens the model read this turn (Claude chats only). retry: resume the session with this prompt (the turn ended on a denied tool)
+  base?: number; // the session's running cost before this reply, when the harness says it (Claude, see opening result below)
+  bg?: string[]; // background tasks still running, when the harness lists them (Claude chats): each one's description
   usage?: Usage; // a fresh subscription-usage reading (Claude Code reports one every run)
   limit?: { resetsAt: string | null }; // the harness says it is out of usage (and when it comes back, if known)
 }
@@ -123,6 +125,8 @@ interface Adapter {
   models: string[];
   quietStderr?: RegExp; // harmless stderr: not logged, never shown as why a run failed
   command(r: RunSpec): string[];
+  before?(r: RunSpec): void; // called right before a run starts (OpenCode: wake the local model server)
+  check?: string; // the program that must be installed, when `cmd` is only our wrapper around it
   parse(raw: string, st: Record<string, any>): Parsed; // st lives for one run; st.chat is set for chat turns
 }
 
@@ -168,6 +172,11 @@ const claude: Adapter = {
         .map((c: any) => `→ ${c.name}${c.input?.file_path || c.input?.command || c.input?.pattern ? ': ' + short(c.input.file_path ?? c.input.command ?? c.input.pattern) : ''}`);
       return tools.length ? { line: tools.join('  ') } : {};
     }
+    if (d.type === 'system' && d.subtype === 'background_tasks_changed') return { bg: (d.tasks ?? []).map((t: any) => short(t.description || t.task_id, 80)) };
+    // Opening result: a resumed session whose background job was stopped first reports that, as an empty result with no
+    // turns, and only then answers. Taken as the answer, it cut the real one off after a minute (12-26, three replies lost).
+    if (d.type === 'result' && d.origin?.kind === 'task-notification' && d.num_turns === 0 && d.subtype === 'success' && !d.is_error && !d.result)
+      return typeof d.total_cost_usd === 'number' ? { base: d.total_cost_usd } : {};
     if (d.type === 'result') return { done: { ok: d.subtype === 'success' && !d.is_error, costUsd: typeof d.total_cost_usd === 'number' ? d.total_cost_usd : null, text: String(d.result ?? ''), ...(st.ctx ? { ctx: st.ctx } : {}) } };
     return {};
   },
@@ -601,7 +610,110 @@ const grok: Adapter = {
   },
 };
 
-export const ADAPTERS: Record<HarnessId, Adapter> = { claude, copilot, pi, codex, agy, grok };
+// OpenCode (v2, `@opencode/cli`): runs any provider it is set up with, a model on this computer included. Checked on 2.6.7.
+// Runs through app/opencode-run.mjs, which adds live words, the allowed commands and the wait for the local model.
+// Session ids must start with "ses", so the chat's id gets that prefix; a side chat's copy gets an id from OpenCode.
+// OpenCode reads AGENTS.md and .claude/skills on its own, but not CLAUDE.md: opencode.jsonc in the Koji folder adds brain/.
+// That file can also limit which providers may be used (`policies`); the wrapper keeps that limit in other folders.
+const OC_CACHE = path.join(STATE_DIR, 'opencode-models.json');
+let ocLive = readJson<{ at: number; models: string[] } | null>(OC_CACHE, null);
+let ocFetching = false;
+let ocFetchedThisRun = false;
+function refreshOcModels() {
+  if (ocFetching || (ocFetchedThisRun && ocLive && Date.now() - ocLive.at < COPILOT_TTL)) return;
+  ocFetching = ocFetchedThisRun = true;
+  // --standalone: without it, `opencode models` leaves a background server running.
+  const t = spawnTarget('opencode', ['models', '--standalone']);
+  let p: ReturnType<typeof spawnChild>;
+  // Koji's opencode.jsonc by path, not by starting there: a folder a program runs in can't be deleted on Windows.
+  const cfg = path.join(KOJI_HOME, 'opencode.jsonc');
+  try {
+    p = spawnChild(t.cmd, t.args, { cwd: os.tmpdir(), env: { ...process.env, ...(fs.existsSync(cfg) ? { OPENCODE_CONFIG: cfg } : {}) }, windowsHide: true, stdio: ['ignore', 'pipe', 'ignore'] });
+  } catch { ocFetching = false; return; }
+  let out = '';
+  const timer = setTimeout(() => p.kill(), 60_000);
+  for (const x of [timer, p, p.stdout as any]) x?.unref?.(); // a list being read shouldn't keep a script open
+  p.on('error', () => { clearTimeout(timer); ocFetching = false; });
+  p.stdout?.on('data', (d) => { out += d; });
+  p.on('close', () => {
+    clearTimeout(timer);
+    ocFetching = false;
+    const models = out.split(/\r?\n/).map((l) => l.trim()).filter((l) => /^[\w.-]+\/\S+$/.test(l));
+    if (models.length) { ocLive = { at: Date.now(), models }; try { writeJson(OC_CACHE, ocLive); } catch {} }
+  });
+}
+const OC_GUIDE = [
+  'OpenCode note: only some shell commands run here; any other is refused and you carry on without it.',
+  'Allowed: git add/commit/log/status/diff/rm/show, ls, cat, head, tail, wc, grep, rg, date, pwd, node app/ask.mjs, node app/up.mjs, node app/new-chat.mjs. No ">" anywhere in a command.',
+  'To read, search, write or change files, use your file tools. If you need the user to decide something, ask in your reply.',
+].join('\n');
+const ocSession = (id: string) => (id.startsWith('ses') ? id : `ses_${id}`);
+
+const opencode: Adapter = {
+  label: 'OpenCode',
+  note: 'Whatever models OpenCode is set up with here, a local one included (that costs nothing). Allowed: files, search, read-only shell, git add/commit/log, web lookups.',
+  caps: { dollarCap: false, allowlist: true, web: true, resume: true, images: false, limits: null, fork: true },
+  cmd: process.execPath,
+  check: 'opencode',
+  get models() { refreshOcModels(); return ocLive?.models ?? []; },
+  quietStderr: /permission requested: /, // the refusal shows as the tool's own line
+  before: (r) => {
+    const local = readJson<{ provider?: string } | null>(path.join(STATE_DIR, 'local-model.json'), null);
+    if (!local?.provider || !r.model.startsWith(`${local.provider}/`)) return;
+    // Started from the app, not from the run, so Stop on a reply doesn't take the model server down with it.
+    spawnChild(process.execPath, [path.join(KOJI_HOME, 'app', 'local-model.mjs'), 'start'], { cwd: KOJI_HOME, env: { ...process.env, KOJI_HOME }, windowsHide: true, stdio: 'ignore' }).on('error', () => {});
+  },
+  command: (r) => {
+    const s = r.session;
+    const fresh = !s || s.first;
+    const opts = {
+      model: r.model, tools: r.tools, stream: !!s, dirs: r.addDirs ?? [],
+      ...(s ? { session: ocSession(s.first && s.forkFrom ? s.forkFrom : s.id), fork: !!(s.first && s.forkFrom) } : {}),
+    };
+    const prompt = fresh && r.tools !== 'none' ? withSystem({ ...r, systemPrompt: [r.systemPrompt, OC_GUIDE].filter(Boolean).join('\n\n') }) : withSystem(r);
+    return [path.join(KOJI_HOME, 'app', 'opencode-run.mjs'), JSON.stringify(opts), prompt];
+  },
+  parse(raw, st) {
+    const d = json(raw);
+    if (!d) return {};
+    if (d.type === 'delta') {
+      if (!st.chat || !d.text) return {};
+      const delta = (st.part && st.part !== d.part ? '\n\n' : '') + d.text; // each block of text is its own paragraph
+      st.part = d.part;
+      return { delta };
+    }
+    const p = d.part ?? {};
+    if (d.type === 'text' && p.text?.trim()) {
+      (st.texts ??= []).push(p.text.trim());
+      return st.chat ? {} : { line: short(p.text, 160) };
+    }
+    if (d.type === 'tool_use') {
+      const a = p.state?.input ?? {};
+      const what = a.path ?? a.filePath ?? a.command ?? a.pattern ?? a.query ?? a.url ?? a.name ?? a.description ?? '';
+      const why = p.state?.status === 'error' ? String(p.state.error ?? 'failed') : '';
+      const refused = /cannot ask the user for permission|Blocked by configuration policy/.test(why);
+      return { line: `${refused ? 'denied' : '→'} ${p.tool}${what ? ': ' + short(what) : ''}${why && !refused ? ` (${short(why, 120)})` : ''}` };
+    }
+    if (d.type === 'step_finish') {
+      const t = p.tokens;
+      if (t) st.ctx = (t.input ?? 0) + (t.cache?.read ?? 0) + (t.cache?.write ?? 0) + (t.output ?? 0);
+      if (typeof p.cost === 'number') st.cost = (st.cost ?? 0) + p.cost;
+      return {};
+    }
+    if (d.type === 'retry') return { line: `trying again: ${short(d.error?.message, 160)}` };
+    if (d.type === 'error') { st.err = String(d.error?.message ?? 'run failed'); return { line: `error: ${short(st.err, 200)}`, ...(LIMIT_TEXT.test(st.err) ? { limit: { resetsAt: null } } : {}) }; }
+    if (d.type === 'end' || (d.type === 'error' && !d.sessionID)) {
+      const texts: string[] = st.texts ?? [];
+      const text = (st.chat ? texts.join('\n\n') : texts.at(-1) ?? '').trim(); // a chat keeps everything it said, a job its final answer
+      const ok = d.code === 0 && !st.err && !!text;
+      // A failed run says why first: the words it got out before failing are not the reason.
+      return { done: { ok, costUsd: st.cost || null, text: ok ? text : [st.err, text].filter(Boolean).join('\n\n'), sessionId: d.sessionID ?? undefined, ...(st.ctx ? { ctx: st.ctx } : {}) } };
+    }
+    return {};
+  },
+};
+
+export const ADAPTERS: Record<HarnessId, Adapter> = { claude, copilot, pi, codex, agy, grok, opencode };
 
 /**
  * What to actually spawn. On Windows, npm installs CLIs as `.cmd` shims, and cmd.exe cuts arguments
@@ -609,12 +721,15 @@ export const ADAPTERS: Record<HarnessId, Adapter> = { claude, copilot, pi, codex
  * npm shim, run its script with node directly. Real executables and macOS/Linux are unchanged.
  */
 export function spawnTarget(cmd: string, args: string[]): { cmd: string; args: string[] } {
-  if (process.platform !== 'win32') return { cmd, args };
+  if (process.platform !== 'win32' || path.isAbsolute(cmd)) return { cmd, args };
   for (const dir of (process.env.PATH ?? '').split(path.delimiter).filter(Boolean)) {
     if (fs.existsSync(path.join(dir, cmd + '.exe'))) break;
     const shim = path.join(dir, cmd + '.cmd');
     if (!fs.existsSync(shim)) continue;
-    const js = fs.readFileSync(shim, 'utf8').match(/"%dp0%\\([^"]+\.(?:js|mjs|cjs))"\s+%\*/)?.[1];
+    const text = fs.readFileSync(shim, 'utf8');
+    const exe = text.match(/^"%dp0%\\([^"]+\.exe)"\s+%\*/m)?.[1]; // some packages ship a real program (OpenCode)
+    if (exe && fs.existsSync(path.join(dir, exe))) return { cmd: path.join(dir, exe), args };
+    const js = text.match(/"%dp0%\\([^"]+\.(?:js|mjs|cjs))"\s+%\*/)?.[1];
     if (js && fs.existsSync(path.join(dir, js))) return { cmd: process.execPath, args: [path.join(dir, js), ...args] };
     break;
   }
@@ -625,14 +740,15 @@ const cache = new Map<string, { ok: boolean; why: string; at: number }>();
 /** Is the harness CLI installed and runnable? Re-checked every 5 minutes; failures say why. */
 function check(id: HarnessId) {
   const a = ADAPTERS[id];
-  const hit = cache.get(a.cmd);
+  const cmd = a.check ?? a.cmd;
+  const hit = cache.get(cmd);
   if (hit && Date.now() - hit.at < 300_000) return hit;
-  const r = spawnSync(a.cmd, ['--version'], { timeout: 20_000, windowsHide: true, encoding: 'utf8' });
+  const r = spawnSync(cmd, ['--version'], { timeout: 20_000, windowsHide: true, encoding: 'utf8' });
   const code = (r.error as NodeJS.ErrnoException | undefined)?.code;
-  const why = r.error ? (code === 'ENOENT' ? `not installed (no \`${a.cmd}\` on PATH)` : `${a.cmd}: ${code ?? r.error.message}`)
-    : r.status !== 0 ? `${a.cmd} --version exited ${r.status}${r.signal ? ' (' + r.signal + ')' : ''}: ${String(r.stderr ?? '').trim().slice(0, 120)}` : '';
+  const why = r.error ? (code === 'ENOENT' ? `not installed (no \`${cmd}\` on PATH)` : `${cmd}: ${code ?? r.error.message}`)
+    : r.status !== 0 ? `${cmd} --version exited ${r.status}${r.signal ? ' (' + r.signal + ')' : ''}: ${String(r.stderr ?? '').trim().slice(0, 120)}` : '';
   const res = { ok: !why, why, at: Date.now() };
-  cache.set(a.cmd, res);
+  cache.set(cmd, res);
   return res;
 }
 export const available = (id: HarnessId) => check(id).ok;

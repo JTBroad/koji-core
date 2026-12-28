@@ -22,6 +22,8 @@ export function modelEffort(): Record<string, Effort | null> {
   return {
     ...Object.fromEntries(FAMILIES.map((f) => [cur[f], FAMILY_EFFORT[f]])),
     default: 'medium', // Codex: the model its own config picks
+    // OpenCode's models (ids like local/x): no effort setting is passed, so none is offered
+    ...Object.fromEntries(readJson<{ models?: string[] }>(path.join(STATE_DIR, 'opencode-models.json'), {}).models?.map((m) => [m, null]) ?? []),
   };
 }
 
@@ -75,6 +77,7 @@ export interface Control {
   chatQuietMinutes?: number; // a chat reply with no output for this long is stopped as stuck. Default 120
   keepAwake?: boolean; // hold off sleep while a job runs (lib/awake.ts). Default true
   openUrlsInChat?: boolean; // set BROWSER for chat runs so links open as chat notes (app/open-url.mjs). Default true
+  lateAnswers?: boolean; // a background job that ends after its reply can add a follow-up to the chat (lib/engine.ts). Default true
   alongside?: boolean; // Run alongside button + trigger words: queued messages can run side by side with the current reply. Default true
   usageCeilingPct?: number; // background work waits past this share of a plan window (5 h); the week stays on pace. Default 90
   usageBoost?: { pct: number; until: string; skipWeek?: boolean }; // a one-off 5 h line until `until` (ISO); skipWeek also ignores the week pace until then
@@ -95,7 +98,7 @@ export const DEFAULTS: Control = {
   monthlyCapUsd: null,
   archiveWarnMB: 100,
   maxChats: 3,
-  harnesses: { claude: true, copilot: false, pi: false, codex: false, agy: false, grok: false },
+  harnesses: { claude: true, copilot: false, pi: false, codex: false, agy: false, grok: false, opencode: false },
   // Cadence, models and effort match the main Koji's tuned settings; the per-run caps stay so a new copy can't overspend.
   dream: { harness: 'claude', model: 'claude-sonnet-5-5', effort: 'high', everyHours: 24, maxUsd: 0.5, maxMinutes: 20 },
   improve: { harness: 'claude', model: 'claude-opus-5-5', effort: 'medium', everyHours: 12, maxUsd: 1, maxMinutes: 30 },

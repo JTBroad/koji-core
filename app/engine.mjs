@@ -14,10 +14,14 @@ export const ENGINE =[/^\.claude\/skills\//, /^app\//, /^(AGENTS|CLAUDE|APP|READ
 export const SEED = [/^brain\/(soul|voice|reach-out)\.md$/];
 // Hold-outs: files under an engine folder that are an instance's own and never ship, in any bundle or sync.
 // The list is library/hold-out.txt, a file only the main repo has (library/ is not engine), so the list never ships either.
-// One path per line; a line ending in / holds out a whole folder; # starts a comment. No file means nothing is held out.
+// One path per line; a line ending in / holds out a whole folder; ! in front ships it
+// after all, and the last line that matches wins; # starts a comment. No file means nothing is held out.
 const HOLD_FILE = 'library/hold-out.txt';
 const parseHold = (text) => text.split(/\r?\n/).map((l) => l.trim()).filter((l) => l && !l.startsWith('#'));
-const held = (list, f) => list.some((h) => (h.endsWith('/') ? f.startsWith(h) : f === h));
+const held = (list, f) => list.reduce((out, line) => {
+  const keep = line.startsWith('!'), h = keep ? line.slice(1) : line;
+  return (h.endsWith('/') ? f.startsWith(h) : f === h) ? !keep : out;
+}, false);
 const OWN_HOLD = (() => {
   try { return parseHold(fs.readFileSync(path.join(path.dirname(fileURLToPath(import.meta.url)), '..', HOLD_FILE), 'utf8')); } catch { return []; }
 })();

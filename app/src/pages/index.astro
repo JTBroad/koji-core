@@ -358,7 +358,7 @@ const name = agentName();
       const on = (state.harnesses as Harness[]).filter((h) => h.enabled);
       $('usage').innerHTML = on.map((h) => {
         const u = state.usage?.[h.id];
-        if (!h.caps?.limits) return `<div class="row-static"><span class="row-icon">${GAUGE}</span><span class="min-w-0 flex-1">${esc(h.label)}<span class="row-meta">Pays per use, so there’s no plan limit to show.</span></span></div>`;
+        if (!h.caps?.limits) return `<div class="row-static"><span class="row-icon">${GAUGE}</span><span class="min-w-0 flex-1">${esc(h.label)}<span class="row-meta">${h.id === 'opencode' ? 'A model on this computer is free; any other pays its own provider. No plan limit to show.' : 'Pays per use, so there’s no plan limit to show.'}</span></span></div>`;
         if (!u) return `<div class="row-static"><span class="row-icon">${GAUGE}</span><span class="min-w-0 flex-1">${esc(h.label)}<span class="row-meta">${state.usageReading?.includes(h.id) ? 'Reading it now…' : `No reading yet. ${usageHint(h.id)}`}</span></span></div>`;
         return u.windows.map((w: any) => `<div class="row-static" title="${esc(u.note ? u.note + ' · ' : '')}as of ${when(u.at)} · ${esc(u.source)}">
           <span class="row-icon">${GAUGE}</span>
@@ -501,7 +501,7 @@ const name = agentName();
     }
 
     function renderLeftovers() {
-      const list = (state.leftovers ?? []) as { id: string; chatId: string | null; job: string; harness: string; started: string; note: string }[];
+      const list = (state.leftovers ?? []) as { id: string; chatId: string | null; job: string; harness: string; started: string; note: string; progress?: string }[];
       const box = $('leftovers');
       box.classList.toggle('hidden', !list.length);
       if (!list.length) { box.innerHTML = ''; return; }
@@ -511,7 +511,7 @@ const name = agentName();
           <span class="min-w-0 flex-1">
             ${l.chatId ? `<a href="/chat?id=${esc(l.chatId)}" class="font-medium hover:underline">Chat job</a>` : `<span class="font-medium">${esc(l.job)}</span>`}
             <span class="text-xs text-stone-500"> · ${esc(l.harness)} · ${mins(l.started)}</span>
-            <span class="block truncate text-xs text-stone-500">${esc(l.note)}</span>
+            <span class="block truncate text-xs text-stone-500">${esc(l.progress ?? l.note)}</span>
           </span>
           <button type="button" class="quiet-btn shrink-0" data-stop-leftover="${esc(l.id)}">Stop</button>
         </div>`).join('');

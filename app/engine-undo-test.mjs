@@ -132,3 +132,24 @@ test('an inbox item the update filed, answered since, stays as it is', () => {
   assert.match(get(d, 'app/one.mjs'), /^clash/);
   assert.equal(git(d, 'status', '--porcelain'), '');
 });
+
+test('a removed file that was edited here, or brought back, stays through later updates', () => {
+  const s = path.join(tmp, 'src2');
+  init(s);
+  const rel = (v, files) => { for (const [f, t] of Object.entries(files)) t === null ? fs.rmSync(path.join(s, f)) : put(s, f, t); save(s, v); };
+  rel('one', { 'app/edited.mjs': 'a\n', 'app/back.mjs': 'b\n', 'app/plain.mjs': 'c\n', 'app/one.mjs': '1\n' });
+  const dir = path.join(tmp, 'e');
+  git(tmp, 'clone', '-q', '-c', 'core.autocrlf=false', s, dir);
+  for (const [k, v] of [['user.name', 't'], ['user.email', 't@example.com'], ['commit.gpgsign', 'false'], ['core.autocrlf', 'false']]) git(dir, 'config', k, v);
+  put(dir, '.engine-version', JSON.stringify({ source: git(s, 'rev-parse', 'HEAD'), url: pathToFileURL(s).href }));
+  save(dir, 'a copy');
+  put(dir, 'app/edited.mjs', 'mine\n'); save(dir, 'my edit');
+  const sync = () => { const r = run(dir, pathToFileURL(s).href, '--apply'); assert.equal(r.status, 0, r.stderr); };
+  const has = (f) => fs.existsSync(path.join(dir, f));
+  rel('two', { 'app/edited.mjs': null, 'app/back.mjs': null, 'app/plain.mjs': null });
+  sync();
+  assert.deepEqual(['app/edited.mjs', 'app/back.mjs', 'app/plain.mjs'].map(has), [true, false, false]);
+  put(dir, 'app/back.mjs', 'b\n'); save(dir, 'bring it back');
+  for (const v of ['2', '3']) { rel(v, { 'app/one.mjs': v + '\n' }); sync(); }
+  assert.deepEqual(['app/edited.mjs', 'app/back.mjs', 'app/plain.mjs'].map(has), [true, true, false]);
+});

@@ -36,7 +36,7 @@ Reads `memory/`, `pages/`. Read-only for now. Koji edits memory, and the user re
 - Simple text search.
 
 ### 4. Chat
-- Pick a **harness** (Claude Code / Copilot CLI / pi / Codex) and a **model** (rows from `brain/router.md`).
+- Pick a **harness** (Claude Code / Copilot CLI / pi / Codex / Antigravity / Grok / OpenCode) and a **model** (rows from `brain/router.md`).
 - Each reply shows **which harness and model answered**, plus cost when known.
 - Keep a session list and continue old sessions (the harness keeps its own session for context).
 - **The app keeps its own archive** of every chat: `archive/chats/<YYYY-MM>/<chat-id>.jsonl`, one line
@@ -58,6 +58,11 @@ Reads `memory/`, `pages/`. Read-only for now. Koji edits memory, and the user re
   Without them, the voice button stays hidden and Read aloud uses the browser's voice.
 - **Long replies:** a reply may run 12 hours and is stopped after 2 hours of silence (`chatMaxMinutes` and
   `chatQuietMinutes` in `state/control.json`). Background work waits while a chat replies.
+- **OpenCode and local models (optional, off by default):** install `@opencode/cli`, then switch OpenCode on in Status → Setup → Harnesses.
+  It needs an `opencode.jsonc` in this folder with `"instructions": ["brain/soul.md", "brain/user.md", "brain/voice.md"]`, since it doesn't read `CLAUDE.md`.
+  Also set `"websearch"` there (`{ "provider": "exa" }`, or `false`): left unset, a reply that searches the web fails.
+  For a model on this computer, write `state/local-model.json` (what to run; format at the top of `app/local-model.mjs`, plus `"provider"`: its name in OpenCode's
+  config). The app starts that server when a chat needs it. `node app/local-model.mjs start | stop | status` does it by hand.
 - **Grok Bot link (optional, off by default):** Status → Setup → Grok Bot. Jobs go out by webhook, and results come back through
   a write-only door on your tailnet. Read the `grok-bot` skill first, because the Tailscale fence has to come before the switch.
 - **Web app only:** all four above, plus project cards, the Brief panel, side-by-side runs, broadcast mode, read aloud and
@@ -185,7 +190,7 @@ node app/up.mjs      # installs packages if needed, builds, starts in the backgr
 - **Heads-up:** no dream cycle has ever run, so pressing **Resume** starts one right away. That costs up to the
   per-run cap ($0.50 by default). Try **Test** on Claude Code in the Harnesses card first (under a cent) to confirm it works.
 - **From other devices:** on the home machine run `tailscale serve --bg 4321`, then open
-  `https://<machine>.<tailnet>.ts.net` from any device on your tailnet. *(Not yet tested through Tailscale.)*
+  `https://<machine>.<tailnet>.ts.net` from any device on your tailnet. Step by step: **From your phone** in `README.md`.
 - **Dev mode:** `npm run dev` (hot reload). The clock runs in dev too.
 - `KOJI_HOME` can point the app at a different instance folder (default: the folder above `app/`).
 

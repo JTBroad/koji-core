@@ -117,6 +117,8 @@ const name = agentName();
         <button type="button" id="jump" class="jump hidden"></button>
         <!-- A task's answer buttons -->
         <div id="picks" class="flex flex-wrap gap-2 pb-2 empty:hidden"></div>
+        <!-- Voice mode is on, but the message box is back (scripts/voice-mode.ts) -->
+        <p id="voice-typing" class="voice-typing hidden"><span class="voice-mic">Mic off</span> while you type. I still say my answers. <button type="button" id="voice-quit" class="underline">Turn voice off</button></p>
         <div id="msg-box" class="composer relative">
           <div id="refs" class="absolute bottom-full left-0 right-0 z-10 mb-1 hidden max-h-64 overflow-y-auto rounded-lg border border-stone-200 bg-white text-sm shadow-lg dark:border-stone-700 dark:bg-stone-900"></div>
           <textarea id="msg" name="message" rows="1" autocomplete="off" class="sm:min-h-15" placeholder={`Message ${name}… / for skills, : to paste one`}></textarea>
@@ -151,7 +153,7 @@ const name = agentName();
           <button type="button" id="voice-left" class="voice-side"></button>
           <div class="min-w-0 flex-1 text-center">
             <canvas id="voice-wave" class="block h-5 w-full sm:h-7" aria-hidden="true"></canvas>
-            <div class="flex flex-wrap items-center justify-center gap-1 text-xs text-stone-500 sm:flex-nowrap dark:text-stone-400"><span id="voice-state" class="truncate max-sm:w-full" role="status"></span><select id="voice-pick" class="voice-pick" aria-label="Voice" title="Switch voices"></select><select id="voice-speed" class="voice-pick" aria-label="Talking speed" title="How fast I talk"></select></div>
+            <div class="flex flex-wrap items-center justify-center gap-1 text-xs text-stone-500 sm:flex-nowrap dark:text-stone-400"><span class="flex min-w-0 items-center justify-center gap-1.5 max-sm:w-full"><span id="voice-mic" class="voice-mic"></span><span aria-hidden="true">·</span><span id="voice-state" class="truncate" role="status"></span></span><select id="voice-pick" class="voice-pick" aria-label="Voice" title="Switch voices"></select><select id="voice-speed" class="voice-pick" aria-label="Talking speed" title="How fast I talk"></select></div>
           </div>
           <button type="button" id="voice-talk" class="voice-talk"></button>
           <button type="button" id="voice-end" class="voice-side" aria-label="End voice mode" title="End voice mode"><svg viewBox="0 0 24 24" class="size-4.5" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18" /></svg></button>
@@ -251,7 +253,7 @@ const name = agentName();
     let harnesses: { id: string; label: string; enabled: boolean; available: boolean; limited?: boolean; why: string; note: string; caps: Caps; models: string[] }[] = [];
     let modelEffort: Record<string, string | null> = {};
     let busy: { solo: string | null; replying: string[]; full: boolean } = { solo: null, replying: [], full: false };
-    let leftovers: { id: string; pid: number; chatId: string | null; job: string; harness: string; started: string; note: string }[] = [];
+    let leftovers: { id: string; pid: number; chatId: string | null; job: string; harness: string; started: string; note: string; progress?: string }[] = [];
     let queue: { id: string; chatId: string; message: string; at: string }[] = [];
     let alongsideOn = true; // the Run alongside button + trigger words (alongside in state/control.json)
     let current: string | null = new URLSearchParams(location.search).get('id');
@@ -657,7 +659,7 @@ const name = agentName();
     const jobHtml = () => [
       ...(busy.solo ? [row(`${esc(busy.solo)} running`, '', '<button type="button" data-stop-job class="quiet-act">Stop</button>')] : []),
       ...leftovers.filter((l) => l.chatId === current).map((l) =>
-        row(`Still running · ${span(Date.now() - new Date(l.started).getTime())}`, esc(l.note), `<button type="button" data-stop-leftover="${esc(l.id)}" class="quiet-act">Stop</button>`)),
+        row(`Still running · ${span(Date.now() - new Date(l.started).getTime())}`, esc(l.progress ?? l.note), `<button type="button" data-stop-leftover="${esc(l.id)}" class="quiet-act">Stop</button>`)),
     ];
     function statusHtml(chat: Chat) {
       const out: string[] = [];
@@ -1731,6 +1733,11 @@ const name = agentName();
       if (d.line) $('step-list').insertAdjacentHTML('beforeend', `<div class="truncate">${esc(d.line)}</div>`);
       if (stick) toBottom();
     });
+    // A background job's row: its time and progress move while you watch
+    setInterval(async () => {
+      if (document.hidden || picking() || working() || !leftovers.some((l) => l.chatId === current)) return;
+      await loadList(); renderThread();
+    }, 15_000);
     setInterval(() => {
       const el = document.getElementById('elapsed');
       if (el?.dataset.start) el.textContent = '· ' + span(Date.now() - new Date(el.dataset.start).getTime());

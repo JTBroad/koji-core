@@ -125,6 +125,7 @@ const MARKS: Record<string, string> = {
   codex: '<path d="M12 3 20 7.5v9L12 21l-8-4.5v-9z M9 10l2.5 2L9 14M13 14.5h2.5" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round" stroke-linecap="round" />',
   agy: '<path d="M4 18 12 5l8 13M8 13h8" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" />',
   grok: '<path d="M6 19 18 5M6 5l4.5 5.2M13.5 13.8 18 19" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" />',
+  opencode: '<path d="M6 4h12v16H6z M10 9h4v7h-4z" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linejoin="round" />',
 };
 export const harnessMark = (id: string, cls = 'size-3.5') =>
   MARKS[id] ? `<svg viewBox="0 0 24 24" class="inline shrink-0 align-[-2px] ${cls}" aria-hidden="true">${MARKS[id]}</svg>` : '';
